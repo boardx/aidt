@@ -11,6 +11,24 @@ const VOICE_SCRIPT = path.resolve(__dirname, '..', 'voice', 'minicpm_o_server.py
 const DEFAULT_VOICE_PORT = 8088;
 const MODEL_LABEL = 'MiniCPM-o 4.5 (4-bit · ~5.5GB)';
 
+function findKokoroRuntime() {
+  const candidates = [
+    process.env.AIDT_SPEECH_RUNTIME,
+    path.resolve(__dirname, '..', 'speech-output'),
+    path.resolve(__dirname, '..', '..', 'speech-output'),
+    '/Applications/FutureLab.app/Contents/Resources/speech-output',
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    const bin = path.join(dir, 'futurelab-kokoro');
+    try {
+      if (fs.statSync(bin).isFile()) return { dir, bin };
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
 let voiceChild = null;
 let voicePort = null;
 
@@ -68,14 +86,18 @@ export async function checkVoiceEngine(port = DEFAULT_VOICE_PORT) {
       message: `全双工语音就绪 · ${info.model || MODEL_LABEL}`,
     };
   } catch {
+    const kokoro = findKokoroRuntime();
     const hasSay = fs.existsSync('/usr/bin/say');
     return {
       ok: false,
-      mode: hasSay ? 'fallback-local-speech' : 'browser-speech',
+      mode: kokoro ? 'kokoro-v1.1-zh' : hasSay ? 'fallback-local-speech' : 'browser-speech',
       port: p,
-      model: MODEL_LABEL,
+      model: kokoro ? 'Kokoro v1.1-zh (开源神经中文语音 · 音色 zf_001)' : MODEL_LABEL,
       duplex: false,
-      message: `未检测到 127.0.0.1:${p} 的 MiniCPM-o 4.5 (4-bit) 服务，当前使用本机语音兜底模式`,
+      kokoroReady: Boolean(kokoro),
+      message: kokoro
+        ? `开源神经语音 Kokoro v1.1-zh 已就绪（MiniCPM-o 4.5 全双工端口 ${p} 未启动）`
+        : `未检测到 127.0.0.1:${p} 的 MiniCPM-o 4.5 (4-bit) 服务，当前使用本机语音兜底模式`,
     };
   }
 }
@@ -140,62 +162,98 @@ export async function duplexTurnMiniCpm({
 }
 
 /**
- * Local macOS offline speech synthesis fallback using /usr/bin/say -> WAV base64.
+ * Local open-source neural speech synthesis using Kokoro v1.1-zh (sherpa-onnx, Apache 2.0),
+ * with automatic fallback to macOS /usr/bin/say if Kokoro runtime is unavailable.
  */
 export function synthesizeLocalSpeechMac(text) {
   return new Promise((resolve, reject) => {
-    if (!fs.existsSync('/usr/bin/say')) {
-      reject(new Error('当前系统不支持本机 say 语音合成'));
-      return;
-    }
     const clean = String(text || '')
       .replace(/[#*`>_~]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 500);
+      .slice(0, 600);
     if (!clean) {
       resolve(null);
       return;
     }
+
     const tmpFile = path.join(os.tmpdir(), `aidt-tts-${Date.now()}-${Math.random().toString(16).slice(2)}.wav`);
-    execFile(
-      '/usr/bin/say',
-      ['-v', 'Tingting', '-o', tmpFile, '--data-format=LEI16@22050', clean],
-      { timeout: 25000 },
-      (err) => {
-        if (err) {
-          // Fallback without explicit voice name if Tingting is not installed
-          execFile(
-            '/usr/bin/say',
-            ['-o', tmpFile, '--data-format=LEI16@22050', clean],
-            { timeout: 25000 },
-            (err2) => {
-              if (err2) {
-                try {
-                  fs.unlinkSync(tmpFile);
-                } catch {}
-                return reject(err2);
-              }
-              try {
-                const buf = fs.readFileSync(tmpFile);
-                fs.unlinkSync(tmpFile);
-                resolve(buf.toString('base64'));
-              } catch (e) {
-                reject(e);
-              }
-            }
-          );
-          return;
+    const kokoro = findKokoroRuntime();
+
+    if (kokoro) {
+      const child = spawn(kokoro.bin, [tmpFile, '1.0'], {
+        cwd: kokoro.dir,
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.on('data', (d) => (stderr += d.toString()));
+      child.on('error', () => fallbackSay());
+      child.on('close', (code) => {
+        if (code === 0 && fs.existsSync(tmpFile) && fs.statSync(tmpFile).size > 44) {
+          try {
+            const buf = fs.readFileSync(tmpFile);
+            fs.unlinkSync(tmpFile);
+            resolve(buf.toString('base64'));
+            return;
+          } catch {
+            // fall through
+          }
         }
         try {
-          const buf = fs.readFileSync(tmpFile);
-          fs.unlinkSync(tmpFile);
-          resolve(buf.toString('base64'));
-        } catch (e) {
-          reject(e);
-        }
+          if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+        } catch {}
+        fallbackSay();
+      });
+      child.stdin.write(clean, 'utf8');
+      child.stdin.end();
+      return;
+    }
+
+    fallbackSay();
+
+    function fallbackSay() {
+      if (!fs.existsSync('/usr/bin/say')) {
+        reject(new Error('当前系统缺少 Kokoro 语音运行时与本机 say 语音合成'));
+        return;
       }
-    );
+      execFile(
+        '/usr/bin/say',
+        ['-v', 'Tingting', '-o', tmpFile, '--data-format=LEI16@22050', clean],
+        { timeout: 25000 },
+        (err) => {
+          if (err) {
+            execFile(
+              '/usr/bin/say',
+              ['-o', tmpFile, '--data-format=LEI16@22050', clean],
+              { timeout: 25000 },
+              (err2) => {
+                if (err2) {
+                  try {
+                    fs.unlinkSync(tmpFile);
+                  } catch {}
+                  return reject(err2);
+                }
+                try {
+                  const buf = fs.readFileSync(tmpFile);
+                  fs.unlinkSync(tmpFile);
+                  resolve(buf.toString('base64'));
+                } catch (e) {
+                  reject(e);
+                }
+              }
+            );
+            return;
+          }
+          try {
+            const buf = fs.readFileSync(tmpFile);
+            fs.unlinkSync(tmpFile);
+            resolve(buf.toString('base64'));
+          } catch (e) {
+            reject(e);
+          }
+        }
+      );
+    }
   });
 }
 

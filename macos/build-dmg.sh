@@ -55,6 +55,12 @@ cp -R "$root/server" "$app/Contents/Resources/app/server"
 cp -R "$root/voice" "$app/Contents/Resources/app/voice"
 cp "$root/package.json" "$app/Contents/Resources/app/package.json"
 
+speech_src="${AIDT_SPEECH_RUNTIME:-/Applications/FutureLab.app/Contents/Resources/speech-output}"
+if [ -d "$speech_src" ]; then
+  echo "    内置开源神经语音引擎 Kokoro v1.1-zh..."
+  cp -R "$speech_src" "$app/Contents/Resources/speech-output"
+fi
+
 echo "4/6 编译原生 macOS 应用壳 (arm64)..."
 swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
   -module-cache-path "$stage/swift-cache" \
@@ -63,6 +69,9 @@ swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
 
 echo "5/6 执行本机签名校验..."
 codesign --force --sign - "$app/Contents/Resources/runtime/node"
+if [ -d "$app/Contents/Resources/speech-output" ]; then
+  find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "futurelab-kokoro" \) -exec codesign --force --sign - {} \;
+fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 

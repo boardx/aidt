@@ -130,6 +130,10 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         env["AIDT_PORT"] = String(serverPort)
         env["AIDT_DATA_DIR"] = dataDir.path
         env["AIDT_OUTPUT_DIR"] = outputDir.path
+        let speechDir = resURL.appendingPathComponent("speech-output", isDirectory: true)
+        if FileManager.default.fileExists(atPath: speechDir.path) {
+            env["AIDT_SPEECH_RUNTIME"] = speechDir.path
+        }
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

@@ -94,6 +94,35 @@ export class FacilitatorVoiceController {
     }
   }
 
+  async playAudioUrl(url: string) {
+    this.stopSpeaking();
+    if (!url) return;
+    this.speaking = true;
+    this.callbacks.onState('speaking');
+    return new Promise<void>((resolve) => {
+      const audio = new Audio(url);
+      this.currentAudio = audio;
+      audio.onended = () => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      };
+      audio.onerror = () => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      };
+      audio.play().catch(() => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      });
+    });
+  }
+
   async playAudioBase64(base64: string, mimeType = 'audio/wav') {
     this.stopSpeaking();
     if (!base64) return;

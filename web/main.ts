@@ -33,6 +33,7 @@ let voiceStatus: VoiceStatus = {
 let voiceState: 'idle' | 'listening' | 'thinking' | 'speaking' = 'idle';
 let voicePort = 8088;
 let autoSpeakReplies = true;
+let autoIntroVoice = true;
 let drawerOpen = false;
 let busy = false;
 let page = -1; // -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report
@@ -152,11 +153,22 @@ const voiceController = new FacilitatorVoiceController({
 });
 
 function formatVoiceState(): string {
-  const modeTag = voiceStatus.ok ? 'MiniCPM-o 4.5 全双工' : '本机语音引导';
+  const modeTag = voiceStatus.ok
+    ? 'MiniCPM-o 4.5 全双工'
+    : voiceStatus.mode === 'kokoro-v1.1-zh'
+      ? 'Kokoro v1.1-zh 开源语音'
+      : '本机语音引导';
   if (voiceState === 'listening') return `${modeTag} · 正在聆听小组讨论（说话即可交互）`;
   if (voiceState === 'thinking') return `${modeTag} · 引导师正在思考…`;
   if (voiceState === 'speaking') return `${modeTag} · 引导师播报中（开口可随时打断）`;
-  return `${modeTag} · 待机中`;
+  return `${modeTag} · 进步自动语音引导${autoIntroVoice ? '已开启' : '已关闭'}`;
+}
+
+function playStepOpeningVoice(stepTarget: number) {
+  const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
+  if (stepNum < 1 || stepNum > 7) return;
+  const audioUrl = `/assets/audio/step-0${stepNum}.wav`;
+  void voiceController.playAudioUrl(audioUrl);
 }
 
 async function refreshVoiceEngine() {
@@ -253,6 +265,7 @@ async function go(target: number) {
     clearInterval(crazyTimerId);
     crazyTimerId = null;
   }
+  voiceController.stopSpeaking();
   if (!isUnlocked(target)) {
     page = -1;
     location.hash = '';
@@ -287,6 +300,9 @@ async function go(target: number) {
   }
   render();
   window.scrollTo(0, 0);
+  if (autoIntroVoice && ((target >= 0 && target <= 5) || target === 7)) {
+    playStepOpeningVoice(target);
+  }
 }
 
 // --- Topbar & Engine Drawer ---
@@ -761,7 +777,7 @@ function renderStage() {
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
               <div>
-                <strong>现场引导师 · ${voiceStatus.ok ? 'MiniCPM-o 4.5 全双工' : '本机语音模式'}</strong>
+                <strong>现场引导师 · ${voiceStatus.ok ? 'MiniCPM-o 4.5 全双工' : 'Kokoro v1.1-zh 开源神经音色'}</strong>
                 <div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>
               </div>
             </div>
@@ -769,7 +785,8 @@ function renderStage() {
               <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
                 ${voiceLive ? '⏹ 停止语音引导' : '🎙️ 开启全双工语音引导'}
               </button>
-              <button id="btn-voice-intro" type="button">🔊 播报本步引导</button>
+              <button id="btn-voice-intro" type="button">🔊 重播本步引导</button>
+              <button id="btn-voice-auto-intro" type="button">自动开场：${autoIntroVoice ? '开' : '关'}</button>
               <button id="btn-voice-stop-speak" type="button">静音打断</button>
             </div>
           </div>
@@ -877,7 +894,11 @@ function renderStage() {
     }
   });
   appEl.querySelector('#btn-voice-intro')?.addEventListener('click', () => {
-    void voiceController.speakText(meta.spokenIntro);
+    playStepOpeningVoice(idx);
+  });
+  appEl.querySelector('#btn-voice-auto-intro')?.addEventListener('click', () => {
+    autoIntroVoice = !autoIntroVoice;
+    render();
   });
   appEl.querySelector('#btn-voice-stop-speak')?.addEventListener('click', () => {
     voiceController.stopSpeaking();
@@ -1427,6 +1448,23 @@ function renderReportPage() {
   appEl.innerHTML = `
     <div class="stage-work">
       <section class="panel chat-panel">
+        <div class="facilitator-bar">
+          <div class="facilitator-top">
+            <div class="facilitator-status">
+              <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+              <div>
+                <strong>现场引导师 · Kokoro v1.1-zh 开源神经音色</strong>
+                <div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>
+              </div>
+            </div>
+            <div class="facilitator-controls">
+              <button id="btn-report-intro" type="button">🔊 重播本步引导</button>
+              <button id="btn-report-auto-intro" type="button">自动开场：${autoIntroVoice ? '开' : '关'}</button>
+              <button id="btn-report-mute" type="button">静音打断</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-action-card">📌 桌面白板动作：请小组一起回顾白板上的全部成果便利贴，补充团队分工、实施进展或成效证据，由引导师整合成六章项目报告并导出 PDF。</div>
         <div class="conversation">
           <div class="turn">
             <div class="turn-head">
@@ -1471,6 +1509,13 @@ function renderReportPage() {
       </section>
     </div>
   `;
+
+  appEl.querySelector('#btn-report-intro')?.addEventListener('click', () => playStepOpeningVoice(7));
+  appEl.querySelector('#btn-report-auto-intro')?.addEventListener('click', () => {
+    autoIntroVoice = !autoIntroVoice;
+    render();
+  });
+  appEl.querySelector('#btn-report-mute')?.addEventListener('click', () => voiceController.stopSpeaking());
 
   if (nextFact && !rep.markdown) {
     const saveFact = async (val: string) => {
