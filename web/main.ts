@@ -1,0 +1,1635 @@
+import './style.css';
+import { marked } from 'marked';
+import type { EngineStatus, StepState, Workshop, WorkshopSummary } from './types';
+import { FacilitatorVoiceController, type VoiceStatus } from './voice';
+import {
+  CARD_TITLES,
+  LOGO_HORIZONTAL,
+  SCAMPER_METHODS,
+  STEP_META,
+  TEMPLATE_CSS,
+  materializeCard,
+  numberQuestions,
+} from './templates';
+
+// --- Global App State ---
+let workshop: Workshop | null = null;
+let workshops: WorkshopSummary[] = [];
+let engineStatus: EngineStatus = {
+  ok: false,
+  port: 11434,
+  models: [],
+  activeModel: '',
+  message: '正在检查本地 Ollama 模型…',
+};
+let voiceStatus: VoiceStatus = {
+  ok: false,
+  mode: 'fallback-local-speech',
+  port: 8088,
+  model: 'MiniCPM-o 4.5 (4-bit · ~5.5GB)',
+  duplex: false,
+  message: '正在检查 MiniCPM-o 4.5 本地全双工语音服务…',
+};
+let voiceState: 'idle' | 'listening' | 'thinking' | 'speaking' = 'idle';
+let voicePort = 8088;
+let autoSpeakReplies = true;
+let drawerOpen = false;
+let busy = false;
+let page = -1; // -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report
+let selectedCard = 0;
+let editingCard = false;
+let dirtyCard = false;
+let reportEditing = false;
+
+// Crazy 8s timer state (8 panels x 60s)
+let crazySeconds = 480;
+let crazyTimerId: number | null = null;
+
+const topbarEl = document.getElementById('topbar') as HTMLElement;
+const drawerEl = document.getElementById('engine-drawer') as HTMLElement;
+const appEl = document.getElementById('app') as HTMLElement;
+
+// --- API Helpers ---
+async function api<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `请求失败 (${res.status})`);
+  }
+  return data as T;
+}
+
+function currentEnginePayload() {
+  return {
+    port: workshop?.engine.port || engineStatus.port || 11434,
+    model: engineStatus.ok ? workshop?.engine.model || engineStatus.activeModel : '',
+  };
+}
+
+function isUnlocked(n: number): boolean {
+  if (!workshop) return false;
+  if (n <= 0 || n === 6) return true;
+  const limit = n === 7 ? 6 : n;
+  return workshop.steps.slice(0, limit).every((s) => s.confirmed);
+}
+
+function stageCanConfirm(idx: number, st: StepState): boolean {
+  if (st.confirmed) return true;
+  if (idx === 1) return Boolean(workshop?.artifacts.saved[2] || (st.ready && st.fields['一句原话'] && st.fields['当时情境']));
+  if (idx === 2) {
+    return Boolean(st.personaChosen && st.hmwChoice && STEP_META[2].required.every((k) => st.fields[k]));
+  }
+  if (idx === 4) {
+    return Boolean(
+      st.canConfirm &&
+        st.prototypeImage !== null &&
+        st.prototypeImage !== undefined &&
+        (st.prototypeImage !== 2 || st.storyApproved || st.customPrototypeImage)
+    );
+  }
+  if (idx === 5) return Boolean(st.ready && st.canConfirm);
+  return Boolean(st.ready || st.canConfirm);
+}
+
+// --- Engine Controls ---
+const voiceController = new FacilitatorVoiceController({
+  onLevel: (level) => {
+    const bars = document.querySelectorAll<HTMLElement>('.voice-meter span');
+    const multipliers = [0.6, 1.0, 0.8, 1.1, 0.65];
+    bars.forEach((bar, i) => {
+      const h = Math.max(4, Math.min(18, Math.round(4 + level * 16 * multipliers[i % multipliers.length])));
+      bar.style.height = `${h}px`;
+    });
+  },
+  onState: (next) => {
+    voiceState = next;
+    const label = document.getElementById('voice-state-text');
+    if (label) label.textContent = formatVoiceState();
+  },
+  onAudioTurn: async (wavBase64) => {
+    if (!workshop || page < 0 || page > 5) return;
+    const res = await api<{
+      workshop: Workshop;
+      reply: string;
+      replyAudioBase64?: string;
+      mimeType?: string;
+    }>(`/api/workshops/${workshop.id}/steps/${page}/voice-duplex`, {
+      method: 'POST',
+      body: JSON.stringify({ audioBase64: wavBase64, voicePort }),
+    });
+    workshop = res.workshop;
+    render();
+    if (res.replyAudioBase64) {
+      await voiceController.playAudioBase64(res.replyAudioBase64, res.mimeType || 'audio/wav');
+    } else if (res.reply && autoSpeakReplies) {
+      await voiceController.speakText(res.reply);
+    }
+  },
+  onTranscriptTurn: async (text) => {
+    if (!workshop || page < 0 || page > 5) return;
+    const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
+      `/api/workshops/${workshop.id}/steps/${page}/message`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message: text, engine: currentEnginePayload() }),
+      }
+    );
+    workshop = res.workshop;
+    if (res.generateDiscoveryCard) {
+      await syncMaterializedArtifacts(1, [2]);
+    }
+    render();
+    if (res.reply && autoSpeakReplies) {
+      await voiceController.speakText(res.reply);
+    }
+  },
+  onError: (msg) => {
+    alert(msg);
+  },
+});
+
+function formatVoiceState(): string {
+  const modeTag = voiceStatus.ok ? 'MiniCPM-o 4.5 全双工' : '本机语音引导';
+  if (voiceState === 'listening') return `${modeTag} · 正在聆听小组讨论（说话即可交互）`;
+  if (voiceState === 'thinking') return `${modeTag} · 引导师正在思考…`;
+  if (voiceState === 'speaking') return `${modeTag} · 引导师播报中（开口可随时打断）`;
+  return `${modeTag} · 待机中`;
+}
+
+async function refreshVoiceEngine() {
+  try {
+    voiceStatus = await api<VoiceStatus>(`/api/voice/status?port=${encodeURIComponent(voicePort)}`);
+  } catch {
+    voiceStatus = {
+      ok: false,
+      mode: 'fallback-local-speech',
+      port: voicePort,
+      model: 'MiniCPM-o 4.5 (4-bit · ~5.5GB)',
+      duplex: false,
+      message: `未检测到 127.0.0.1:${voicePort} 的 MiniCPM-o 4.5 (4-bit) 服务`,
+    };
+  }
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+}
+
+async function startMiniCpmVoice() {
+  if (busy) return;
+  busy = true;
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+  try {
+    voiceStatus = await api<VoiceStatus>('/api/voice/start', {
+      method: 'POST',
+      body: JSON.stringify({ port: voicePort }),
+    });
+  } catch (err) {
+    alert((err as Error).message);
+  } finally {
+    busy = false;
+    renderTopbar();
+    if (drawerOpen) renderDrawer();
+  }
+}
+
+async function refreshEngine() {
+  const port = workshop?.engine.port || engineStatus.port || 11434;
+  const pref = workshop?.engine.model || '';
+  try {
+    engineStatus = await api<EngineStatus>(
+      `/api/engine/status?port=${encodeURIComponent(port)}&model=${encodeURIComponent(pref)}`
+    );
+    if (workshop && engineStatus.activeModel && !engineStatus.models.some((m) => m.name === workshop!.engine.model)) {
+      workshop.engine.model = engineStatus.activeModel;
+    }
+  } catch {
+    engineStatus = {
+      ok: false,
+      port,
+      models: [],
+      activeModel: '',
+      message: `未检测到 127.0.0.1:${port} 上的本地 Ollama`,
+    };
+  }
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+}
+
+async function startLocalOllama() {
+  if (busy) return;
+  busy = true;
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+  try {
+    const port = workshop?.engine.port || 11434;
+    engineStatus = await api<EngineStatus>('/api/engine/start', {
+      method: 'POST',
+      body: JSON.stringify({ port }),
+    });
+    if (workshop && engineStatus.activeModel) {
+      workshop.engine.model = engineStatus.activeModel;
+      await api(`/api/workshops/${workshop.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ engine: workshop.engine }),
+      });
+    }
+  } catch (err) {
+    alert((err as Error).message);
+  } finally {
+    busy = false;
+    renderTopbar();
+    if (drawerOpen) renderDrawer();
+  }
+}
+
+// --- Navigation ---
+async function go(target: number) {
+  if (!workshop) return;
+  if (dirtyCard && !confirm('当前模板还有未保存的编辑，确定离开？')) return;
+  if (crazyTimerId !== null) {
+    clearInterval(crazyTimerId);
+    crazyTimerId = null;
+  }
+  if (!isUnlocked(target)) {
+    page = -1;
+    location.hash = '';
+    render();
+    return;
+  }
+  if (target >= 0 && target <= 5) {
+    try {
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${target}/enter`, {
+        method: 'POST',
+      });
+      workshop = res.workshop;
+    } catch (err) {
+      alert((err as Error).message);
+      page = -1;
+      render();
+      return;
+    }
+  }
+  page = target;
+  editingCard = false;
+  dirtyCard = false;
+  if (target >= 0 && target <= 5) {
+    selectedCard = STEP_META[target].cardIndexes[0];
+    location.hash = `step-${target + 1}`;
+  } else if (target === 7) {
+    location.hash = 'step-7';
+  } else if (target === 6) {
+    location.hash = 'review';
+  } else {
+    location.hash = '';
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+
+// --- Topbar & Engine Drawer ---
+function renderTopbar() {
+  const dotState = busy ? 'busy' : engineStatus.ok ? 'ok' : 'off';
+  const engineLabel = busy
+    ? '本地模型推理中…'
+    : engineStatus.ok
+      ? `本地模型 · ${workshop?.engine.model || engineStatus.activeModel}`
+      : '本地引擎未连接';
+
+  topbarEl.innerHTML = `
+    <div class="topbar-left">
+      <div class="brand-lockup" id="nav-home" title="返回工作坊总览">
+        <img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院" />
+        <span class="brand-divider"></span>
+        <div class="brand-subtitle">
+          <strong>AIDT 七步工作坊</strong>
+          <small>${escapeHtml(workshop?.title || '本地离线版')}</small>
+        </div>
+      </div>
+      ${
+        page >= 0 && page <= 5
+          ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">第 0${page + 1} 步 · ${STEP_META[page].title}</strong>`
+          : page === 7
+            ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">第 07 步 · 生成项目报告</strong>`
+            : page === 6
+              ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">成果回顾</strong>`
+              : ''
+      }
+    </div>
+    <div class="topbar-right">
+      <button class="engine-pill" id="btn-toggle-drawer" type="button">
+        <span class="engine-dot" data-state="${dotState}"></span>
+        <span>${escapeHtml(engineLabel)}</span>
+      </button>
+      <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">项目总览</button>
+      <button id="btn-review" class="${page === 6 ? 'primary' : ''}">成果回顾</button>
+    </div>
+  `;
+
+  topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-1));
+  topbarEl.querySelector('#btn-back-overview')?.addEventListener('click', () => go(-1));
+  topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
+  topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
+  topbarEl.querySelector('#btn-toggle-drawer')?.addEventListener('click', () => {
+    drawerOpen = !drawerOpen;
+    drawerEl.hidden = !drawerOpen;
+    if (drawerOpen) renderDrawer();
+  });
+}
+
+function renderDrawer() {
+  if (!workshop) return;
+  const models = engineStatus.models;
+  const curModel = workshop.engine.model || engineStatus.activeModel;
+  const modelOptions = models.length
+    ? models
+        .map(
+          (m) =>
+            `<option value="${escapeHtml(m.name)}" ${m.name === curModel ? 'selected' : ''}>${escapeHtml(m.name)} (${(m.size / 1e9).toFixed(1)} GB)</option>`
+        )
+        .join('')
+    : `<option value="${escapeHtml(curModel || 'qwen3.5:4b')}">${escapeHtml(curModel || 'qwen3.5:4b')}（未检测到）</option>`;
+
+  drawerEl.innerHTML = `
+    <div class="drawer-grid">
+      <div class="drawer-card">
+        <h3>
+          <span>本地模型引擎（Ollama · 仅本机回环）</span>
+          <small style="color:${engineStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${escapeHtml(engineStatus.message)}</small>
+        </h3>
+        <div class="form-row">
+          <label>
+            本地模型
+            <select id="eng-model">${modelOptions}</select>
+          </label>
+          <label>
+            本机端口
+            <input id="eng-port" type="number" min="1" max="65535" value="${workshop.engine.port || 11434}" style="width:100px;min-width:90px" />
+          </label>
+          <button id="eng-start" class="accent" ${busy ? 'disabled' : ''}>启动本地 Ollama</button>
+          <button id="eng-check" ${busy ? 'disabled' : ''}>检查模型</button>
+        </div>
+        <p class="drawer-note">参考 FutureLab 本地架构：强制使用 127.0.0.1 回环地址与 OLLAMA_NO_CLOUD=1，不连接远程云端模型，工作坊数据全部保存在本机。</p>
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+        <h3>
+          <span>实时全双工语音模型 · MiniCPM-o 4.5 (4-bit)</span>
+          <small style="color:${voiceStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${voiceStatus.ok ? '已连接全双工' : '兜底模式可用'}</small>
+        </h3>
+        <div class="form-row">
+          <label>
+            端到端全双工方案
+            <input type="text" value="MiniCPM-o 4.5 (4-bit · 约 5.5GB)" readonly style="min-width:220px;background:var(--surface)" />
+          </label>
+          <label>
+            语音端口
+            <input id="voice-port" type="number" min="1" max="65535" value="${voicePort}" style="width:92px;min-width:84px" />
+          </label>
+          <button id="voice-start" class="primary" ${busy ? 'disabled' : ''}>启动 MiniCPM-o 4.5</button>
+          <button id="voice-check" ${busy ? 'disabled' : ''}>检查语音引擎</button>
+        </div>
+        <p class="drawer-note">${escapeHtml(voiceStatus.message)}。硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见 <code>voice/README.md</code>。</p>
+      </div>
+      <div class="drawer-card">
+        <h3>
+          <span>工作坊项目管理</span>
+          <button id="ws-new" class="primary" style="padding:4px 10px;font-size:12px">+ 新建工作坊</button>
+        </h3>
+        <div class="form-row">
+          <label style="flex:1">
+            当前工作坊名称
+            <input id="ws-title-input" type="text" value="${escapeHtml(workshop.title)}" />
+          </label>
+          <button id="ws-save-title">保存名称</button>
+        </div>
+        <div class="ws-list">
+          ${workshops
+            .map(
+              (w) => `
+            <div class="ws-item ${w.id === workshop?.id ? 'active' : ''}">
+              <span><strong>${escapeHtml(w.title)}</strong> · ${w.confirmedCount}/6 步${w.reportConfirmed ? ' · 已成稿' : ''}</span>
+              <div>
+                ${w.id !== workshop?.id ? `<button data-load-ws="${w.id}" style="padding:3px 8px;font-size:12px">切换</button>` : '<small style="color:var(--ok)">当前</small>'}
+              </div>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  drawerEl.querySelector('#eng-start')?.addEventListener('click', startLocalOllama);
+  drawerEl.querySelector('#voice-start')?.addEventListener('click', async () => {
+    voicePort = Number((drawerEl.querySelector('#voice-port') as HTMLInputElement).value || 8088);
+    await startMiniCpmVoice();
+  });
+  drawerEl.querySelector('#voice-check')?.addEventListener('click', async () => {
+    voicePort = Number((drawerEl.querySelector('#voice-port') as HTMLInputElement).value || 8088);
+    await refreshVoiceEngine();
+  });
+  drawerEl.querySelector('#eng-check')?.addEventListener('click', async () => {
+    const portVal = Number((drawerEl.querySelector('#eng-port') as HTMLInputElement).value || 11434);
+    const modelVal = (drawerEl.querySelector('#eng-model') as HTMLSelectElement).value;
+    workshop!.engine.port = portVal;
+    workshop!.engine.model = modelVal;
+    await api(`/api/workshops/${workshop!.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ engine: workshop!.engine }),
+    });
+    await Promise.all([refreshEngine(), refreshVoiceEngine()]);
+  });
+
+  drawerEl.querySelector('#eng-model')?.addEventListener('change', async (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    workshop!.engine.model = val;
+    await api(`/api/workshops/${workshop!.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ engine: workshop!.engine }),
+    });
+    renderTopbar();
+  });
+
+  drawerEl.querySelector('#ws-save-title')?.addEventListener('click', async () => {
+    const title = (drawerEl.querySelector('#ws-title-input') as HTMLInputElement).value.trim();
+    if (!title) return;
+    const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>(`/api/workshops/${workshop!.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    });
+    workshop = res.workshop;
+    workshops = res.workshops;
+    renderTopbar();
+    renderDrawer();
+    render();
+  });
+
+  drawerEl.querySelector('#ws-new')?.addEventListener('click', async () => {
+    const title = prompt('请输入新工作坊名称：', `设计思维工作坊 · 第 ${workshops.length + 1} 轮`);
+    if (!title) return;
+    const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>('/api/workshops', {
+      method: 'POST',
+      body: JSON.stringify({ title, engine: workshop!.engine }),
+    });
+    workshop = res.workshop;
+    workshops = res.workshops;
+    page = -1;
+    renderTopbar();
+    renderDrawer();
+    render();
+  });
+
+  drawerEl.querySelectorAll('[data-load-ws]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-load-ws');
+      if (!id) return;
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${id}`);
+      workshop = res.workshop;
+      page = -1;
+      renderTopbar();
+      renderDrawer();
+      render();
+    });
+  });
+}
+
+// --- Artifact Card Preview / Edit / Export ---
+async function syncMaterializedArtifacts(stepIndex: number, cardIndexes: number[]) {
+  if (!workshop) return;
+  const payload = cardIndexes.map((cardIndex) => {
+    const html = materializeCard(workshop!, stepIndex, cardIndex);
+    workshop!.artifacts.drafts[cardIndex] = html;
+    workshop!.artifacts.saved[cardIndex] = html;
+    return { index: cardIndex, html };
+  });
+  const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIndex}/action`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'sync_artifacts', artifacts: payload }),
+  });
+  workshop = res.workshop;
+}
+
+function renderArtifactPanelHtml(indexes: number[]): string {
+  if (!indexes.length) {
+    return `
+      <section class="panel artifact-panel">
+        <div class="artifactbar"><span>◇ 产物模板</span></div>
+        <p style="color:var(--muted);padding:16px 0">还没有已生成的产物。在左侧完成对话收集并确认后，可编辑与可导出 PDF 的标准卡片会在这里显示。</p>
+      </section>
+    `;
+  }
+  return `
+    <section class="panel artifact-panel">
+      <div class="artifactbar">
+        <span>◇ 产物模板</span>
+        <small style="color:var(--muted);font-weight:400">支持在线微调与 A4/A1 印刷级导出</small>
+      </div>
+      ${indexes
+        .map(
+          (i) => `
+        <section class="artifact-item" data-artifact="${i}">
+          <div class="artifact-head">
+            <strong class="artifact-title">${CARD_TITLES[i]}</strong>
+            <button data-edit="${i}">编辑</button>
+            <button data-save="${i}" class="primary">保存编辑</button>
+            <button data-pdf="${i}">导出 PDF</button>
+          </div>
+          <div class="status-line" role="status"></div>
+          <iframe class="artifact-frame" title="${CARD_TITLES[i]}预览" scrolling="no"></iframe>
+        </section>
+      `
+        )
+        .join('')}
+    </section>
+  `;
+}
+
+function mountArtifactIframes() {
+  if (!workshop) return;
+  appEl.querySelectorAll<HTMLElement>('[data-artifact]').forEach((item) => {
+    const idx = Number(item.dataset.artifact);
+    const frame = item.querySelector('iframe') as HTMLIFrameElement;
+    const statusEl = item.querySelector('.status-line') as HTMLElement;
+    const html = workshop!.artifacts.drafts[idx] || workshop!.artifacts.saved[idx];
+    if (!html) return;
+
+    const editable = editingCard && idx === selectedCard;
+    const markup = html.replaceAll('contenteditable="true"', `contenteditable="${editable}"`);
+    frame.onload = () => {
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      const article = doc.querySelector('article');
+      if (article) {
+        frame.style.height = Math.max(420, Math.ceil(article.getBoundingClientRect().bottom + 24)) + 'px';
+      }
+      doc.addEventListener('input', () => {
+        dirtyCard = true;
+        statusEl.textContent = '有未保存的修改（保存上游卡片会将下游标为待复核）';
+      });
+    };
+    frame.srcdoc =
+      `<!doctype html><meta charset="utf-8"><style>${TEMPLATE_CSS}` +
+      `body{background:#fff}article{width:96%;aspect-ratio:auto;min-height:420px;margin:8px auto;padding:3.5%;gap:12px}` +
+      `h1{font-size:24px}.brand-logo{height:38px}[contenteditable="true"]{outline:1.5px dashed #b83a3a;border-radius:4px}</style>` +
+      markup;
+
+    item.querySelector(`[data-edit="${idx}"]`)?.addEventListener('click', () => {
+      if (editingCard && selectedCard === idx) return;
+      if (dirtyCard && !confirm('当前模板还有未保存的编辑，切换？')) return;
+      selectedCard = idx;
+      editingCard = true;
+      dirtyCard = false;
+      mountArtifactIframes();
+      statusEl.textContent = '已开启编辑模式，可直接点击右侧卡片字段修改';
+    });
+
+    item.querySelector(`[data-save="${idx}"]`)?.addEventListener('click', async () => {
+      if (!editingCard || selectedCard !== idx) return;
+      const doc = frame.contentDocument;
+      const article = doc?.querySelector('article')?.cloneNode(true) as HTMLElement | null;
+      if (!article) return;
+      article.querySelectorAll('[contenteditable]').forEach((el) => el.setAttribute('contenteditable', 'true'));
+      const savedHtml = article.outerHTML;
+      const res = await api<{ workshop: Workshop; ownerStep: number }>(
+        `/api/workshops/${workshop!.id}/artifacts/${idx}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ html: savedHtml }),
+        }
+      );
+      workshop = res.workshop;
+      editingCard = false;
+      dirtyCard = false;
+      if (page === 6 && res.ownerStep >= 0) {
+        page = res.ownerStep;
+      }
+      render();
+      const s = appEl.querySelector(`[data-artifact="${idx}"] .status-line`);
+      if (s) s.textContent = '模板已保存。下游步骤已保留旧稿并标为「待复核」，需重新确认本步。';
+    });
+
+    item.querySelector(`[data-pdf="${idx}"]`)?.addEventListener('click', () => {
+      if (dirtyCard) {
+        statusEl.textContent = '请先保存编辑，再导出 PDF';
+        return;
+      }
+      const savedHtml = workshop!.artifacts.saved[idx] || html;
+      const w = window.open('', '_blank');
+      if (!w) {
+        statusEl.textContent = '请允许浏览器打开打印预览窗口';
+        return;
+      }
+      w.document.write(
+        `<!doctype html><meta charset="utf-8"><title>${CARD_TITLES[idx]} · 中国传媒大学设计思维学院</title>` +
+          `<style>${TEMPLATE_CSS}</style>` +
+          savedHtml.replaceAll('contenteditable="true"', 'contenteditable="false"')
+      );
+      w.document.close();
+      w.addEventListener('load', () => w.print(), { once: true });
+      if (w.document.readyState === 'complete') w.print();
+    });
+  });
+}
+
+// --- Overview Page ---
+function renderOverview() {
+  if (!workshop) return;
+  const icons = [
+    '<circle cx="12" cy="12" r="9"/><path d="m15 9-2 5-5 2 2-5z"/>',
+    '<circle cx="10" cy="7" r="4"/><path d="M2 21v-2a8 8 0 0 1 16 0v2M17 4a4 4 0 0 1 0 8m2 2a7 7 0 0 1 3 6"/>',
+    '<path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M7 12h10"/>',
+    '<path d="M9 18h6m-5 4h4m3-7a7 7 0 1 0-10 0l2 2h6z"/>',
+    '<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
+    '<path d="M21 4v5h-5M3 20v-5h5M4 10a8 8 0 0 1 14-5l3 4M3 15l3 4a8 8 0 0 0 14-5"/>',
+  ];
+
+  const confirmedCount = workshop.steps.filter((s) => s.confirmed).length;
+
+  appEl.className = 'overview';
+  appEl.innerHTML = `
+    <div class="hero">
+      <div>
+        <span class="hero-tag">中国传媒大学 · 设计思维学院 · AIDT 本地工作坊</span>
+        <h1>设计思维七步工作坊</h1>
+        <p>由本机 Ollama 模型全程辅助，逐项收集材料、确认标准卡片产物，直至生成六章项目报告（已完成 ${confirmedCount} / 6 步）。</p>
+      </div>
+      <div class="hero-actions">
+        <button class="primary" id="hero-review">成果回顾 →</button>
+      </div>
+    </div>
+    <div class="grid">
+      ${STEP_META.map((meta, i) => {
+        const st = workshop!.steps[i];
+        const open = isUnlocked(i);
+        const statusHtml = st.confirmed
+          ? '<span class="badge-ok">✓ 已确认</span>'
+          : st.needsReview
+            ? '<span class="badge-warn">⚠ 上游变更 · 待复核</span>'
+            : open
+              ? '<span class="badge-muted">待确认</span>'
+              : `<span class="badge-muted">待第 0${i} 步确认后解锁</span>`;
+        return `
+          <button class="tile" data-step="${i}" ${!open ? 'disabled' : ''}>
+            <div class="tile-top">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icons[i]}</svg>
+              <span class="tile-num">0${i + 1}</span>
+            </div>
+            <h2>${meta.title}</h2>
+            <p>${meta.subtitle}</p>
+            <div class="tile-foot">${statusHtml}<span>→</span></div>
+          </button>
+        `;
+      }).join('')}
+      <button class="tile" data-step="7" ${!isUnlocked(7) ? 'disabled' : ''}>
+        <div class="tile-top">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span class="tile-num">07</span>
+        </div>
+        <h2>生成项目报告</h2>
+        <p>汇集前六步已确认成果，按六章大纲由本地模型撰写正文并导出 PDF。</p>
+        <div class="tile-foot">
+          ${
+            !isUnlocked(7)
+              ? '<span class="badge-muted">待前六步全部确认后解锁</span>'
+              : workshop.report.confirmed
+                ? '<span class="badge-ok">✓ 已确认 · 可导出 PDF</span>'
+                : workshop.report.markdown
+                  ? '<span class="badge-warn">草稿待确认</span>'
+                  : '<span class="badge-ok">已解锁 · 可生成报告</span>'
+          }
+          <span>→</span>
+        </div>
+      </button>
+    </div>
+  `;
+
+  appEl.querySelector('#hero-review')?.addEventListener('click', () => go(6));
+  appEl.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
+    btn.addEventListener('click', () => go(Number(btn.dataset.step)));
+  });
+}
+
+// --- Review Page ---
+function renderReview() {
+  if (!workshop) return;
+  const indexes = STEP_META.flatMap((m, i) => (workshop!.steps[i].confirmed ? m.cardIndexes : [])).filter(
+    (idx) => Boolean(workshop!.artifacts.saved[idx])
+  );
+  if (indexes.length && !indexes.includes(selectedCard)) {
+    selectedCard = indexes[0];
+  }
+  appEl.className = 'review-wrap';
+  appEl.innerHTML = `
+    <div class="review-head">
+      <h1>成果回顾</h1>
+      <p>查看、微调并导出本轮已确认的 AIDT 标准卡片（共 ${indexes.length} 份已确认产物）。</p>
+    </div>
+    ${renderArtifactPanelHtml(indexes)}
+  `;
+  if (indexes.length) mountArtifactIframes();
+}
+
+// --- Step 01..06 Stage Workspace ---
+function renderStage() {
+  if (!workshop) return;
+  const idx = page;
+  const meta = STEP_META[idx];
+  const st = workshop.steps[idx];
+  const savedIndexes = meta.cardIndexes.filter((i) => Boolean(workshop!.artifacts.saved[i]));
+
+  const ideaPhaseLabels: Record<string, string> = {
+    sketch: '速写点子',
+    scamper: '改造点子',
+    usage: '使用过程',
+    test: '最想验证什么',
+  };
+  const nextField =
+    idx === 3
+      ? ideaPhaseLabels[st.ideas.phase] || '按卡片提示操作'
+      : (idx === 1 && st.ready ? ['一句原话', '当时情境'] : meta.required).find((k) => !st.fields[k]) ||
+        '核对本轮内容';
+
+  const voiceLive = voiceController.isActive();
+
+  appEl.className = 'stage';
+  appEl.innerHTML = `
+    <div class="stage-work">
+      <section class="panel chat-panel">
+        <div class="facilitator-bar">
+          <div class="facilitator-top">
+            <div class="facilitator-status">
+              <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+              <div>
+                <strong>现场引导师 · ${voiceStatus.ok ? 'MiniCPM-o 4.5 全双工' : '本机语音模式'}</strong>
+                <div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>
+              </div>
+            </div>
+            <div class="facilitator-controls">
+              <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
+                ${voiceLive ? '⏹ 停止语音引导' : '🎙️ 开启全双工语音引导'}
+              </button>
+              <button id="btn-voice-intro" type="button">🔊 播报本步引导</button>
+              <button id="btn-voice-stop-speak" type="button">静音打断</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-action-card">${escapeHtml(meta.tableAction)}</div>
+        <div class="conversation" id="conversation">
+          <div class="turn">
+            <div class="turn-head">
+              <span class="avatar">AI</span>
+              <strong>AIDT · ${meta.title}</strong>
+              <span class="ai-badge">${engineStatus.ok ? '本地模型在线' : '离线模板模式'}</span>
+            </div>
+            <p>${meta.subtitle}<br>最终产出：${meta.cardIndexes.map((i) => CARD_TITLES[i]).join('、')}</p>
+            <p>${meta.prompt}</p>
+            <small style="color:var(--muted)">每轮只提示当前需要的一项。当前输入：<strong>${escapeHtml(nextField)}</strong>。也可发送「确认生成产物」检查材料完整性。</small>
+          </div>
+          ${
+            st.needsReview && !st.confirmed
+              ? `<div class="card-box warn-box"><strong>⚠ 上游成果已修改</strong><p>本步旧稿已保留。请复核右侧产物与对话记录，确认无误后点击「确认本步成果」重新解锁后续步骤。</p></div>`
+              : ''
+          }
+          <div id="handoff-slot"></div>
+          <div id="notes-slot"></div>
+          <div id="guide-slot"></div>
+          <div class="actions confirmation" ${!stageCanConfirm(idx, st) ? 'hidden' : ''}>
+            <button class="primary" id="btn-confirm-step" ${st.confirmed || busy ? 'disabled' : ''}>
+              ${st.confirmed ? '✓ 本步已确认' : '确认本步成果'}
+            </button>
+            ${st.confirmed ? `<button id="btn-next-step">${idx < 5 ? `进入第 0${idx + 2} 步 →` : '进入第 07 步生成报告 →'}</button>` : ''}
+            ${st.confirmed ? `<button id="btn-back-home">返回工作坊总览</button>` : ''}
+          </div>
+        </div>
+        <div class="composer">
+          <textarea id="chat-input" aria-label="发送消息给 AIDT" placeholder="输入小组讨论内容，Enter 发送，Shift+Enter 换行" ${busy ? 'disabled' : ''}></textarea>
+          <div class="composerbar">
+            <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>填入演示资料</button>
+            <small>${busy ? '正在调用本地 Ollama 模型…' : `AIDT · ${meta.title}`}</small>
+            <button id="btn-send" class="send-btn" type="button" aria-label="发送消息" ${busy ? 'disabled' : ''}>↑</button>
+          </div>
+        </div>
+      </section>
+      ${renderArtifactPanelHtml(savedIndexes)}
+    </div>
+  `;
+
+  // 1. Previous-step reference handoff
+  const handoffSlot = appEl.querySelector('#handoff-slot') as HTMLElement;
+  if (idx > 0) {
+    const prevMeta = STEP_META[idx - 1];
+    const prevFields = workshop.steps[idx - 1].fields;
+    const entries = Object.entries(prevFields).filter(([, v]) => Boolean(v));
+    const details = document.createElement('details');
+    details.className = 'card-box';
+    details.open = true;
+    details.innerHTML = `<summary>上一步参考资料 · 第 0${idx} 步 ${prevMeta.title}</summary>${entries
+      .map(([k, v]) => `<p><strong>${escapeHtml(k)}：</strong>${escapeHtml(v)}</p>`)
+      .join('')}`;
+    handoffSlot.append(details);
+  }
+  if (idx === 1 && workshop.steps[0].chosen) {
+    const p = document.createElement('div');
+    p.className = 'card-box';
+    p.innerHTML = `<strong>本轮命题</strong><p>${escapeHtml(workshop.steps[0].chosen)}</p>`;
+    handoffSlot.append(p);
+  }
+  if (idx === 3 && workshop.steps[2].hmwChoice) {
+    const p = document.createElement('div');
+    p.className = 'card-box';
+    p.innerHTML = `<strong>本轮固定 HMW</strong><p style="color:var(--accent);font-weight:600">${escapeHtml(workshop.steps[2].hmwChoice)}</p>`;
+    handoffSlot.append(p);
+  }
+
+  // 2. Chat history
+  const notesSlot = appEl.querySelector('#notes-slot') as HTMLElement;
+  for (const n of st.notes) {
+    const userP = document.createElement('p');
+    userP.className = 'bubble';
+    userP.textContent = n.value;
+    notesSlot.append(userP);
+
+    const aiDiv = document.createElement('div');
+    aiDiv.className = 'turn';
+    aiDiv.innerHTML = `
+      <div class="turn-head">
+        <strong>AIDT · ${meta.title}</strong>
+        ${n.aiPowered ? '<span class="ai-badge">本地模型生成</span>' : ''}
+      </div>
+      <p>${escapeHtml(n.reply)}</p>
+    `;
+    notesSlot.append(aiDiv);
+  }
+
+  // 3. Step-specific interactive Skill cards
+  const guideSlot = appEl.querySelector('#guide-slot') as HTMLElement;
+  renderStepGuideCards(guideSlot, idx, st);
+
+  // 4. Bind facilitator voice controls & composer events
+  appEl.querySelector('#btn-voice-toggle')?.addEventListener('click', async () => {
+    if (voiceController.isActive()) {
+      voiceController.stop();
+      render();
+    } else {
+      await voiceController.start(voiceStatus.ok);
+      render();
+    }
+  });
+  appEl.querySelector('#btn-voice-intro')?.addEventListener('click', () => {
+    void voiceController.speakText(meta.spokenIntro);
+  });
+  appEl.querySelector('#btn-voice-stop-speak')?.addEventListener('click', () => {
+    voiceController.stopSpeaking();
+  });
+
+  const input = appEl.querySelector('#chat-input') as HTMLTextAreaElement;
+  const sendBtn = appEl.querySelector('#btn-send') as HTMLButtonElement;
+  const demoBtn = appEl.querySelector('#btn-fill-demo') as HTMLButtonElement;
+
+  // Disable composer in Step 04 when waiting for button clicks
+  if (idx === 3 && !['sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {
+    input.disabled = true;
+    sendBtn.disabled = true;
+    demoBtn.disabled = true;
+  }
+
+  const send = () => submitStepMessage(idx, input);
+  sendBtn.addEventListener('click', send);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  });
+  demoBtn.addEventListener('click', () => fillDemoInput(idx, input));
+
+  appEl.querySelector('#btn-confirm-step')?.addEventListener('click', async () => {
+    if (!workshop || busy || !stageCanConfirm(idx, st) || st.confirmed) return;
+    if (dirtyCard) {
+      alert('请先保存右侧模板修改');
+      return;
+    }
+    busy = true;
+    renderTopbar();
+    try {
+      const cardList = meta.cardIndexes.map((cardIndex) => ({
+        index: cardIndex,
+        html: workshop!.artifacts.saved[cardIndex] || materializeCard(workshop!, idx, cardIndex),
+      }));
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${idx}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'confirm_step', artifacts: cardList }),
+      });
+      workshop = res.workshop;
+    } finally {
+      busy = false;
+      renderTopbar();
+      render();
+    }
+  });
+
+  appEl.querySelector('#btn-next-step')?.addEventListener('click', () => go(idx < 5 ? idx + 1 : 7));
+  appEl.querySelector('#btn-back-home')?.addEventListener('click', () => go(-1));
+
+  if (savedIndexes.length) mountArtifactIframes();
+
+  const conv = appEl.querySelector('#conversation') as HTMLElement;
+  conv.scrollTop = conv.scrollHeight;
+}
+
+function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState) {
+  if (!workshop) return;
+
+  // Step 01: Candidate propositions
+  if (idx === 0 && st.candidates && !st.ready) {
+    st.candidates.forEach((topic, i) => {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `<p><strong>候选命题 ${i + 1}：</strong>${escapeHtml(topic)}</p>`;
+      const btn = document.createElement('button');
+      btn.className = 'primary';
+      btn.textContent = `选用命题 ${i + 1}`;
+      btn.disabled = busy;
+      btn.onclick = async () => {
+        await runStepAction(0, { action: 'choose_topic', index: i }, [0]);
+      };
+      box.append(btn);
+      container.append(box);
+    });
+    const tip = document.createElement('div');
+    tip.className = 'card-box';
+    tip.innerHTML = `<strong>调整命题</strong><p>也可在下方发送「修改命题 2：……」或「自拟命题：……」，保留原始用户、场景与问题。</p>`;
+    container.append(tip);
+  }
+
+  // Step 02: Interview guide draft OR post-interview photo upload
+  if (idx === 1) {
+    if (st.guideDraft && !st.ready) {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `
+        <strong>访谈提纲草稿 · V${st.guideVersion || 1}</strong>
+        <p style="white-space:pre-line"><strong>主要问题</strong>\n${escapeHtml(numberQuestions(st.guideDraft['主要问题']))}</p>
+        <p style="white-space:pre-line"><strong>扩展问题</strong>\n${escapeHtml(numberQuestions(st.guideDraft['扩展问题']))}</p>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'primary';
+      btn.textContent = '确认访谈提纲（输出 2-1）';
+      btn.disabled = busy;
+      btn.onclick = async () => {
+        await runStepAction(1, { action: 'confirm_guide' }, [1]);
+      };
+      box.append(btn);
+      container.append(box);
+    } else if (!st.ready) {
+      const tip = document.createElement('div');
+      tip.className = 'card-box';
+      tip.innerHTML = `<strong>访谈前准备</strong><p>可先发送「学生拟题：……」，本地模型会将它融入主要问题草稿。提纲确认后可导出打印再去现场访谈。</p>`;
+      container.append(tip);
+    } else if (!st.confirmed) {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `<strong>访谈后整理（人物发现卡 2-2）</strong><p>请依次提交「一句原话」与「当时情境」。可上传现场照片（JPG/PNG/WebP），未上传时将使用内置情境示意图。</p>`;
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = 'image/png,image/jpeg,image/webp';
+      fileInput.onchange = () => {
+        const file = fileInput.files?.[0];
+        if (!file || file.size > 10 * 1024 * 1024) return;
+        const reader = new FileReader();
+        reader.onload = async () => {
+          await runStepAction(
+            1,
+            { action: 'upload_discovery_photo', dataUrl: String(reader.result || '') },
+            workshop!.artifacts.saved[2] ? [2] : []
+          );
+        };
+        reader.readAsDataURL(file);
+      };
+      box.append(fileInput);
+      if (st.discoveryPhoto) {
+        const ok = document.createElement('p');
+        ok.style.color = 'var(--ok)';
+        ok.textContent = '✓ 已上传现场照片';
+        box.append(ok);
+      }
+      container.append(box);
+    }
+  }
+
+  // Step 03: Persona focus & HMW rewrites
+  if (idx === 2 && !st.confirmed) {
+    if (st.fields['画像名称'] && st.fields['核心需求'] && !st.personaChosen) {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `<strong>选择用户画像侧重点</strong><p>参考上一步人物发现卡，选一个最符合证据的侧重点，本地模型将自动生成 A1 横版画像卡（3-1）。</p>`;
+      const act = document.createElement('div');
+      act.className = 'actions';
+      for (const focus of ['角色与任务', '核心需求', '场景与阻碍']) {
+        const b = document.createElement('button');
+        b.textContent = `${st.fields['画像名称']} · ${focus}`;
+        b.disabled = busy;
+        b.onclick = () => runStepAction(2, { action: 'choose_persona_focus', focus }, [3]);
+        act.append(b);
+      }
+      box.append(act);
+      container.append(box);
+    }
+    if (st.personaChosen && STEP_META[2].required.every((k) => st.fields[k])) {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `<strong>核对 HMW 问题定义</strong><p>请先发送「HMW 原稿：……」，本地模型会提供三个开放式改写版本，同时保留你的学生原稿可选。</p>`;
+      if (st.hmwOriginal) {
+        const list = [st.hmwOriginal, ...(st.hmwRewrites || [])];
+        list.forEach((text, i) => {
+          const row = document.createElement('div');
+          row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
+          row.innerHTML = `<p style="margin:0 0 6px">${escapeHtml(text)}</p>`;
+          const b = document.createElement('button');
+          b.className = st.hmwChoice === text ? 'primary' : '';
+          b.textContent = i === 0 ? '保留学生原稿' : `选用改写 ${i}`;
+          b.onclick = () => runStepAction(2, { action: 'choose_hmw', text }, [4]);
+          row.append(b);
+          box.append(row);
+        });
+      }
+      if (st.hmwChoice) {
+        const chosenP = document.createElement('p');
+        chosenP.style.cssText = 'color:var(--ok);font-weight:600';
+        chosenP.textContent = '✓ 已选 HMW：' + st.hmwChoice;
+        box.append(chosenP);
+      }
+      container.append(box);
+    }
+  }
+
+  // Step 04: Crazy 8s + SCAMPER + Group Voting
+  if (idx === 3) {
+    const flow = st.ideas;
+    const box = document.createElement('div');
+    box.className = 'card-box';
+
+    if (flow.phase === 'start') {
+      const mm = String(Math.floor(crazySeconds / 60)).padStart(2, '0');
+      const ss = String(crazySeconds % 60).padStart(2, '0');
+      const panelNum = Math.min(8, Math.floor((480 - crazySeconds) / 60) + 1);
+      box.innerHTML = `
+        <strong>Crazy 8s 独立速写（8 分钟 · 每分钟换一格）</strong>
+        <p>每人拿出一张纸折成 8 格，围绕本轮 HMW 快速画出 8 个想法，不急着评判好坏。</p>
+        <div class="timer-box">
+          <div><div class="timer-clock" id="crazy-clock">${mm}:${ss}</div><small style="color:var(--muted)">当前建议：第 ${panelNum} / 8 格</small></div>
+          <div class="actions" style="margin:0">
+            <button id="timer-toggle">${crazyTimerId ? '暂停' : '开始计时'}</button>
+            <button id="timer-reset">重置</button>
+          </div>
+        </div>
+      `;
+      const goShare = document.createElement('button');
+      goShare.className = 'primary';
+      goShare.textContent = '完成速写，进入逐人分享 →';
+      goShare.onclick = () => runStepAction(3, { action: 'ideas_phase', phase: 'sketch' }, []);
+      box.append(goShare);
+
+      box.querySelector('#timer-toggle')?.addEventListener('click', () => {
+        if (crazyTimerId) {
+          clearInterval(crazyTimerId);
+          crazyTimerId = null;
+        } else {
+          crazyTimerId = window.setInterval(() => {
+            if (crazySeconds > 0) {
+              crazySeconds--;
+              const clock = document.getElementById('crazy-clock');
+              if (clock) {
+                clock.textContent = `${String(Math.floor(crazySeconds / 60)).padStart(2, '0')}:${String(crazySeconds % 60).padStart(2, '0')}`;
+              }
+            } else if (crazyTimerId) {
+              clearInterval(crazyTimerId);
+              crazyTimerId = null;
+            }
+          }, 1000);
+        }
+        render();
+      });
+      box.querySelector('#timer-reset')?.addEventListener('click', () => {
+        if (crazyTimerId) {
+          clearInterval(crazyTimerId);
+          crazyTimerId = null;
+        }
+        crazySeconds = 480;
+        render();
+      });
+    } else if (flow.phase === 'sketch') {
+      box.innerHTML = `<strong>逐人分享速写</strong><p>每次在下方输入框提交一个点子（说明帮谁、怎么帮）。提交后选一个作为 SCAMPER 改造起点。</p>`;
+      flow.sketches.forEach((text, i) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0';
+        row.innerHTML = `<span>${i + 1}. ${escapeHtml(text)}</span>`;
+        const b = document.createElement('button');
+        b.textContent = '选为改造起点';
+        b.disabled = busy;
+        b.onclick = () => runStepAction(3, { action: 'ideas_seed', seed: text }, []);
+        row.append(b);
+        box.append(row);
+      });
+    } else if (flow.phase === 'scamper') {
+      box.innerHTML = `
+        <strong>SCAMPER 深化改造</strong>
+        <p><strong>改造起点：</strong>${escapeHtml(flow.seed)}</p>
+        <p style="color:var(--accent)"><strong>本地模型追问（${escapeHtml(flow.method)}）：</strong>${escapeHtml(flow.scamperQuestion || '请针对当前维度提交一个改造点子。')}</p>
+      `;
+      const methodBar = document.createElement('div');
+      methodBar.className = 'actions';
+      for (const m of SCAMPER_METHODS) {
+        const b = document.createElement('button');
+        b.className = m === flow.method ? 'primary' : '';
+        b.textContent = m;
+        b.disabled = busy;
+        b.onclick = () => runStepAction(3, { action: 'ideas_scamper_method', method: m }, []);
+        methodBar.append(b);
+      }
+      box.append(methodBar);
+      if (flow.variants.length) {
+        const listDiv = document.createElement('div');
+        listDiv.style.marginTop = '10px';
+        flow.variants.forEach((v) => {
+          const p = document.createElement('p');
+          p.textContent = `• ${v.method}：${v.detail}`;
+          listDiv.append(p);
+        });
+        box.append(listDiv);
+        const toVote = document.createElement('button');
+        toVote.className = 'primary';
+        toVote.textContent = '完成改造，进入小组投票 →';
+        toVote.onclick = () => runStepAction(3, { action: 'ideas_phase', phase: 'vote' }, []);
+        box.append(toVote);
+      }
+    } else if (flow.phase === 'vote') {
+      box.innerHTML = `<strong>小组归类与投票</strong><p>对比原始点子与 SCAMPER 变体，记录小组票数后选定一个入选方案。</p>`;
+      const entries = [...new Set([flow.seed, ...flow.variants.map((v) => v.detail), ...flow.sketches])].filter(
+        Boolean
+      );
+      entries.forEach((text, i) => {
+        const votes = flow.votes[text] || 0;
+        const row = document.createElement('div');
+        row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
+        row.innerHTML = `<p style="margin:0 0 6px">${i + 1}. ${escapeHtml(text)} · <strong>${votes} 票</strong></p>`;
+        const act = document.createElement('div');
+        act.className = 'actions';
+        const voteBtn = document.createElement('button');
+        voteBtn.textContent = '+1 票';
+        voteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text }, []);
+        act.append(voteBtn);
+        if (votes > 0) {
+          const pickBtn = document.createElement('button');
+          pickBtn.className = 'primary';
+          pickBtn.textContent = `选定方案 ${i + 1}`;
+          pickBtn.onclick = () => runStepAction(3, { action: 'ideas_select_winner', text }, []);
+          act.append(pickBtn);
+        }
+        row.append(act);
+        box.append(row);
+      });
+    } else {
+      box.innerHTML = `<strong>入选点子：${escapeHtml(st.fields['一句话点子'] || '')}</strong><p>${
+        flow.phase === 'usage'
+          ? '请提交「使用过程」，说明用户怎样使用入选方案。'
+          : flow.phase === 'test'
+            ? '请提交「最想验证什么」，说明原型要验证的核心假设。'
+            : '资料齐备！确认后将在右侧生成点子描述单（4-1）。'
+      }</p>`;
+    }
+
+    container.append(box);
+  }
+
+  // Step 05: Prototype type + custom upload + 9-panel storyboard approval
+  if (idx === 4 && !st.confirmed && STEP_META[4].required.every((k) => st.fields[k])) {
+    const box = document.createElement('div');
+    box.className = 'card-box';
+    box.innerHTML = `<strong>选择原型类型与展示图</strong><p>选择原型表现形式；选择「九宫格故事板」时本地模型将先撰写九格分镜供核对。也可上传小组手绘或工具导出的原型图。</p>`;
+    const act = document.createElement('div');
+    act.className = 'actions';
+    ['UI 界面示意', '设施概念示意', '九宫格故事板'].forEach((name, i) => {
+      const b = document.createElement('button');
+      b.className = st.prototypeImage === i ? 'primary' : '';
+      b.textContent = name;
+      b.disabled = busy;
+      b.onclick = () => runStepAction(4, { action: 'select_prototype_type', typeIndex: i }, []);
+      act.append(b);
+    });
+    box.append(act);
+
+    const uploadWrap = document.createElement('div');
+    uploadWrap.style.marginTop = '10px';
+    uploadWrap.innerHTML = `<small style="color:var(--muted);display:block;margin-bottom:4px">可选：上传自定义原型主图（JPG/PNG/WebP）</small>`;
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/png,image/jpeg,image/webp';
+    fileInput.onchange = () => {
+      const file = fileInput.files?.[0];
+      if (!file || file.size > 10 * 1024 * 1024) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        runStepAction(4, { action: 'upload_prototype_image', dataUrl: String(reader.result || '') }, []);
+      };
+      reader.readAsDataURL(file);
+    };
+    uploadWrap.append(fileInput);
+    box.append(uploadWrap);
+
+    if (st.prototypeImage === 2 && st.storyboardPanels?.length === 9) {
+      const sb = document.createElement('div');
+      sb.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      sb.innerHTML =
+        `<strong>九格分镜核对（每格最多两行）</strong>` +
+        st.storyboardPanels
+          .map((p) => `<p style="margin:4px 0;font-size:13px"><strong>${escapeHtml(p.title)}</strong> — ${escapeHtml(p.desc)}</p>`)
+          .join('');
+      if (!st.storyApproved) {
+        const okBtn = document.createElement('button');
+        okBtn.className = 'primary';
+        okBtn.textContent = '确认九格分镜并生成故事板';
+        okBtn.onclick = () => runStepAction(4, { action: 'approve_storyboard' }, [6]);
+        sb.append(okBtn);
+      } else {
+        const done = document.createElement('p');
+        done.style.color = 'var(--ok)';
+        done.textContent = '✓ 九格分镜已确认';
+        sb.append(done);
+      }
+      box.append(sb);
+    }
+    container.append(box);
+  }
+
+  // Step 06: Confirm test materials before field test
+  if (idx === 5 && !st.ready && st.fields['测试目标']) {
+    const box = document.createElement('div');
+    box.className = 'card-box';
+    box.innerHTML = `<strong>测试前准备</strong><p>先确认并导出「测试问题清单（6-1）」与空白「四格反馈表（6-2）」，带着材料开展现场测试后再回来填写反馈。</p>`;
+    const b = document.createElement('button');
+    b.className = 'primary';
+    b.textContent = '确认并生成测试材料（6-1 / 6-2）';
+    b.disabled = busy;
+    b.onclick = () => runStepAction(5, { action: 'confirm_test_materials' }, [7, 8]);
+    box.append(b);
+    container.append(box);
+  }
+}
+
+async function runStepAction(stepIndex: number, body: Record<string, unknown>, materializeIndexes: number[]) {
+  if (!workshop || busy) return;
+  busy = true;
+  renderTopbar();
+  render();
+  try {
+    const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIndex}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ ...body, engine: currentEnginePayload() }),
+    });
+    workshop = res.workshop;
+    if (materializeIndexes.length) {
+      await syncMaterializedArtifacts(stepIndex, materializeIndexes);
+    }
+  } catch (err) {
+    alert((err as Error).message);
+  } finally {
+    busy = false;
+    renderTopbar();
+    render();
+  }
+}
+
+async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) {
+  if (!workshop || busy) return;
+  if (dirtyCard) {
+    alert('请先保存右侧模板修改');
+    return;
+  }
+  const msg = input.value.trim();
+  if (!msg) {
+    input.focus();
+    return;
+  }
+  busy = true;
+  renderTopbar();
+  render();
+  try {
+    const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
+      `/api/workshops/${workshop.id}/steps/${stepIndex}/message`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message: msg, engine: currentEnginePayload() }),
+      }
+    );
+    workshop = res.workshop;
+    if (res.generateDiscoveryCard) {
+      await syncMaterializedArtifacts(1, [2]);
+    }
+    if (res.reply && autoSpeakReplies && voiceController.isActive()) {
+      void voiceController.speakText(res.reply);
+    }
+  } catch (err) {
+    alert((err as Error).message);
+  } finally {
+    busy = false;
+    renderTopbar();
+    render();
+  }
+}
+
+function fillDemoInput(stepIndex: number, input: HTMLTextAreaElement) {
+  if (!workshop) return;
+  const st = workshop.steps[stepIndex];
+  if (stepIndex === 3) {
+    const flow = st.ideas;
+    const samples: Record<string, string> = {
+      sketch: ['共享供电窗口时间轴', '按紧急程度给算力任务分级', '双岗交接核对新排期'][flow.sketches.length % 3],
+      scamper: '把供电窗口时间轴与双岗改期确认回执合在一起',
+      usage: '查看可用容量窗口 → 区分实时推理与可延迟训练 → 双岗确认改期并留痕',
+      test: '值班人员能否在 2 分钟内独立找出并确认同一个可用窗口',
+    };
+    const fieldName: Record<string, string> = {
+      sketch: '速写点子',
+      scamper: '改造点子',
+      usage: '使用过程',
+      test: '最想验证什么',
+    };
+    if (samples[flow.phase] && !input.value.trim()) {
+      input.value = `${fieldName[flow.phase]}：${samples[flow.phase]}`;
+    }
+    input.focus();
+    return;
+  }
+
+  if (
+    stepIndex === 2 &&
+    st.personaChosen &&
+    !st.hmwOriginal &&
+    STEP_META[2].required.every((k) => st.fields[k])
+  ) {
+    if (!input.value.trim()) {
+      input.value = 'HMW 原稿：我们如何帮助两类值班人员在晚高峰快速确认同一个可用改期窗口？';
+    }
+    input.focus();
+    return;
+  }
+
+  const examples = [
+    ['目标用户：园区电网调度员与算力值班员', '具体场景：晚高峰训练任务集中启动、供电余量收紧', '遇到的问题：双方信息口径不同，难以共同确认改期窗口'],
+    ['访谈对象：算力园区值班主管', '想了解什么：如何判断哪些训练任务可以延后改排'],
+    [
+      '画像名称：周宁（算力值班主管）',
+      '核心需求：及时确认可用供电窗口并保住关键推理',
+      '目标用户：电网调度员与算力值班员',
+      '具体场景：园区晚高峰训练集中启动',
+      '核心阻碍：容量余量与任务截止时间分散在不同系统',
+      '期望结果：优先保障实时推理并清晰协调可延迟训练',
+    ],
+    [],
+    ['原型用途：演示值班员如何在同一时间轴确认 AI 任务排期', '展示图说明：同屏呈现供电可用余量、任务优先级与双岗确认状态'],
+    [
+      '测试目标：验证值班员能否区分预测余量与已确认容量',
+      '现场反馈：受测者认可同屏时间轴，但容易把预测曲线误看成已承诺容量',
+      '本轮改进：用视觉颜色明确区分预测与已确认容量，提交前列出受影响任务清单',
+    ],
+  ];
+
+  const discovery = [
+    '一句原话：我敢挪训练任务，但得先知道能挪多久、谁来确认。',
+    '当时情境：傍晚 18:00 园区晚高峰与一批模型训练排期重叠。',
+  ];
+
+  const options = stepIndex === 1 && st.ready ? discovery : examples[stepIndex];
+  const next = options.find((line) => !st.fields[line.split('：')[0]]);
+  if (!next && !(stepIndex === 1 && st.guideDraft && !st.ready)) return;
+  if (!input.value.trim()) {
+    input.value = next || '修改扩展问题：如果低峰窗口也不足，谁来最终确认新的排期？';
+  }
+  input.focus();
+}
+
+// --- Step 07: Project Report ---
+const REPORT_SUPPLEMENTS: Array<[string, string]> = [
+  ['2.1', '团队成员与分工'],
+  ['4.6', '实施或试点进展'],
+  ['5.2', '成效与证据'],
+];
+
+function renderReportPage() {
+  if (!workshop) return;
+  const count = workshop.steps.filter((s) => s.confirmed).length;
+  const rep = workshop.report;
+  const nextFact = REPORT_SUPPLEMENTS.find(([id]) => !(id in (rep.facts || {})));
+
+  appEl.className = 'stage';
+  appEl.innerHTML = `
+    <div class="stage-work">
+      <section class="panel chat-panel">
+        <div class="conversation">
+          <div class="turn">
+            <div class="turn-head">
+              <span class="avatar">AI</span>
+              <strong>AIDT · 生成项目报告</strong>
+              <span class="ai-badge">${engineStatus.ok ? '本地模型在线' : '离线模式'}</span>
+            </div>
+            <p>已核验前六步成果（已确认 ${count} / 6 步）。系统会将各步已确认卡片映射到六章标准大纲，并引导补充缺失事实。</p>
+          </div>
+          ${
+            nextFact && !rep.markdown
+              ? `
+            <div class="card-box" id="fact-card">
+              <strong>补充报告资料 · ${nextFact[1]}</strong>
+              <p>每次补充一项。暂时没有真实材料时，可点击「标为待补」，报告将如实标注，绝不编造。</p>
+              <textarea id="fact-input" style="width:100%;min-height:80px;padding:8px;border:1px solid var(--border);border-radius:8px" placeholder="请输入${nextFact[1]}…"></textarea>
+              <div class="actions">
+                <button class="primary" id="btn-save-fact">保存这项</button>
+                <button id="btn-skip-fact">标为待补</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+          <div class="card-box">
+            <strong>生成六章项目报告</strong>
+            <p>推荐点击「用本地模型撰写」，由本机 Ollama 模型综合前六步已确认成果撰写流畅完整的六章正文。</p>
+            <div class="actions">
+              <button class="accent" id="btn-gen-ai" ${busy || !engineStatus.ok ? 'disabled' : ''}>
+                ${busy ? '本地模型撰写中…' : '用本地模型撰写六章报告'}
+              </button>
+              <button id="btn-gen-fast" ${busy ? 'disabled' : ''}>快速结构化拼装</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="panel artifact-panel">
+        <div class="artifactbar">
+          <span>◇ 项目报告（Markdown / PDF）</span>
+        </div>
+        <div id="report-body"></div>
+      </section>
+    </div>
+  `;
+
+  if (nextFact && !rep.markdown) {
+    const saveFact = async (val: string) => {
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop!.id}/report/fact`, {
+        method: 'POST',
+        body: JSON.stringify({ id: nextFact[0], value: val }),
+      });
+      workshop = res.workshop;
+      render();
+    };
+    appEl.querySelector('#btn-save-fact')?.addEventListener('click', () => {
+      const val = (appEl.querySelector('#fact-input') as HTMLTextAreaElement).value.trim();
+      if (val) saveFact(val);
+    });
+    appEl.querySelector('#btn-skip-fact')?.addEventListener('click', () => saveFact('待补'));
+  }
+
+  const triggerGen = async (useLocalModel: boolean) => {
+    if (!workshop || busy) return;
+    busy = true;
+    renderTopbar();
+    render();
+    try {
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/report/generate`, {
+        method: 'POST',
+        body: JSON.stringify({ useLocalModel, engine: currentEnginePayload() }),
+      });
+      workshop = res.workshop;
+      reportEditing = false;
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      busy = false;
+      renderTopbar();
+      render();
+    }
+  };
+
+  appEl.querySelector('#btn-gen-ai')?.addEventListener('click', () => triggerGen(true));
+  appEl.querySelector('#btn-gen-fast')?.addEventListener('click', () => triggerGen(false));
+
+  const body = appEl.querySelector('#report-body') as HTMLElement;
+  if (!rep.markdown) {
+    body.innerHTML = `<p style="color:var(--muted);padding:16px 0">生成后可在这里按六章预览、编辑 Markdown 正文、确认并导出印刷级 A4 PDF。</p>`;
+    return;
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  actions.innerHTML = `
+    <button id="rep-toggle">${reportEditing ? '切换排版预览' : '编辑 Markdown'}</button>
+    <button id="rep-confirm" class="primary" ${rep.confirmed ? 'disabled' : ''}>${rep.confirmed ? '✓ 已确认报告' : '确认报告'}</button>
+    <button id="rep-pdf" ${!rep.confirmed ? 'disabled' : ''}>导出 PDF</button>
+    ${rep.confirmed ? '<button id="rep-home">返回工作坊总览</button>' : ''}
+  `;
+  body.append(actions);
+
+  if (rep.confirmed) {
+    const ok = document.createElement('p');
+    ok.className = 'status-line';
+    ok.textContent = '✓ Markdown 确认版已保存至本机 output/ 目录，可直接导出 PDF。';
+    body.append(ok);
+  }
+
+  if (reportEditing) {
+    const ta = document.createElement('textarea');
+    ta.className = 'report-editor';
+    ta.value = rep.markdown;
+    ta.oninput = () => {
+      rep.markdown = ta.value;
+      rep.confirmed = false;
+    };
+    body.append(ta);
+  } else {
+    const paper = document.createElement('article');
+    paper.className = 'report-paper';
+    paper.innerHTML = String(marked.parse(rep.markdown));
+    body.append(paper);
+  }
+
+  body.querySelector('#rep-toggle')?.addEventListener('click', async () => {
+    if (reportEditing && workshop?.report.markdown) {
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/report`, {
+        method: 'PUT',
+        body: JSON.stringify({ markdown: workshop.report.markdown, confirmed: false }),
+      });
+      workshop = res.workshop;
+    }
+    reportEditing = !reportEditing;
+    render();
+  });
+
+  body.querySelector('#rep-confirm')?.addEventListener('click', async () => {
+    if (!workshop?.report.markdown?.trim()) return;
+    const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/report`, {
+      method: 'PUT',
+      body: JSON.stringify({ markdown: workshop.report.markdown, confirmed: true }),
+    });
+    workshop = res.workshop;
+    reportEditing = false;
+    render();
+  });
+
+  body.querySelector('#rep-pdf')?.addEventListener('click', () => {
+    if (!workshop?.report.confirmed || !workshop.report.markdown) return;
+    const w = window.open('', '_blank');
+    if (!w) return;
+    const htmlContent = String(marked.parse(workshop.report.markdown));
+    w.document.write(
+      `<!doctype html><meta charset="utf-8"><title>学生设计思维项目报告 · 中国传媒大学设计思维学院</title>` +
+        `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
+        `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
+        `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
+        `<body><div class="pdf-header"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`
+    );
+    w.document.close();
+    w.addEventListener('load', () => w.print(), { once: true });
+    if (w.document.readyState === 'complete') w.print();
+  });
+
+  body.querySelector('#rep-home')?.addEventListener('click', () => go(-1));
+}
+
+// --- Root Render ---
+function render() {
+  renderTopbar();
+  if (!workshop) return;
+  if (page === -1) renderOverview();
+  else if (page === 6) renderReview();
+  else if (page === 7) renderReportPage();
+  else renderStage();
+}
+
+function escapeHtml(s: string): string {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// --- Bootstrap ---
+async function init() {
+  const data = await api<{ workshops: WorkshopSummary[]; active: Workshop }>('/api/workshops');
+  workshops = data.workshops;
+  workshop = data.active;
+
+  await Promise.all([refreshEngine(), refreshVoiceEngine()]);
+
+  const hash = location.hash;
+  const stepMatch = hash.match(/^#step-([1-7])$/);
+  if (stepMatch) {
+    const n = Number(stepMatch[1]);
+    await go(n === 7 ? 7 : n - 1);
+  } else if (hash === '#review') {
+    await go(6);
+  } else {
+    render();
+  }
+}
+
+init();

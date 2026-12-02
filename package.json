@@ -1,0 +1,20 @@
+{
+  "name": "aidt-local-workshop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "中国传媒大学设计思维学院 · AIDT 本地七步工作坊（基于本地 Ollama 模型）",
+  "scripts": {
+    "dev:server": "node server/index.mjs",
+    "dev:web": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "marked": "^16.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vite": "^7.0.0"
+  }
+}

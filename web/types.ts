@@ -1,0 +1,97 @@
+export interface StepNote {
+  value: string;
+  reply: string;
+  aiPowered?: boolean;
+  timestamp?: string;
+}
+
+export interface IdeasFlow {
+  phase: 'start' | 'sketch' | 'scamper' | 'vote' | 'usage' | 'test' | 'ready';
+  sketches: string[];
+  seed: string;
+  method: string;
+  scamperQuestion: string;
+  variants: Array<{ method: string; detail: string }>;
+  votes: Record<string, number>;
+}
+
+export interface StoryboardPanel {
+  title: string;
+  desc: string;
+}
+
+export interface StepState {
+  confirmed: boolean;
+  needsReview: boolean;
+  ready: boolean;
+  canConfirm: boolean;
+  fields: Record<string, string>;
+  notes: StepNote[];
+  candidates: string[] | null;
+  chosen: string | null;
+  studentQuestion: string;
+  guideDraft: { 主要问题: string; 扩展问题: string } | null;
+  guideVersion: number;
+  discoveryPhoto: string | null;
+  personaChosen: string | null;
+  personaDetails: Record<string, string | string[]> | null;
+  hmwOriginal: string | null;
+  hmwRewrites: string[];
+  hmwChoice: string | null;
+  ideas: IdeasFlow;
+  prototypeImage: number | null;
+  customPrototypeImage: string | null;
+  storyboardPanels: StoryboardPanel[];
+  storyApproved: boolean;
+  feedbackGrid: {
+    positive: string;
+    negative: string;
+    question: string;
+    newIdea: string;
+  } | null;
+  testChecklist: Record<string, string> | null;
+}
+
+export interface Workshop {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  engine: {
+    port: number;
+    model: string;
+  };
+  steps: StepState[];
+  artifacts: {
+    drafts: Array<string | null>;
+    saved: Array<string | null>;
+  };
+  report: {
+    markdown: string | null;
+    confirmed: boolean;
+    facts: Record<string, string>;
+  };
+}
+
+export interface WorkshopSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+  confirmedCount: number;
+  reportConfirmed: boolean;
+}
+
+export interface LocalModelInfo {
+  name: string;
+  size: number;
+  digest: string;
+  modified_at: string;
+}
+
+export interface EngineStatus {
+  ok: boolean;
+  port: number;
+  models: LocalModelInfo[];
+  activeModel: string;
+  message: string;
+}

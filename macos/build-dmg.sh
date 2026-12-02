@@ -1,0 +1,82 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${1:-$root/output/aidt-macos}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+
+version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$root/macos/Info.plist")"
+artifact="AIDT-$version-arm64"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+echo "1/6 构建前端资源..."
+(cd "$root" && npm run build)
+
+echo "2/6 生成 macOS 应用图标 (AppIcon.icns)..."
+iconset="$stage/AppIcon.iconset"
+mkdir -p "$iconset"
+python3 - "$root/public/assets/logo-icon.png" "$iconset" <<'PY'
+import sys, os
+from PIL import Image
+
+src = Image.open(sys.argv[1]).convert("RGBA")
+out_dir = sys.argv[2]
+
+# Place the CUC Design Thinking 'd' mark on a clean white rounded-friendly square canvas
+canvas = Image.new("RGBA", (1024, 1024), (255, 255, 255, 255))
+icon = src.resize((760, 760), Image.Resampling.LANCZOS)
+canvas.paste(icon, (132, 132), icon)
+
+sizes = [16, 32, 128, 256, 512]
+for s in sizes:
+    canvas.resize((s, s), Image.Resampling.LANCZOS).save(os.path.join(out_dir, f"icon_{s}x{s}.png"))
+    canvas.resize((s * 2, s * 2), Image.Resampling.LANCZOS).save(os.path.join(out_dir, f"icon_{s}x{s}@2x.png"))
+PY
+iconutil -c icns "$iconset" -o "$stage/AppIcon.icns"
+
+echo "3/6 组装 AIDT.app 目录结构与内置 Node 运行时..."
+app="$stage/AIDT.app"
+mkdir -p "$app/Contents/MacOS" \
+         "$app/Contents/Resources/runtime" \
+         "$app/Contents/Resources/app"
+
+cp "$root/macos/Info.plist" "$app/Contents/"
+cp "$stage/AppIcon.icns" "$app/Contents/Resources/"
+
+node_bin="$(which node)"
+cp "$node_bin" "$app/Contents/Resources/runtime/node"
+chmod +x "$app/Contents/Resources/runtime/node"
+
+cp -R "$root/dist" "$app/Contents/Resources/app/dist"
+cp -R "$root/public" "$app/Contents/Resources/app/public"
+cp -R "$root/server" "$app/Contents/Resources/app/server"
+cp -R "$root/voice" "$app/Contents/Resources/app/voice"
+cp "$root/package.json" "$app/Contents/Resources/app/package.json"
+
+echo "4/6 编译原生 macOS 应用壳 (arm64)..."
+swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
+  -module-cache-path "$stage/swift-cache" \
+  "$root/macos/AIDTApp.swift" \
+  -o "$app/Contents/MacOS/AIDT"
+
+echo "5/6 执行本机签名校验..."
+codesign --force --sign - "$app/Contents/Resources/runtime/node"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+
+echo "6/6 打包 DMG 与 SHA-256 校验和..."
+mkdir -p "$stage/image"
+cp -R "$app" "$stage/image/"
+ln -s /Applications "$stage/image/Applications"
+
+dmg="$out/$artifact.dmg"
+hdiutil create -ov -srcfolder "$stage/image" -volname "AIDT 七步工作坊" -format UDZO "$dmg"
+(cd "$out" && shasum -a 256 "$artifact.dmg" > "$artifact.dmg.sha256")
+
+echo ""
+echo "✓ 打包完成："
+echo "  DMG:    $dmg"
+echo "  SHA256: $out/$artifact.dmg.sha256"
+ls -lh "$dmg"

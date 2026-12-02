@@ -1,0 +1,333 @@
+export interface VoiceStatus {
+  ok: boolean;
+  mode: string;
+  port: number;
+  model: string;
+  duplex: boolean;
+  message: string;
+}
+
+export interface DuplexCallbacks {
+  onLevel: (level: number) => void;
+  onState: (state: 'idle' | 'listening' | 'thinking' | 'speaking') => void;
+  onAudioTurn?: (wavBase64: string) => Promise<void>;
+  onTranscriptTurn?: (text: string) => Promise<void>;
+  onError: (message: string) => void;
+}
+
+function encodeWav16k(samples: Float32Array, sampleRate: number): Uint8Array {
+  // Downsample to 16kHz mono PCM16
+  const targetRate = 16000;
+  const ratio = sampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const idx = Math.min(samples.length - 1, Math.floor(i * ratio));
+    const s = Math.max(-1, Math.min(1, samples[idx]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+
+  const buffer = new ArrayBuffer(44 + pcm.byteLength);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcm.byteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcm.byteLength, true);
+  new Int16Array(buffer, 44).set(pcm);
+  return new Uint8Array(buffer);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
+export class FacilitatorVoiceController {
+  private active = false;
+  private currentAudio: HTMLAudioElement | null = null;
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private processor: ScriptProcessorNode | null = null;
+  private recognition: any = null;
+  private speaking = false;
+  private processing = false;
+  private callbacks: DuplexCallbacks;
+
+  constructor(callbacks: DuplexCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  isActive() {
+    return this.active;
+  }
+
+  stopSpeaking() {
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio.src = '';
+      this.currentAudio = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    this.speaking = false;
+    if (this.active && !this.processing) {
+      this.callbacks.onState('listening');
+    } else if (!this.active) {
+      this.callbacks.onState('idle');
+    }
+  }
+
+  async playAudioBase64(base64: string, mimeType = 'audio/wav') {
+    this.stopSpeaking();
+    if (!base64) return;
+    this.speaking = true;
+    this.callbacks.onState('speaking');
+    return new Promise<void>((resolve) => {
+      const audio = new Audio(`data:${mimeType};base64,${base64}`);
+      this.currentAudio = audio;
+      audio.onended = () => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      };
+      audio.onerror = () => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      };
+      audio.play().catch(() => {
+        this.speaking = false;
+        this.currentAudio = null;
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        resolve();
+      });
+    });
+  }
+
+  async speakText(text: string) {
+    const clean = text.replace(/[#*`>_~]/g, '').trim();
+    if (!clean) return;
+    this.stopSpeaking();
+    this.speaking = true;
+    this.callbacks.onState('speaking');
+
+    try {
+      const res = await fetch('/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.audioBase64) {
+          await this.playAudioBase64(data.audioBase64, data.mimeType || 'audio/wav');
+          return;
+        }
+      }
+    } catch {
+      // fall through to browser speechSynthesis
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      return new Promise<void>((resolve) => {
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'zh-CN';
+        utter.rate = 1.05;
+        utter.onend = () => {
+          this.speaking = false;
+          this.callbacks.onState(this.active ? 'listening' : 'idle');
+          resolve();
+        };
+        utter.onerror = () => {
+          this.speaking = false;
+          this.callbacks.onState(this.active ? 'listening' : 'idle');
+          resolve();
+        };
+        window.speechSynthesis.speak(utter);
+      });
+    }
+    this.speaking = false;
+    this.callbacks.onState(this.active ? 'listening' : 'idle');
+  }
+
+  async start(useMiniCpmDuplex: boolean) {
+    if (this.active) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.callbacks.onError('当前浏览器不支持麦克风权限，请继续使用文字输入。');
+      return;
+    }
+
+    this.active = true;
+    this.callbacks.onState('listening');
+
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      this.ctx = new AudioContext();
+      const source = this.ctx.createMediaStreamSource(this.stream);
+      this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+      const mute = this.ctx.createGain();
+      mute.gain.value = 0;
+
+      let chunks: Float32Array[] = [];
+      let heardSpeech = false;
+      let silenceFrames = 0;
+      let bargeInFrames = 0;
+      const sampleRate = this.ctx.sampleRate;
+
+      this.processor.onaudioprocess = (ev) => {
+        if (!this.active) return;
+        const block = ev.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
+        const rms = Math.sqrt(sum / block.length);
+        this.callbacks.onLevel(Math.min(1, rms * 8));
+
+        // Full-duplex barge-in: if students speak loudly while facilitator is speaking, interrupt immediately!
+        if (this.speaking) {
+          if (rms > 0.045) {
+            bargeInFrames++;
+            if (bargeInFrames >= 3) {
+              this.stopSpeaking();
+              bargeInFrames = 0;
+            }
+          } else {
+            bargeInFrames = 0;
+          }
+          return;
+        }
+
+        if (!useMiniCpmDuplex || this.processing) return;
+
+        if (rms > 0.018) {
+          heardSpeech = true;
+          silenceFrames = 0;
+          chunks.push(new Float32Array(block));
+        } else if (heardSpeech) {
+          chunks.push(new Float32Array(block));
+          silenceFrames++;
+          // ~1.3s of silence ends a natural student turn
+          if (silenceFrames >= Math.ceil((1.3 * sampleRate) / 4096)) {
+            const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+            const merged = new Float32Array(totalLen);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.length;
+            }
+            chunks = [];
+            heardSpeech = false;
+            silenceFrames = 0;
+
+            if (totalLen > sampleRate * 0.4 && this.callbacks.onAudioTurn) {
+              const wav = encodeWav16k(merged, sampleRate);
+              const b64 = bytesToBase64(wav);
+              this.processing = true;
+              this.callbacks.onState('thinking');
+              void this.callbacks
+                .onAudioTurn(b64)
+                .catch((err) => this.callbacks.onError((err as Error).message))
+                .finally(() => {
+                  this.processing = false;
+                  if (this.active && !this.speaking) this.callbacks.onState('listening');
+                });
+            }
+          }
+        }
+      };
+
+      source.connect(this.processor);
+      this.processor.connect(mute);
+      mute.connect(this.ctx.destination);
+
+      // In fallback mode (when MiniCPM-o 4.5 server isn't running yet), use Web SpeechRecognition for live Chinese STT
+      if (!useMiniCpmDuplex) {
+        const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (SR) {
+          const rec = new SR();
+          rec.lang = 'zh-CN';
+          rec.continuous = true;
+          rec.interimResults = false;
+          rec.onresult = (event: any) => {
+            if (!this.active || this.processing) return;
+            const last = event.results[event.results.length - 1];
+            const transcript = String(last?.[0]?.transcript || '').trim();
+            if (transcript && this.callbacks.onTranscriptTurn) {
+              this.stopSpeaking();
+              this.processing = true;
+              this.callbacks.onState('thinking');
+              void this.callbacks
+                .onTranscriptTurn(transcript)
+                .catch((err) => this.callbacks.onError((err as Error).message))
+                .finally(() => {
+                  this.processing = false;
+                  if (this.active && !this.speaking) this.callbacks.onState('listening');
+                });
+            }
+          };
+          rec.onend = () => {
+            if (this.active) {
+              try {
+                rec.start();
+              } catch {}
+            }
+          };
+          rec.start();
+          this.recognition = rec;
+        }
+      }
+    } catch (err) {
+      this.stop();
+      this.callbacks.onError((err as Error).message || '无法开启麦克风');
+    }
+  }
+
+  stop() {
+    this.active = false;
+    this.processing = false;
+    this.stopSpeaking();
+    if (this.recognition) {
+      try {
+        this.recognition.onend = null;
+        this.recognition.stop();
+      } catch {}
+      this.recognition = null;
+    }
+    if (this.processor) {
+      this.processor.onaudioprocess = null;
+      this.processor.disconnect();
+      this.processor = null;
+    }
+    if (this.stream) {
+      for (const t of this.stream.getTracks()) t.stop();
+      this.stream = null;
+    }
+    if (this.ctx && this.ctx.state !== 'closed') {
+      void this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+    this.callbacks.onLevel(0);
+    this.callbacks.onState('idle');
+  }
+}
