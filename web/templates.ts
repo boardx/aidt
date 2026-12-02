@@ -283,7 +283,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
   doc.querySelectorAll('[role=textbox]').forEach((el) => {
     const label = el.getAttribute('aria-label') || '';
     const mapped = ALIASES[label] || label;
-    if (st.fields[mapped]) {
+    if (st.fields[mapped] && st.fields[mapped].trim()) {
       el.textContent = st.fields[mapped];
     }
     if (cardIndex === 1) {
@@ -308,7 +308,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       img.alt = st.discoveryPhoto ? '访谈现场照片' : '访谈情境示意图';
       img.style.cssText = 'display:block;width:100%;height:210px;object-fit:cover;border-radius:6px;margin-bottom:6px';
       const cap = doc.createElement('small');
-      cap.style.cssText = 'color:#555;font-size:12px';
+      cap.style.cssText = 'display:block;color:#555;font-size:12px';
       cap.textContent = `受访者角色 · ${st.fields['访谈对象'] || '受访用户'}${st.discoveryPhoto ? '（现场照片）' : '（情境示意）'}`;
       slot.replaceChildren(img, cap);
     }

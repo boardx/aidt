@@ -20,6 +20,7 @@ import {
 } from './voice.mjs';
 import {
   STEP_ARTIFACT_INDEXES,
+  extractInterviewQuotes,
   generatePersonaDetails,
   generateProjectReport,
   generateScamperQuestion,
@@ -29,6 +30,7 @@ import {
   processStepMessage,
   syncStepHandoff,
 } from './workflow.mjs';
+import { renderHtmlToPdfBuffer } from './pdf.mjs';
 
 const PORT = Number(process.env.AIDT_PORT || 3456);
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -47,6 +49,16 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.wav': 'audio/wav',
 };
+
+function sanitizePdfFilename(raw) {
+  const base = path.basename(String(raw || '').trim());
+  const cleaned = base
+    .replace(/[/\\:*?"<>|\x00-\x1f]/g, '_')
+    .replace(/^\.+/, '')
+    .trim();
+  if (!cleaned) return 'aidt-export.pdf';
+  return /\.pdf$/i.test(cleaned) ? cleaned : `${cleaned}.pdf`;
+}
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -147,6 +159,42 @@ async function handleApi(req, res, url) {
     if (!text) return sendJson(res, 400, { error: '缺少朗读文本' });
     const audioBase64 = await synthesizeLocalSpeechMac(text);
     return sendJson(res, 200, { audioBase64, mimeType: 'audio/wav' });
+  }
+
+  // --- PDF Export ---
+  if (method === 'POST' && p === '/api/export/pdf') {
+    const body = await readBody(req, 25 * 1024 * 1024);
+    const html = typeof body.html === 'string' ? body.html : '';
+    if (!html.trim()) {
+      return sendJson(res, 400, { error: '缺少待导出的 HTML 内容' });
+    }
+
+    const pdfBuffer = await renderHtmlToPdfBuffer({
+      html,
+      format: body.format || 'a4-landscape',
+      baseUrl: `http://127.0.0.1:${PORT}/`,
+    });
+
+    const safeFilename = sanitizePdfFilename(body.filename);
+
+    const safeWorkshopId = String(body.workshopId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (safeWorkshopId) {
+      const outputBase = process.env.AIDT_OUTPUT_DIR
+        ? path.resolve(process.env.AIDT_OUTPUT_DIR)
+        : path.join(ROOT_DIR, 'output');
+      const outDir = path.join(outputBase, safeWorkshopId);
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, safeFilename), pdfBuffer);
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="aidt-export.pdf"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`,
+      'Content-Length': pdfBuffer.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(pdfBuffer);
+    return;
   }
 
   // --- Workshop list / create / load / delete ---
@@ -310,6 +358,58 @@ async function handleApi(req, res, url) {
       st.notes.push({
         value: `确认访谈提纲 V${st.guideVersion || 1}`,
         reply: '右侧已生成访谈提纲（2-1），可导出打印后开展访谈。访谈结束后请回来提交「一句原话」和「当时情境」。',
+        aiPowered: false,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (action === 'submit_interview_recording' && idx === 1) {
+      const transcript = String(body.transcript || '').trim();
+      if (!transcript) return sendJson(res, 400, { error: '请先输入或录制访谈录音内容' });
+      st.interviewTranscript = transcript;
+      const gen = await extractInterviewQuotes(
+        st.interviewTranscript,
+        ws.steps[0]?.chosen || '',
+        st.fields['访谈对象'] || '',
+        engine
+      );
+      st.interviewQuotes = gen.quotes;
+      st.notes.push({
+        value: '提交访谈录音记录',
+        reply:
+          (gen.aiPowered
+            ? `本地模型已从访谈录音中提炼出 ${gen.quotes.length} 条受访者原话候选。`
+            : `已从访谈录音中整理出 ${gen.quotes.length} 条受访者原话候选。`) +
+          '请点选最能体现洞察的一句原话，并补充当时情境描述。',
+        aiPowered: gen.aiPowered,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (action === 'select_interview_quote' && idx === 1) {
+      const quote = String(body.quote || '').trim();
+      if (!quote) return sendJson(res, 400, { error: '请选择一句受访者原话' });
+      st.fields['一句原话'] = quote;
+      st.canConfirm = Boolean(st.fields['一句原话'] && st.fields['当时情境']);
+      st.notes.push({
+        value: `选定受访者原话：「${quote}」`,
+        reply: st.canConfirm
+          ? '已选定受访者原话，人物发现卡（2-2）要素已齐备，核对后可确认本步。'
+          : '已选定受访者原话，请继续补充「当时情境」与观察到的行为描述。',
+        aiPowered: false,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (action === 'submit_discovery_description' && idx === 1) {
+      if (body.scene !== undefined) {
+        const scene = String(body.scene || '').trim();
+        if (scene) st.fields['当时情境'] = scene;
+      }
+      if (body.behavior !== undefined) {
+        const behavior = String(body.behavior || '').trim();
+        if (behavior) st.fields['观察到的行为'] = behavior;
+      }
+      st.canConfirm = Boolean(st.fields['一句原话'] && st.fields['当时情境']);
+      st.notes.push({
+        value: '更新人物发现卡情境与行为描述',
+        reply: st.canConfirm
+          ? '已将当时情境与观察描述更新至人物发现卡（2-2），资料齐备，核对后可确认本步。'
+          : '已将情境与行为描述更新至人物发现卡（2-2），请继续选定「一句原话」。',
         aiPowered: false,
         timestamp: new Date().toISOString(),
       });

@@ -61,14 +61,21 @@ if [ -d "$speech_src" ]; then
   cp -R "$speech_src" "$app/Contents/Resources/speech-output"
 fi
 
-echo "4/6 编译原生 macOS 应用壳 (arm64)..."
+echo "4/6 编译原生 macOS 应用壳与 PDF 导出器 (arm64)..."
 swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
   -module-cache-path "$stage/swift-cache" \
   "$root/macos/AIDTApp.swift" \
   -o "$app/Contents/MacOS/AIDT"
 
+swiftc -O -target arm64-apple-macosx13.0 \
+  -module-cache-path "$stage/swift-cache" \
+  "$root/macos/PDFExporter.swift" \
+  -o "$app/Contents/Resources/runtime/aidt-pdf"
+chmod +x "$app/Contents/Resources/runtime/aidt-pdf"
+
 echo "5/6 执行本机签名校验..."
 codesign --force --sign - "$app/Contents/Resources/runtime/node"
+codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
 if [ -d "$app/Contents/Resources/speech-output" ]; then
   find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "futurelab-kokoro" \) -exec codesign --force --sign - {} \;
 fi

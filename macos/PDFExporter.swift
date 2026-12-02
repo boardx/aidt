@@ -1,0 +1,362 @@
+import Cocoa
+import WebKit
+import PDFKit
+
+enum ExportFormat: String {
+    case a4Landscape = "a4-landscape"
+    case a4Portrait = "a4-portrait"
+    case a1Landscape = "a1-landscape"
+
+    /// Offscreen WKWebView viewport size in CSS pixels (96 DPI).
+    var viewportSize: CGSize {
+        switch self {
+        case .a4Landscape:
+            return CGSize(width: 1122, height: 794)
+        case .a4Portrait:
+            return CGSize(width: 794, height: 1122)
+        case .a1Landscape:
+            return CGSize(width: 1684, height: 1190)
+        }
+    }
+
+    /// Target PDF page size in points (72 DPI).
+    var targetPageSize: CGSize {
+        switch self {
+        case .a4Landscape:
+            return CGSize(width: 841.89, height: 595.28)
+        case .a4Portrait:
+            return CGSize(width: 595.28, height: 841.89)
+        case .a1Landscape:
+            return CGSize(width: 1190.55, height: 841.89)
+        }
+    }
+
+    /// Whether multi-page content should be split into standard portrait pages
+    /// rather than scaled to a single landscape sheet.
+    var isPaginatedPortrait: Bool {
+        self == .a4Portrait
+    }
+}
+
+struct CLIOptions {
+    let inputPath: String
+    let outputPath: String
+    let baseURL: URL?
+    let format: ExportFormat
+}
+
+func printStderr(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+
+func printUsage() {
+    printStderr("""
+    Usage: aidt-pdf --in <html_path> --out <pdf_path> [--base-url <url>] [--format a4-landscape|a4-portrait|a1-landscape]
+    """)
+}
+
+func parseArguments() -> CLIOptions? {
+    let args = Array(CommandLine.arguments.dropFirst())
+    var inputPath: String?
+    var outputPath: String?
+    var baseURLString: String?
+    var formatString = ExportFormat.a4Landscape.rawValue
+
+    var i = 0
+    while i < args.count {
+        let arg = args[i]
+        switch arg {
+        case "--in":
+            guard i + 1 < args.count else {
+                printStderr("Error: --in requires a path argument")
+                return nil
+            }
+            inputPath = args[i + 1]
+            i += 2
+        case "--out":
+            guard i + 1 < args.count else {
+                printStderr("Error: --out requires a path argument")
+                return nil
+            }
+            outputPath = args[i + 1]
+            i += 2
+        case "--base-url":
+            guard i + 1 < args.count else {
+                printStderr("Error: --base-url requires a URL argument")
+                return nil
+            }
+            baseURLString = args[i + 1]
+            i += 2
+        case "--format":
+            guard i + 1 < args.count else {
+                printStderr("Error: --format requires a value (a4-landscape|a4-portrait|a1-landscape)")
+                return nil
+            }
+            formatString = args[i + 1]
+            i += 2
+        case "-h", "--help":
+            printUsage()
+            exit(0)
+        default:
+            printStderr("Error: Unknown argument: \(arg)")
+            return nil
+        }
+    }
+
+    guard let inPath = inputPath, !inPath.isEmpty else {
+        printStderr("Error: Missing required argument --in <html_path>")
+        return nil
+    }
+    guard let outPath = outputPath, !outPath.isEmpty else {
+        printStderr("Error: Missing required argument --out <pdf_path>")
+        return nil
+    }
+    guard let format = ExportFormat(rawValue: formatString) else {
+        printStderr("Error: Invalid --format '\(formatString)'. Expected: a4-landscape, a4-portrait, or a1-landscape")
+        return nil
+    }
+
+    let baseURL: URL?
+    if let raw = baseURLString, !raw.isEmpty {
+        guard let parsed = URL(string: raw) else {
+            printStderr("Error: Invalid --base-url '\(raw)'")
+            return nil
+        }
+        baseURL = parsed
+    } else {
+        baseURL = URL(fileURLWithPath: inPath).deletingLastPathComponent()
+    }
+
+    return CLIOptions(
+        inputPath: inPath,
+        outputPath: outPath,
+        baseURL: baseURL,
+        format: format
+    )
+}
+
+/// Scales or paginates raw WKWebView PDF data so that:
+/// - Landscape formats fit cleanly onto the target PDF page dimensions (e.g. 841.89x595.28 pt for A4 landscape,
+///   1190.55x841.89 pt for A1 landscape) without clipping.
+/// - Portrait format scales width to A4 (595.28 pt) and preserves full multi-page content across A4 pages
+///   (841.89 pt tall each) without clipping.
+func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
+    guard let provider = CGDataProvider(data: rawData as CFData),
+          let cgDoc = CGPDFDocument(provider),
+          cgDoc.numberOfPages >= 1,
+          let firstPage = cgDoc.page(at: 1) else {
+        return nil
+    }
+
+    let srcBox = firstPage.getBoxRect(.mediaBox)
+    guard srcBox.width > 0, srcBox.height > 0 else {
+        return nil
+    }
+
+    let targetSize = format.targetPageSize
+    let outData = NSMutableData()
+    guard let consumer = CGDataConsumer(data: outData as CFMutableData) else {
+        return nil
+    }
+
+    if format.isPaginatedPortrait {
+        // Scale to fit A4 width (595.28 pt), then slice vertically into A4 pages (841.89 pt tall)
+        let scale = targetSize.width / srcBox.width
+        let scaledTotalHeight = srcBox.height * scale
+        let pageHeight = targetSize.height
+        let pageCount = max(1, Int(ceil((scaledTotalHeight - 0.5) / pageHeight)))
+
+        var mediaBox = CGRect(origin: .zero, size: targetSize)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+
+        for pageIndex in 0..<pageCount {
+            ctx.beginPDFPage(nil)
+            // White background
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.fill(mediaBox)
+
+            ctx.saveGState()
+            // PDF coordinate system has origin at bottom-left.
+            // Page 0 shows the top of the document: shift up so top of scaled content aligns with pageHeight.
+            let yOffset = CGFloat(pageIndex + 1) * pageHeight - scaledTotalHeight
+            ctx.translateBy(x: 0, y: yOffset)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -srcBox.origin.x, y: -srcBox.origin.y)
+            ctx.drawPDFPage(firstPage)
+            ctx.restoreGState()
+
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return outData as Data
+    } else {
+        // Single-sheet landscape (or multi-page if content is significantly taller than viewport)
+        let scaleX = targetSize.width / srcBox.width
+        let scaleY = targetSize.height / srcBox.height
+        let scale = min(scaleX, scaleY)
+
+        let drawWidth = srcBox.width * scale
+        let drawHeight = srcBox.height * scale
+        let xOffset = (targetSize.width - drawWidth) / 2.0
+        let yOffset = (targetSize.height - drawHeight) / 2.0
+
+        var mediaBox = CGRect(origin: .zero, size: targetSize)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(mediaBox)
+
+        ctx.saveGState()
+        ctx.translateBy(x: xOffset, y: yOffset)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -srcBox.origin.x, y: -srcBox.origin.y)
+        ctx.drawPDFPage(firstPage)
+        ctx.restoreGState()
+
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return outData as Data
+    }
+}
+
+final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
+    private let options: CLIOptions
+    private var window: NSWindow?
+    private var webView: WKWebView?
+    private var hasFinished = false
+
+    init(options: CLIOptions) {
+        self.options = options
+        super.init()
+    }
+
+    func start() {
+        let htmlContent: String
+        do {
+            htmlContent = try String(contentsOfFile: options.inputPath, encoding: .utf8)
+        } catch {
+            fail("Failed to read HTML file '\(options.inputPath)': \(error.localizedDescription)")
+            return
+        }
+
+        let size = options.format.viewportSize
+        let frame = NSRect(origin: .zero, size: size)
+
+        let config = WKWebViewConfiguration()
+        config.suppressesIncrementalRendering = false
+
+        let wv = WKWebView(frame: frame, configuration: config)
+        wv.navigationDelegate = self
+
+        let win = NSWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.contentView = wv
+        win.orderOut(nil)
+
+        self.window = win
+        self.webView = wv
+
+        // Global safety timeout (30 seconds)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) { [weak self] in
+            guard let self = self, !self.hasFinished else { return }
+            self.fail("Timed out waiting for HTML rendering / PDF export")
+        }
+
+        wv.loadHTMLString(htmlContent, baseURL: options.baseURL)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        waitForAssetsAndExport(webView: webView, attemptsRemaining: 20)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        fail("WebView navigation failed: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        fail("WebView provisional navigation failed: \(error.localizedDescription)")
+    }
+
+    private func waitForAssetsAndExport(webView: WKWebView, attemptsRemaining: Int) {
+        guard !hasFinished else { return }
+
+        let checkJS = """
+        (function() {
+            var imgs = Array.from(document.images || []);
+            var allLoaded = imgs.every(function(img) { return img.complete; });
+            var fontsReady = document.fonts ? (document.fonts.status === 'loaded') : true;
+            return allLoaded && fontsReady;
+        })();
+        """
+
+        webView.evaluateJavaScript(checkJS) { [weak self] result, _ in
+            guard let self = self, !self.hasFinished else { return }
+            let ready = (result as? Bool) ?? true
+            if ready || attemptsRemaining <= 0 {
+                // Brief settle delay (250ms) so layout & paint finalize
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.exportPDF(webView: webView)
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.waitForAssetsAndExport(webView: webView, attemptsRemaining: attemptsRemaining - 1)
+                }
+            }
+        }
+    }
+
+    private func exportPDF(webView: WKWebView) {
+        guard !hasFinished else { return }
+
+        // Omit rect (leave nil) so WKWebView captures full scrollable content without clipping.
+        let pdfConfig = WKPDFConfiguration()
+        webView.createPDF(configuration: pdfConfig) { [weak self] result in
+            guard let self = self, !self.hasFinished else { return }
+            switch result {
+            case .failure(let error):
+                self.fail("WKWebView.createPDF failed: \(error.localizedDescription)")
+            case .success(let rawPDFData):
+                let finalData = normalizePDFData(rawPDFData, format: self.options.format) ?? rawPDFData
+                let outURL = URL(fileURLWithPath: self.options.outputPath)
+                do {
+                    let parentDir = outURL.deletingLastPathComponent()
+                    try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+                    try finalData.write(to: outURL, options: .atomic)
+                    self.hasFinished = true
+                    exit(0)
+                } catch {
+                    self.fail("Failed to write PDF to '\(self.options.outputPath)': \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func fail(_ message: String) {
+        guard !hasFinished else { return }
+        hasFinished = true
+        printStderr("Error: \(message)")
+        exit(1)
+    }
+}
+
+guard let options = parseArguments() else {
+    printUsage()
+    exit(2)
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+
+let exporter = PDFExporterDelegate(options: options)
+exporter.start()
+
+app.run()

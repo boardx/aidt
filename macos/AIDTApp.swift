@@ -1,12 +1,12 @@
 import Cocoa
 import WebKit
 
-final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate {
+final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var serverProcess: Process?
     private let serverPort: Int = 13456
-    private var popupWindows: [NSWindow] = []
+    private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
     private var appSupportDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -134,6 +134,10 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         if FileManager.default.fileExists(atPath: speechDir.path) {
             env["AIDT_SPEECH_RUNTIME"] = speechDir.path
         }
+        let pdfBin = resURL.appendingPathComponent("runtime/aidt-pdf")
+        if FileManager.default.fileExists(atPath: pdfBin.path) {
+            env["AIDT_PDF_BIN"] = pdfBin.path
+        }
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
@@ -196,7 +200,7 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         webView.reload()
     }
 
-    // --- WKUIDelegate: Microphone, File Picker, JS Dialogs, Print Popup ---
+    // --- WKUIDelegate: Microphone, File Picker, JS Dialogs ---
     @available(macOS 12.0, *)
     func webView(
         _ webView: WKWebView,
@@ -275,37 +279,125 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         }
     }
 
+    // --- WKNavigationDelegate & WKDownloadDelegate: Direct PDF Download to ~/Downloads ---
     func webView(
         _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        let popupWeb = WKWebView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
-        popupWeb.uiDelegate = self
-        let popupWin = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        popupWin.title = "AIDT 打印与导出 PDF 预览"
-        popupWin.contentView = popupWeb
-        popupWin.center()
-        popupWin.makeKeyAndOrderFront(nil)
-        popupWindows.append(popupWin)
-
-        // Allow native macOS print dialog when window.print() is triggered
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            let printInfo = NSPrintInfo.shared
-            printInfo.horizontalPagination = .fit
-            printInfo.verticalPagination = .automatic
-            let op = popupWeb.printOperation(with: printInfo)
-            op.showsPrintPanel = true
-            op.showsProgressPanel = true
-            op.runModal(for: popupWin, delegate: nil, didRun: nil, contextInfo: nil)
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
         }
-        return popupWeb
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        let mime = navigationResponse.response.mimeType?.lowercased() ?? ""
+        let scheme = navigationResponse.response.url?.scheme?.lowercased() ?? ""
+        if !navigationResponse.canShowMIMEType || mime == "application/pdf" || scheme == "blob" {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationAction: WKNavigationAction,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    private func uniqueDownloadURL(for suggestedFilename: String, mimeType: String?) -> URL {
+        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+
+        let raw = URL(fileURLWithPath: suggestedFilename.trimmingCharacters(in: .whitespacesAndNewlines)).lastPathComponent
+        var cleanName = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if cleanName.isEmpty || cleanName == "Unknown" || cleanName == "download" {
+            cleanName = "AIDT-导出.pdf"
+        } else if mimeType?.lowercased() == "application/pdf" && !cleanName.lowercased().hasSuffix(".pdf") {
+            cleanName += ".pdf"
+        }
+
+        var candidate = downloadsDir.appendingPathComponent(cleanName)
+        if !FileManager.default.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+
+        let nameURL = URL(fileURLWithPath: cleanName)
+        let stem = nameURL.deletingPathExtension().lastPathComponent
+        let ext = nameURL.pathExtension
+        var index = 1
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            let nextName = ext.isEmpty ? "\(stem) (\(index))" : "\(stem) (\(index)).\(ext)"
+            candidate = downloadsDir.appendingPathComponent(nextName)
+            index += 1
+        }
+        return candidate
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let destURL = uniqueDownloadURL(for: suggestedFilename, mimeType: response.mimeType)
+        downloadDestinations[ObjectIdentifier(download)] = destURL
+        completionHandler(destURL)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let destURL = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let alert = NSAlert()
+            alert.messageText = "PDF 导出完成"
+            alert.informativeText = "已保存至下载目录：\n\(destURL.lastPathComponent)"
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "在访达中显示")
+            alert.addButton(withTitle: "完成")
+            alert.beginSheetModal(for: self.window) { resp in
+                if resp == .alertFirstButtonReturn {
+                    NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                }
+            }
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let alert = NSAlert()
+            alert.messageText = "PDF 下载失败"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "好")
+            alert.beginSheetModal(for: self.window, completionHandler: nil)
+        }
     }
 }
 

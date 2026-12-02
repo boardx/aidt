@@ -261,6 +261,69 @@ export async function generateStep2Guide(topic, interviewee, goal, studentQuesti
   return { draft: fallback, aiPowered: false };
 }
 
+export async function extractInterviewQuotes(transcript, topic, interviewee, engine) {
+  const cleanTranscript = String(transcript || '').trim();
+  const segments = cleanTranscript
+    .split(/[。！？!?;；\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 6);
+  const fallback = segments.length ? segments.slice(0, 4) : (cleanTranscript ? [cleanTranscript] : []);
+
+  if (!cleanTranscript || !engine?.model) {
+    return { quotes: fallback, aiPowered: false };
+  }
+
+  try {
+    const res = await generateJSON({
+      model: engine.model,
+      port: engine.port,
+      system: AIDT_SYSTEM,
+      messages: [
+        {
+          role: 'user',
+          content:
+            `请从以下访谈录音转写文本中，精选出 3 到 5 条最有洞察力的受访者原话（能体现真实痛点、判断依据、情绪或意外发现）。\n` +
+            `- 本轮命题：${topic || '未指定'}\n` +
+            `- 访谈对象：${interviewee || '受访者'}\n` +
+            `- 访谈录音记录：\n${cleanTranscript}\n\n` +
+            `要求：\n` +
+            `1. 每条必须直接摘自上述访谈记录中的受访者原话，严禁编造记录中未出现的句子或内容。\n` +
+            `2. 返回 3-5 条简洁有力的原话，不带编号前缀。`,
+        },
+      ],
+      schema: {
+        type: 'object',
+        required: ['quotes'],
+        additionalProperties: false,
+        properties: {
+          quotes: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+      },
+      temperature: 0.2,
+      numPredict: 500,
+    });
+    const list = (res?.quotes || [])
+      .map((s) =>
+        String(s || '')
+          .trim()
+          .replace(/^[\d一二三四五]+[.、)\s]+/, '')
+          .replace(/^[「“"']|[」”"']$/g, '')
+          .trim()
+      )
+      .filter(Boolean)
+      .slice(0, 5);
+    if (list.length > 0) {
+      return { quotes: list, aiPowered: true };
+    }
+  } catch {
+    // fallback
+  }
+  return { quotes: fallback, aiPowered: false };
+}
+
 export async function generatePersonaDetails(ws, focus, engine) {
   const s1 = ws.steps[0]?.fields || {};
   const s2 = ws.steps[1]?.fields || {};

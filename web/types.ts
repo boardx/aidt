@@ -33,6 +33,8 @@ export interface StepState {
   guideDraft: { 主要问题: string; 扩展问题: string } | null;
   guideVersion: number;
   discoveryPhoto: string | null;
+  interviewTranscript?: string;
+  interviewQuotes?: string[];
   personaChosen: string | null;
   personaDetails: Record<string, string | string[]> | null;
   hmwOriginal: string | null;

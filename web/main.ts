@@ -46,6 +46,92 @@ let reportEditing = false;
 let crazySeconds = 480;
 let crazyTimerId: number | null = null;
 
+// Step 02 post-interview live recording state
+let interviewRecording = false;
+let interviewRecSeconds = 0;
+let interviewRecTimerId: number | null = null;
+let interviewRecognition: any = null;
+let interviewBaseTranscript = '';
+let interviewTranscriptDraft: string | null = null;
+
+function formatDuration(totalSeconds: number): string {
+  const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const ss = String(totalSeconds % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function stopInterviewRecording(updateUi = false) {
+  interviewRecording = false;
+  if (interviewRecTimerId !== null) {
+    clearInterval(interviewRecTimerId);
+    interviewRecTimerId = null;
+  }
+  if (interviewRecognition) {
+    const rec = interviewRecognition;
+    interviewRecognition = null;
+    try {
+      rec.onend = null;
+      rec.onerror = null;
+      rec.onresult = null;
+      rec.stop();
+    } catch {
+      // ignore recognition stop errors
+    }
+  }
+  if (updateUi) {
+    const btn = document.getElementById('btn-interview-rec') as HTMLButtonElement | null;
+    if (btn) {
+      btn.textContent = '🎙️ 开始访谈录音';
+      btn.classList.remove('accent');
+    }
+  }
+}
+
+function compressImageToDataUrl(file: File, maxDim = 1400): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { naturalWidth: w, naturalHeight: h } = img;
+        if (!w || !h) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('无法读取图片尺寸'));
+          return;
+        }
+        if (Math.max(w, h) > maxDim) {
+          const scale = maxDim / Math.max(w, h);
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('浏览器不支持画布压缩'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('图片加载失败，请重试其他图片文件'));
+    };
+    img.src = objectUrl;
+  });
+}
+
 const topbarEl = document.getElementById('topbar') as HTMLElement;
 const drawerEl = document.getElementById('engine-drawer') as HTMLElement;
 const appEl = document.getElementById('app') as HTMLElement;
@@ -61,6 +147,41 @@ async function api<T>(url: string, options?: RequestInit): Promise<T> {
     throw new Error(data?.error || `请求失败 (${res.status})`);
   }
   return data as T;
+}
+
+async function downloadPdfFromHtml(
+  html: string,
+  filename: string,
+  format: 'a4-landscape' | 'a4-portrait' | 'a1-landscape',
+  statusEl?: HTMLElement | null
+) {
+  if (statusEl) statusEl.textContent = '正在生成 PDF…';
+  try {
+    const res = await fetch('/api/export/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html, filename, format, workshopId: workshop?.id }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `导出 PDF 失败 (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    if (statusEl) statusEl.textContent = `✓ 已下载 ${filename}`;
+  } catch (err) {
+    const msg = (err as Error).message || '导出 PDF 失败';
+    if (statusEl) statusEl.textContent = `导出失败：${msg}`;
+    throw err;
+  }
 }
 
 function currentEnginePayload() {
@@ -265,6 +386,8 @@ async function go(target: number) {
     clearInterval(crazyTimerId);
     crazyTimerId = null;
   }
+  stopInterviewRecording(false);
+  interviewTranscriptDraft = null;
   voiceController.stopSpeaking();
   if (!isUnlocked(target)) {
     page = -1;
@@ -490,6 +613,8 @@ function renderDrawer() {
     });
     workshop = res.workshop;
     workshops = res.workshops;
+    stopInterviewRecording(false);
+    interviewTranscriptDraft = null;
     page = -1;
     renderTopbar();
     renderDrawer();
@@ -502,6 +627,8 @@ function renderDrawer() {
       if (!id) return;
       const res = await api<{ workshop: Workshop }>(`/api/workshops/${id}`);
       workshop = res.workshop;
+      stopInterviewRecording(false);
+      interviewTranscriptDraft = null;
       page = -1;
       renderTopbar();
       renderDrawer();
@@ -625,25 +752,27 @@ function mountArtifactIframes() {
       if (s) s.textContent = '模板已保存。下游步骤已保留旧稿并标为「待复核」，需重新确认本步。';
     });
 
-    item.querySelector(`[data-pdf="${idx}"]`)?.addEventListener('click', () => {
+    item.querySelector(`[data-pdf="${idx}"]`)?.addEventListener('click', async (e) => {
       if (dirtyCard) {
         statusEl.textContent = '请先保存编辑，再导出 PDF';
         return;
       }
+      const btn = e.currentTarget as HTMLButtonElement | null;
       const savedHtml = workshop!.artifacts.saved[idx] || html;
-      const w = window.open('', '_blank');
-      if (!w) {
-        statusEl.textContent = '请允许浏览器打开打印预览窗口';
-        return;
-      }
-      w.document.write(
+      const fullHtml =
         `<!doctype html><meta charset="utf-8"><title>${CARD_TITLES[idx]} · 中国传媒大学设计思维学院</title>` +
-          `<style>${TEMPLATE_CSS}</style>` +
-          savedHtml.replaceAll('contenteditable="true"', 'contenteditable="false"')
-      );
-      w.document.close();
-      w.addEventListener('load', () => w.print(), { once: true });
-      if (w.document.readyState === 'complete') w.print();
+        `<style>${TEMPLATE_CSS}</style>` +
+        savedHtml.replaceAll('contenteditable="true"', 'contenteditable="false"');
+      const format = idx === 3 ? 'a1-landscape' : 'a4-landscape';
+      const filename = `${CARD_TITLES[idx]}.pdf`;
+      if (btn) btn.disabled = true;
+      try {
+        await downloadPdfFromHtml(fullHtml, filename, format, statusEl);
+      } catch (err) {
+        if (!statusEl) alert((err as Error).message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
   });
 }
@@ -1008,33 +1137,264 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       tip.className = 'card-box';
       tip.innerHTML = `<strong>访谈前准备</strong><p>可先发送「学生拟题：……」，本地模型会将它融入主要问题草稿。提纲确认后可导出打印再去现场访谈。</p>`;
       container.append(tip);
-    } else if (!st.confirmed) {
+    } else {
       const box = document.createElement('div');
       box.className = 'card-box';
-      box.innerHTML = `<strong>访谈后整理（人物发现卡 2-2）</strong><p>请依次提交「一句原话」与「当时情境」。可上传现场照片（JPG/PNG/WebP），未上传时将使用内置情境示意图。</p>`;
+      box.innerHTML = `<strong>访谈后整理（人物发现卡 2-2）</strong><p>完成现场访谈后，可按以下四步整理录音原话、当时情境、观察到的行为与现场照片，右侧人物发现卡（2-2）将即时同步更新。</p>`;
+
+      // 区块 1：访谈录音与提交
+      const sec1 = document.createElement('div');
+      sec1.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      sec1.innerHTML = `
+        <strong style="font-size:13px">1. 访谈录音与提交</strong>
+        <p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">点击开始录音实时转为文字，也可直接粘贴或手动编辑访谈记录，提交后由本地模型提炼候选原话。</p>
+      `;
+
+      const recControls = document.createElement('div');
+      recControls.className = 'actions';
+      recControls.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 8px';
+
+      const recBtn = document.createElement('button');
+      recBtn.id = 'btn-interview-rec';
+      recBtn.type = 'button';
+      recBtn.className = interviewRecording ? 'accent' : '';
+      recBtn.textContent = interviewRecording ? '⏹ 停止录音' : '🎙️ 开始访谈录音';
+      recBtn.disabled = busy;
+
+      const timerSpan = document.createElement('span');
+      timerSpan.id = 'interview-rec-timer';
+      timerSpan.style.cssText = 'font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:var(--muted)';
+      timerSpan.textContent = formatDuration(interviewRecSeconds);
+
+      recControls.append(recBtn, timerSpan);
+      sec1.append(recControls);
+
+      const transcriptTa = document.createElement('textarea');
+      transcriptTa.id = 'interview-transcript';
+      transcriptTa.rows = 4;
+      transcriptTa.placeholder = '点击上方「开始访谈录音」实时转写，或在此直接输入/粘贴访谈记录…';
+      transcriptTa.style.cssText = 'width:100%;min-height:88px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff';
+      transcriptTa.value = interviewTranscriptDraft ?? st.interviewTranscript ?? '';
+      transcriptTa.disabled = busy;
+      transcriptTa.addEventListener('input', () => {
+        interviewTranscriptDraft = transcriptTa.value;
+      });
+      sec1.append(transcriptTa);
+
+      const submitRecActions = document.createElement('div');
+      submitRecActions.className = 'actions';
+      submitRecActions.style.marginTop = '8px';
+      const submitRecBtn = document.createElement('button');
+      submitRecBtn.type = 'button';
+      submitRecBtn.className = 'primary';
+      submitRecBtn.textContent = '提交访谈录音记录';
+      submitRecBtn.disabled = busy;
+      submitRecBtn.onclick = async () => {
+        if (interviewRecording) {
+          stopInterviewRecording(true);
+        }
+        const transcript = transcriptTa.value.trim();
+        if (!transcript) {
+          alert('请先录音或输入访谈记录');
+          transcriptTa.focus();
+          return;
+        }
+        interviewTranscriptDraft = null;
+        await runStepAction(1, { action: 'submit_interview_recording', transcript }, []);
+      };
+      submitRecActions.append(submitRecBtn);
+      sec1.append(submitRecActions);
+
+      recBtn.onclick = () => {
+        if (interviewRecording) {
+          stopInterviewRecording(true);
+          return;
+        }
+        const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SpeechRec) {
+          alert('当前浏览器不支持实时语音识别（SpeechRecognition），请直接粘贴或手动输入访谈记录。');
+          return;
+        }
+        interviewRecording = true;
+        interviewRecSeconds = 0;
+        interviewBaseTranscript = transcriptTa.value.trim();
+        recBtn.textContent = '⏹ 停止录音';
+        recBtn.classList.add('accent');
+        timerSpan.textContent = '00:00';
+
+        if (interviewRecTimerId !== null) clearInterval(interviewRecTimerId);
+        interviewRecTimerId = window.setInterval(() => {
+          interviewRecSeconds += 1;
+          const el = document.getElementById('interview-rec-timer');
+          if (el) el.textContent = formatDuration(interviewRecSeconds);
+        }, 1000);
+
+        const startRecognition = () => {
+          const rec = new SpeechRec();
+          rec.lang = 'zh-CN';
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.onresult = (event: any) => {
+            let finalPart = '';
+            let interimPart = '';
+            for (let i = 0; i < event.results.length; i++) {
+              const seg = event.results[i][0]?.transcript || '';
+              if (event.results[i].isFinal) {
+                finalPart += seg;
+              } else {
+                interimPart += seg;
+              }
+            }
+            const spoken = (finalPart + interimPart).trim();
+            const combined = [interviewBaseTranscript, spoken].filter(Boolean).join('\n');
+            interviewTranscriptDraft = combined;
+            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            if (ta) {
+              ta.value = combined;
+              ta.scrollTop = ta.scrollHeight;
+            }
+          };
+          rec.onerror = (event: any) => {
+            const code = event?.error;
+            if (code === 'no-speech' || code === 'aborted') return;
+            stopInterviewRecording(true);
+            alert(`录音识别中断：${code || '请检查麦克风权限'}`);
+          };
+          rec.onend = () => {
+            if (!interviewRecording) return;
+            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            if (ta) interviewBaseTranscript = ta.value.trim();
+            try {
+              startRecognition();
+            } catch {
+              stopInterviewRecording(true);
+            }
+          };
+          interviewRecognition = rec;
+          try {
+            rec.start();
+          } catch (err) {
+            stopInterviewRecording(true);
+            alert(`无法启动录音：${(err as Error).message || '请检查麦克风权限'}`);
+          }
+        };
+
+        startRecognition();
+      };
+
+      box.append(sec1);
+
+      // 区块 2：选择一句受访者引言
+      if (st.interviewQuotes?.length) {
+        const sec2 = document.createElement('div');
+        sec2.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+        sec2.innerHTML = `<strong style="font-size:13px">2. 选择一句受访者引言</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">从访谈记录中提炼的候选原话，点击即可同步写入右侧人物发现卡（2-2）。</p>`;
+        st.interviewQuotes.forEach((q) => {
+          const isSelected = st.fields['一句原话'] === q;
+          const row = document.createElement('div');
+          row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px;border:1px solid ' + (isSelected ? 'var(--ink)' : 'var(--border)');
+          const quoteP = document.createElement('p');
+          quoteP.style.cssText = 'margin:0 0 6px;font-size:14px';
+          quoteP.textContent = `「${q}」`;
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = isSelected ? 'primary' : '';
+          pickBtn.textContent = '选用这句引言';
+          pickBtn.disabled = busy;
+          pickBtn.onclick = () => runStepAction(1, { action: 'select_interview_quote', quote: q }, [2]);
+          row.append(quoteP, pickBtn);
+          sec2.append(row);
+        });
+        box.append(sec2);
+      }
+
+      // 区块 3：输入当时情境与行为描述
+      const sec3 = document.createElement('div');
+      sec3.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      sec3.innerHTML = `<strong style="font-size:13px">3. 输入当时情境与行为描述</strong>`;
+
+      const sceneLabel = document.createElement('label');
+      sceneLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
+      sceneLabel.textContent = '当时情境（当时发生了什么）';
+      const sceneInput = document.createElement('textarea');
+      sceneInput.rows = 2;
+      sceneInput.placeholder = '例如：傍晚 18:00 园区晚高峰与一批模型训练排期重叠…';
+      sceneInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
+      sceneInput.value = st.fields['当时情境'] || '';
+      sceneInput.disabled = busy;
+      sceneLabel.append(sceneInput);
+
+      const behaviorLabel = document.createElement('label');
+      behaviorLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
+      behaviorLabel.textContent = '观察到的行为（关键动作与情绪细节）';
+      const behaviorInput = document.createElement('textarea');
+      behaviorInput.rows = 2;
+      behaviorInput.placeholder = '例如：反复在两块屏幕间核对负载曲线，迟疑后才打电话确认…';
+      behaviorInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
+      behaviorInput.value = st.fields['观察到的行为'] || '';
+      behaviorInput.disabled = busy;
+      behaviorLabel.append(behaviorInput);
+
+      const descActions = document.createElement('div');
+      descActions.className = 'actions';
+      descActions.style.marginTop = '8px';
+      const saveDescBtn = document.createElement('button');
+      saveDescBtn.type = 'button';
+      saveDescBtn.className = 'primary';
+      saveDescBtn.textContent = '保存到人物发现卡';
+      saveDescBtn.disabled = busy;
+      saveDescBtn.onclick = async () => {
+        const scene = sceneInput.value.trim();
+        const behavior = behaviorInput.value.trim();
+        if (!scene && !behavior) {
+          alert('请先填写「当时情境」或「观察到的行为」');
+          sceneInput.focus();
+          return;
+        }
+        await runStepAction(1, { action: 'submit_discovery_description', scene, behavior }, [2]);
+      };
+      descActions.append(saveDescBtn);
+      sec3.append(sceneLabel, behaviorLabel, descActions);
+      box.append(sec3);
+
+      // 区块 4：上传/更换现场照片
+      const sec4 = document.createElement('div');
+      sec4.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      sec4.innerHTML = `<strong style="font-size:13px">4. 上传 / 更换现场照片</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">支持 JPG / PNG / WebP，选择后自动压缩并立即同步至右侧人物发现卡（2-2）。</p>`;
+
       const fileInput = document.createElement('input');
       fileInput.type = 'file';
       fileInput.accept = 'image/png,image/jpeg,image/webp';
-      fileInput.onchange = () => {
+      fileInput.disabled = busy;
+      fileInput.onchange = async () => {
         const file = fileInput.files?.[0];
-        if (!file || file.size > 10 * 1024 * 1024) return;
-        const reader = new FileReader();
-        reader.onload = async () => {
-          await runStepAction(
-            1,
-            { action: 'upload_discovery_photo', dataUrl: String(reader.result || '') },
-            workshop!.artifacts.saved[2] ? [2] : []
-          );
-        };
-        reader.readAsDataURL(file);
+        if (!file) return;
+        try {
+          const dataUrl = await compressImageToDataUrl(file, 1400);
+          await runStepAction(1, { action: 'upload_discovery_photo', dataUrl }, [2]);
+        } catch (err) {
+          alert((err as Error).message || '图片处理失败，请重试');
+        } finally {
+          fileInput.value = '';
+        }
       };
-      box.append(fileInput);
+      sec4.append(fileInput);
+
       if (st.discoveryPhoto) {
-        const ok = document.createElement('p');
-        ok.style.color = 'var(--ok)';
-        ok.textContent = '✓ 已上传现场照片';
-        box.append(ok);
+        const previewWrap = document.createElement('div');
+        previewWrap.style.cssText = 'margin-top:8px;display:flex;align-items:center;gap:10px';
+        const thumb = document.createElement('img');
+        thumb.src = st.discoveryPhoto;
+        thumb.alt = '现场照片缩略图';
+        thumb.style.cssText = 'height:80px;width:auto;max-width:140px;object-fit:cover;border-radius:6px;border:1px solid var(--border);display:block';
+        const ok = document.createElement('span');
+        ok.style.cssText = 'color:var(--ok);font-size:13px';
+        ok.textContent = '✓ 已上传现场照片（重新选择文件可更换）';
+        previewWrap.append(thumb, ok);
+        sec4.append(previewWrap);
       }
+
+      box.append(sec4);
       container.append(box);
     }
   }
@@ -1619,21 +1979,26 @@ function renderReportPage() {
     render();
   });
 
-  body.querySelector('#rep-pdf')?.addEventListener('click', () => {
+  body.querySelector('#rep-pdf')?.addEventListener('click', async (e) => {
     if (!workshop?.report.confirmed || !workshop.report.markdown) return;
-    const w = window.open('', '_blank');
-    if (!w) return;
+    const btn = e.currentTarget as HTMLButtonElement | null;
+    const statusEl = body.querySelector<HTMLElement>('.status-line');
     const htmlContent = String(marked.parse(workshop.report.markdown));
-    w.document.write(
+    const fullHtml =
       `<!doctype html><meta charset="utf-8"><title>学生设计思维项目报告 · 中国传媒大学设计思维学院</title>` +
-        `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
-        `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
-        `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
-        `<body><div class="pdf-header"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`
-    );
-    w.document.close();
-    w.addEventListener('load', () => w.print(), { once: true });
-    if (w.document.readyState === 'complete') w.print();
+      `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
+      `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
+      `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
+      `<body><div class="pdf-header"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
+    const filename = `${workshop.title || 'AIDT'}-项目报告.pdf`;
+    if (btn) btn.disabled = true;
+    try {
+      await downloadPdfFromHtml(fullHtml, filename, 'a4-portrait', statusEl);
+    } catch (err) {
+      if (!statusEl) alert((err as Error).message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   body.querySelector('#rep-home')?.addEventListener('click', () => go(-1));

@@ -39,6 +39,8 @@ export function createEmptyWorkshop(title = '设计思维工作坊 · 第 1 轮'
       studentQuestion: '',
       guideDraft: null,
       guideVersion: 0,
+      interviewTranscript: '',
+      interviewQuotes: [],
       discoveryPhoto: null,
       personaChosen: null,
       personaDetails: null,
