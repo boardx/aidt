@@ -130,10 +130,11 @@ h1{font:700 clamp(22px,3.2vw,36px) "Songti SC","Noto Serif SC",serif;margin:0 0 
 header p{margin:0;color:#666;font-size:13px;letter-spacing:.04em}
 .rule{height:3px;background:linear-gradient(90deg,#b83a3a 0%,#1f1f1f 65%,#d8d4cc 100%)}
 main{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:12px;border:0;padding:0;min-height:0}
-.field{border:1px solid #e2ded7;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7;min-width:0}
-.field span{color:#5a5550;font-weight:650;font-size:13px}
+.field{border:1px solid #e4e0d8;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7;min-width:0}
+.field span{color:#5a5550;font-weight:650;font-size:13px;letter-spacing:.02em}
 .field div{flex:1;min-height:30px;white-space:pre-wrap;overflow-wrap:anywhere}
-.field div:focus{outline:2px solid #b83a3a;outline-offset:3px}
+.field div:empty::before{content:"待补充…";color:#b5afa6;font-weight:400;font-style:normal;pointer-events:none}
+.field div:focus{outline:2px solid #b83a3a;outline-offset:3px;border-radius:4px}
 .hmw{display:flex;flex-direction:column;justify-content:space-evenly;border:1px solid #dcd7d0;border-radius:16px;padding:22px;background:#fff}
 .sentence{display:flex;align-items:end;gap:12px}
 .sentence strong{font:700 clamp(16px,2.2vw,26px) "Songti SC",serif;white-space:nowrap}
@@ -152,15 +153,23 @@ main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:2fr 1fr 1fr}
 main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto 1fr 1fr}
 .identity-grid{grid-column:1/-1;display:grid;gap:8px;grid-template-columns:2fr 1fr 1fr 2fr 2fr repeat(4,1.25fr)}
 .identity-grid .field{padding:8px}
-.persona-wall section{display:flex;flex-direction:column;border:1px solid #c9c4bb;border-radius:10px;padding:10px;min-height:0;background:#fff}
-.persona-wall h2{margin:0 0 8px;font-size:15px}
+.persona-wall section{display:flex;flex-direction:column;border:1px solid #d8d3ca;border-radius:10px;padding:10px;min-height:0;background:#fff}
+.persona-wall h2{margin:0 0 8px;font-size:15px;color:#242220}
 .notes-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:6px;flex:1}
-.notes-grid div{background:#fff0a6;border-radius:6px;padding:6px;min-height:40px;font-size:12px;overflow-wrap:anywhere}
+.notes-grid div{background:#fff2b2;border-radius:6px;padding:6px;min-height:40px;font-size:12px;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,0.06);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.notes-grid div:empty::before{content:"—";color:rgba(90,85,80,0.35);pointer-events:none}
+.persona-wall section:nth-of-type(1) .notes-grid div{background:#fff2b2}
+.persona-wall section:nth-of-type(2) .notes-grid div{background:#dff5ea}
+.persona-wall section:nth-of-type(3) .notes-grid div{background:#e2f0fb}
+.persona-wall section:nth-of-type(4) .notes-grid div{background:#fde6e6}
+.persona-wall section:nth-of-type(5) .notes-grid div{background:#eee8fc}
+.persona-wall section:nth-of-type(6) .notes-grid div{background:#f7ecdc}
 main.idea{grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 2fr 1fr}
 .idea .sketch{grid-row:1/3;grid-column:1/3;border:1px dashed #98928d;background:#f4f2ed}
 .idea .experiment{grid-column:2/4}
 main.gallery{display:flex;flex-direction:column;gap:10px}
 .gallery-purpose{font-size:18px;font-weight:650;min-height:1.4em}
+.gallery-purpose[data-placeholder]:empty::before{content:attr(data-placeholder);color:#a39d94;font-weight:500;pointer-events:none}
 .gallery-images{flex:1;display:flex;flex-direction:column;gap:8px;align-items:center}
 main.checklist{grid-template-columns:2fr 3fr;grid-template-rows:auto 1fr 2fr 1fr}
 .checklist .context{grid-column:1/-1;background:#eef3f7}
@@ -174,19 +183,32 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
 .iteration .evidence{grid-column:1/-1}
 .iteration .now{background:#eef5ef;border-top:4px solid #2e6b52}
 .clean-grid{width:min(100%,680px);aspect-ratio:1;display:grid;grid-template:repeat(3,minmax(0,1fr))/repeat(3,minmax(0,1fr));gap:5px;container-type:inline-size}
-.clean-grid figure{position:relative;min-width:0;min-height:0;margin:0;overflow:hidden;border:1px solid #dce3e8;border-radius:4px;background:#1f2428}
+.clean-grid figure{position:relative;min-width:0;min-height:0;margin:0;overflow:hidden;border:1px solid #dce3e8;border-radius:6px;background:#1f2428}
 .clean-grid .panel-image{height:100%;background-image:var(--board);background-size:300% 300%}
-.clean-grid figcaption{position:absolute;inset:5% 3% auto;color:#fff;text-align:center;font:500 clamp(8px,1.9cqw,14px)/1.25 "PingFang SC",sans-serif;text-shadow:0 1px 4px #000,1px 1px 2px #000,-1px -1px 2px #000}
-.clean-grid figcaption b,.clean-grid figcaption span{display:block;font:inherit}
+.clean-grid figcaption{position:absolute;inset:0 0 auto;padding:6px 6px 12px;background:linear-gradient(to bottom,rgba(0,0,0,0.72) 0%,rgba(0,0,0,0.35) 68%,transparent 100%);color:#fff;text-align:center;font:500 clamp(8px,1.9cqw,14px)/1.25 "PingFang SC",sans-serif;text-shadow:0 1px 3px rgba(0,0,0,0.85);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.clean-grid figcaption b{display:block;font-weight:700}
+.clean-grid figcaption span{display:block;font:inherit;opacity:.94}
 @page{size:A4 landscape;margin:0}
 @page persona-sheet{size:841mm 594mm;margin:0}
 @media print{
   body{background:#fff}
   article{margin:0;width:297mm;height:208mm;aspect-ratio:auto;padding:12mm;break-inside:avoid;break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   article:last-child{break-after:auto}
-  .brand-logo{height:14mm}
+  .brand-pair{gap:3.5mm}
+  .brand-logo{height:12.5mm}
+  .brand-x{font-size:4.5mm}
+  .partner-wrap{gap:0.6mm}
+  .partner-logo{height:6.5mm}
+  .partner-tag{font-size:2.4mm;letter-spacing:.05em}
+  .field{border-color:#d4cfc6}
+  .field div:empty::before,.notes-grid div:empty::before,.gallery-purpose[data-placeholder]:empty::before{content:""}
   #card4{page:persona-sheet;width:841mm;height:592mm;padding:28mm;gap:12mm;font-size:8mm}
+  #card4 .brand-pair{gap:8mm}
   #card4 .brand-logo{height:24mm}
+  #card4 .brand-x{font-size:9mm}
+  #card4 .partner-wrap{gap:1.5mm}
+  #card4 .partner-logo{height:13mm}
+  #card4 .partner-tag{font-size:4.2mm;letter-spacing:.06em}
   #card4 h1{font-size:18mm}
   #card4 footer{font-size:5mm}
   .clean-grid{width:min(100%,135mm)}
@@ -284,7 +306,9 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
   const doc = new DOMParser().parseFromString(CARD_TEMPLATES[cardIndex], 'text/html');
   const footerMeta = doc.querySelector('footer span:last-child');
   if (footerMeta) {
-    footerMeta.textContent = `${ws.title} · 本地工作坊`;
+    const team = ws.teamName?.trim();
+    const members = ws.members?.trim();
+    footerMeta.textContent = `${team ? team + ' · ' : ''}${ws.title}${members ? ' · ' + members : ''}`;
   }
 
   // Standard field filling

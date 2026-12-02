@@ -1,0 +1,231 @@
+use reqwest::Client;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+
+static MANAGED_OLLAMA: Mutex<Option<(u16, Child)>> = Mutex::new(None);
+
+const OLLAMA_PATHS: &[&str] = &[
+    "/Applications/Ollama.app/Contents/Resources/ollama",
+    "/opt/homebrew/bin/ollama",
+    "/usr/local/bin/ollama",
+    "/usr/bin/ollama",
+];
+
+fn loopback_client(timeout_secs: u64) -> Client {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
+pub fn find_ollama_binary() -> Option<&'static str> {
+    OLLAMA_PATHS.iter().copied().find(|p| Path::new(p).is_file())
+}
+
+pub async fn list_local_models(port: u16) -> Result<Vec<Value>, String> {
+    let client = loopback_client(5);
+    let url = format!("http://127.0.0.1:{port}/api/tags");
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接本地 Ollama ({url}): {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Ollama HTTP {}", res.status()));
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    let models = body
+        .get("models")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let filtered: Vec<Value> = models
+        .into_iter()
+        .filter(|item| {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            if name.is_empty() || size == 0 {
+                return false;
+            }
+            if item.get("remote_host").and_then(|v| v.as_str()).is_some()
+                || item.get("remote_model").and_then(|v| v.as_str()).is_some()
+            {
+                return false;
+            }
+            if name.to_lowercase().contains("embed") {
+                return false;
+            }
+            true
+        })
+        .map(|item| {
+            let digest = item
+                .get("digest")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(12)
+                .collect::<String>();
+            json!({
+                "name": item.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                "size": item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+                "digest": digest,
+                "modified_at": item.get("modified_at").and_then(|v| v.as_str()).unwrap_or("")
+            })
+        })
+        .collect();
+    Ok(filtered)
+}
+
+pub async fn check_engine(port: u16, preferred: &str) -> Value {
+    match list_local_models(port).await {
+        Ok(models) => {
+            let names: Vec<String> = models
+                .iter()
+                .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
+                .collect();
+            let active = names
+                .iter()
+                .find(|n| n.as_str() == preferred)
+                .or_else(|| names.iter().find(|n| n.as_str() == "qwen3.5:4b"))
+                .or_else(|| names.iter().find(|n| n.starts_with("qwen3.5")))
+                .or_else(|| names.first())
+                .cloned()
+                .unwrap_or_default();
+            let msg = if active.is_empty() {
+                "本地 Ollama 已连接，但未检测到对话模型权重".to_string()
+            } else {
+                format!("本地引擎就绪 · {active}")
+            };
+            json!({
+                "ok": true,
+                "port": port,
+                "models": models,
+                "activeModel": active,
+                "message": msg
+            })
+        }
+        Err(_) => json!({
+            "ok": false,
+            "port": port,
+            "models": [],
+            "activeModel": "",
+            "message": format!("未检测到 127.0.0.1:{port} 上的本地 Ollama 引擎")
+        }),
+    }
+}
+
+pub async fn start_local_engine(port: u16) -> Result<Value, String> {
+    let existing = check_engine(port, "").await;
+    if existing.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Ok(existing);
+    }
+    let bin = find_ollama_binary()
+        .ok_or_else(|| "未在本机找到 Ollama 可执行文件，请先安装 Ollama。".to_string())?;
+    {
+        let mut guard = MANAGED_OLLAMA.lock().map_err(|_| "锁状态异常".to_string())?;
+        if let Some((bound, child)) = guard.as_mut() {
+            if *bound != port {
+                let _ = child.kill();
+                let _ = child.wait();
+                *guard = None;
+            }
+        }
+        if guard.is_none() {
+            let child = Command::new(bin)
+                .arg("serve")
+                .env("OLLAMA_HOST", format!("127.0.0.1:{port}"))
+                .env("OLLAMA_NO_CLOUD", "1")
+                .env("OLLAMA_NOPRUNE", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("启动 Ollama 失败：{e}"))?;
+            *guard = Some((port, child));
+        }
+    }
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let st = check_engine(port, "").await;
+        if st.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Ok(st);
+        }
+    }
+    Err(format!("已启动本地 Ollama（端口 {port}），但等待连接超时。"))
+}
+
+pub async fn generate_text(
+    model: &str,
+    port: u16,
+    system: &str,
+    user_prompt: &str,
+    format: Option<Value>,
+    temperature: f32,
+    num_predict: i32,
+) -> Result<String, String> {
+    if model.trim().is_empty() {
+        return Err("未指定本地模型".to_string());
+    }
+    let client = loopback_client(180);
+    let mut payload = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user_prompt }
+        ],
+        "think": false,
+        "stream": false,
+        "options": {
+            "temperature": temperature,
+            "num_ctx": 8192,
+            "num_predict": num_predict
+        }
+    });
+    if let Some(fmt) = format {
+        payload["format"] = fmt;
+    }
+    let res = client
+        .post(format!("http://127.0.0.1:{port}/api/chat"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("本地模型请求失败：{e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Ollama HTTP {}", res.status()));
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    if let Some(err) = body.get("error").and_then(|v| v.as_str()) {
+        return Err(format!("Ollama 推理错误：{err}"));
+    }
+    Ok(body
+        .pointer("/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string())
+}
+
+pub async fn generate_json(
+    model: &str,
+    port: u16,
+    system: &str,
+    user_prompt: &str,
+    schema: Value,
+    temperature: f32,
+    num_predict: i32,
+) -> Result<Value, String> {
+    let raw = generate_text(model, port, system, user_prompt, Some(schema), temperature, num_predict).await?;
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    serde_json::from_str(trimmed).map_err(|e| format!("JSON 解析失败：{e}"))
+}

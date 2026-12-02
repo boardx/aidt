@@ -3,4 +3,5 @@ dist/
 data/
 output/
 runtime/
+rust-server/target/
 .DS_Store

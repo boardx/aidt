@@ -110,26 +110,34 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
 
     private func startBackendAndLoad() {
         guard let resURL = Bundle.main.resourceURL else { return }
-        guard let nodeURL = resolveNodeBinary(resourcesURL: resURL) else {
-            showError("未找到内置 Node 运行时，请重新从 DMG 安装 AIDT。")
-            return
-        }
 
         let appDir = resURL.appendingPathComponent("app", isDirectory: true)
-        let serverEntry = appDir.appendingPathComponent("server/index.mjs")
+        let rustServer = resURL.appendingPathComponent("runtime/aidt-server")
         let dataDir = appSupportDir.appendingPathComponent("Workshops", isDirectory: true)
         let outputDir = appSupportDir.appendingPathComponent("Output", isDirectory: true)
+        let modelsDir = appSupportDir.appendingPathComponent("Models", isDirectory: true)
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
 
         let proc = Process()
-        proc.executableURL = nodeURL
-        proc.arguments = [serverEntry.path]
+        if FileManager.default.isExecutableFile(atPath: rustServer.path) {
+            proc.executableURL = rustServer
+            proc.arguments = []
+        } else if let nodeURL = resolveNodeBinary(resourcesURL: resURL) {
+            let serverEntry = appDir.appendingPathComponent("server/index.mjs")
+            proc.executableURL = nodeURL
+            proc.arguments = [serverEntry.path]
+        } else {
+            showError("未找到内置 Rust 服务运行时，请重新从 DMG 安装 AIDT。")
+            return
+        }
         proc.currentDirectoryURL = appDir
         var env = ProcessInfo.processInfo.environment
         env["AIDT_PORT"] = String(serverPort)
         env["AIDT_DATA_DIR"] = dataDir.path
         env["AIDT_OUTPUT_DIR"] = outputDir.path
+        env["AIDT_MODELS_DIR"] = modelsDir.path
         let speechDir = resURL.appendingPathComponent("speech-output", isDirectory: true)
         if FileManager.default.fileExists(atPath: speechDir.path) {
             env["AIDT_SPEECH_RUNTIME"] = speechDir.path

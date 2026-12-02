@@ -36,7 +36,10 @@ for s in sizes:
 PY
 iconutil -c icns "$iconset" -o "$stage/AppIcon.icns"
 
-echo "3/6 组装 AIDT.app 目录结构与内置 Node 运行时..."
+echo "3/6 编译并组装原生 Rust 后端 (aidt-server) 与 AIDT.app..."
+export PATH="$HOME/.cargo/bin:$PATH"
+(cd "$root/rust-server" && cargo build --release)
+
 app="$stage/AIDT.app"
 mkdir -p "$app/Contents/MacOS" \
          "$app/Contents/Resources/runtime" \
@@ -45,16 +48,13 @@ mkdir -p "$app/Contents/MacOS" \
 cp "$root/macos/Info.plist" "$app/Contents/"
 cp "$stage/AppIcon.icns" "$app/Contents/Resources/"
 
-node_bin="$(which node)"
-cp "$node_bin" "$app/Contents/Resources/runtime/node"
-chmod +x "$app/Contents/Resources/runtime/node"
+cp "$root/rust-server/target/release/aidt-server" "$app/Contents/Resources/runtime/aidt-server"
+chmod +x "$app/Contents/Resources/runtime/aidt-server"
 
 cp -R "$root/dist" "$app/Contents/Resources/app/dist"
 cp -R "$root/public" "$app/Contents/Resources/app/public"
-cp -R "$root/server" "$app/Contents/Resources/app/server"
 cp -R "$root/voice" "$app/Contents/Resources/app/voice"
 cp -R "$root/image-engine" "$app/Contents/Resources/app/image-engine"
-cp "$root/package.json" "$app/Contents/Resources/app/package.json"
 
 speech_src="${AIDT_SPEECH_RUNTIME:-/Applications/FutureLab.app/Contents/Resources/speech-output}"
 if [ -d "$speech_src" ]; then
@@ -75,7 +75,7 @@ swiftc -O -target arm64-apple-macosx13.0 \
 chmod +x "$app/Contents/Resources/runtime/aidt-pdf"
 
 echo "5/6 执行本机签名校验..."
-codesign --force --sign - "$app/Contents/Resources/runtime/node"
+codesign --force --sign - "$app/Contents/Resources/runtime/aidt-server"
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
 if [ -d "$app/Contents/Resources/speech-output" ]; then
   find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "futurelab-kokoro" \) -exec codesign --force --sign - {} \;
