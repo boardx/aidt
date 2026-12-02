@@ -266,8 +266,12 @@ async function handleApi(req, res, url) {
 
   if (method === 'POST' && p === '/api/workshops') {
     const body = await readBody(req);
-    const title = String(body.title || '').trim() || `设计思维工作坊 · 第 ${listWorkshops().length + 1} 轮`;
-    const ws = createEmptyWorkshop(title);
+    const teamName = String(body.teamName || '').trim();
+    const members = String(body.members || '').trim();
+    const title =
+      String(body.title || '').trim() ||
+      (teamName ? `${teamName} · 设计思维工作坊` : `设计思维工作坊 · 第 ${listWorkshops().length + 1} 轮`);
+    const ws = createEmptyWorkshop(title, teamName, members);
     if (body.engine?.port) ws.engine.port = Number(body.engine.port);
     if (body.engine?.model) ws.engine.model = String(body.engine.model);
     saveWorkshop(ws);
@@ -300,6 +304,12 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     if (typeof body.title === 'string' && body.title.trim()) {
       ws.title = body.title.trim();
+    }
+    if (typeof body.teamName === 'string') {
+      ws.teamName = body.teamName.trim();
+    }
+    if (typeof body.members === 'string') {
+      ws.members = body.members.trim();
     }
     if (body.engine) {
       if (body.engine.port) ws.engine.port = Number(body.engine.port);

@@ -1001,9 +1001,209 @@ button.ghost:hover:not(:disabled) {
   padding-top: 4px;
 }
 
+/* --- Team & Project Lobby --- */
+.lobby-wrap {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 40px 24px 72px;
+}
+
+.lobby-hero {
+  margin-bottom: 24px;
+}
+
+.lobby-create-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  margin-bottom: 32px;
+}
+
+.lobby-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.lobby-section-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.lobby-section-head small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.lobby-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lobby-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.lobby-form-grid input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 400;
+}
+
+.lobby-form-actions {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.lobby-teams-section {
+  margin-top: 8px;
+}
+
+.team-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.team-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.team-card:hover {
+  border-color: #9e9b94;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.06);
+  transform: translateY(-1px);
+}
+
+.team-card.active {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, #fff 42%);
+  box-shadow: 0 4px 14px rgba(184, 58, 58, 0.08);
+}
+
+.team-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.team-card-head h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.team-current-tag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(184, 58, 58, 0.24);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.team-project-title {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.team-members {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.team-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.team-updated {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.team-delete-btn {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.team-delete-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.overview-team-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 0 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+  color: var(--ink);
+  width: fit-content;
+}
+
+.overview-team-sep {
+  color: #b0aca4;
+}
+
 @media (max-width: 900px) {
-  .grid {
+  .grid,
+  .team-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lobby-form-grid {
+    grid-template-columns: 1fr;
   }
   .model-grid {
     grid-template-columns: 1fr;
@@ -1019,7 +1219,8 @@ button.ghost:hover:not(:disabled) {
 }
 
 @media (max-width: 560px) {
-  .grid {
+  .grid,
+  .team-grid {
     grid-template-columns: 1fr;
   }
   .hero {

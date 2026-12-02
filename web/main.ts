@@ -45,7 +45,7 @@ let autoSpeakReplies = true;
 let autoIntroVoice = true;
 let drawerOpen = false;
 let busy = false;
-let page = -1; // -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report, 8: local models
+let page = -2; // -2: lobby, -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report, 8: local models
 let renderedPage: number | null = null;
 let selectedCard = 0;
 let editingCard = false;
@@ -262,7 +262,7 @@ function currentEnginePayload() {
 }
 
 function isUnlocked(n: number): boolean {
-  if (n === 8) return true;
+  if (n === -2 || n === 8) return true;
   if (!workshop) return false;
   if (n <= 0 || n === 6) return true;
   const limit = n === 7 ? 6 : n;
@@ -490,7 +490,7 @@ async function startLocalOllama() {
 
 // --- Navigation ---
 async function go(target: number) {
-  if (!workshop && target !== 8) return;
+  if (!workshop && target !== 8 && target !== -2) return;
   if (dirtyCard && !confirm('当前模板还有未保存的编辑，确定离开？')) return;
   if (crazyTimerId !== null) {
     clearInterval(crazyTimerId);
@@ -504,7 +504,7 @@ async function go(target: number) {
   voiceController.stopSpeaking();
   if (!isUnlocked(target)) {
     page = -1;
-    location.hash = '';
+    location.hash = 'overview';
     render();
     return;
   }
@@ -533,6 +533,10 @@ async function go(target: number) {
     location.hash = 'review';
   } else if (target === 8) {
     location.hash = 'models';
+  } else if (target === -2) {
+    location.hash = 'lobby';
+  } else if (target === -1) {
+    location.hash = 'overview';
   } else {
     location.hash = '';
   }
@@ -554,20 +558,24 @@ function renderTopbar() {
     : engineStatus.ok
       ? `本地模型 · ${workshop?.engine.model || engineStatus.activeModel}`
       : '本地引擎未连接';
+  const subtitleText =
+    page === -2 || !workshop
+      ? '多小组工作坊管理'
+      : `${workshop.teamName ? `${workshop.teamName} · ` : ''}${workshop.title}`;
 
   topbarEl.innerHTML = `
     <div class="topbar-left">
-      <div class="brand-lockup" id="nav-home" title="返回工作坊总览">
+      <div class="brand-lockup" id="nav-home" title="返回小组与项目大厅">
         <img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院" />
         <span class="brand-x-sep">×</span>
         <div class="partner-lockup">
           <img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
-          <small>战略合作伙伴</small>
+          <small>Powered by WorkspaceX · 战略合作伙伴</small>
         </div>
         <span class="brand-divider"></span>
         <div class="brand-subtitle">
           <strong>AIDT 七步工作坊</strong>
-          <small>${escapeHtml(workshop?.title || '本地离线版')}</small>
+          <small>${escapeHtml(subtitleText)}</small>
         </div>
       </div>
       ${
@@ -587,14 +595,16 @@ function renderTopbar() {
         <span class="engine-dot" data-state="${dotState}"></span>
         <span>${escapeHtml(engineLabel)}</span>
       </button>
+      <button id="btn-lobby" class="${page === -2 ? 'primary' : ''}">小组大厅</button>
       <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">项目总览</button>
       <button id="btn-review" class="${page === 6 ? 'primary' : ''}">成果回顾</button>
       <button id="btn-models" class="${page === 8 ? 'primary' : ''}">模型管理</button>
     </div>
   `;
 
-  topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-1));
+  topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#btn-back-overview')?.addEventListener('click', () => go(-1));
+  topbarEl.querySelector('#btn-lobby')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
   topbarEl.querySelector('#btn-models')?.addEventListener('click', () => go(8));
@@ -941,6 +951,221 @@ function mountArtifactIframes() {
   });
 }
 
+function formatUpdatedDate(iso: string): string {
+  if (!iso) return '刚刚更新';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+}
+
+// --- Team & Project Lobby Page ---
+function renderLobby() {
+  appEl.className = 'lobby-wrap';
+  appEl.innerHTML = `
+    <div class="hero lobby-hero">
+      <div>
+        <span class="hero-tag">中国传媒大学 · 设计思维学院 · Powered by WorkspaceX（战略合作伙伴）</span>
+        <h1>小组与项目工作台</h1>
+        <p>每个小组拥有独立的七步设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。</p>
+      </div>
+    </div>
+
+    <section class="lobby-create-card">
+      <div class="lobby-section-head">
+        <h2>创建新小组 / 项目</h2>
+        <small>创建后将自动为该小组初始化全新的七步工作坊进度</small>
+      </div>
+      <form id="lobby-create-form">
+        <div class="lobby-form-grid">
+          <label>
+            <span>小组名称 *</span>
+            <input id="lobby-team-name" type="text" required placeholder="例如：第 1 组 · 创新先锋队" />
+          </label>
+          <label>
+            <span>项目主题（可选）</span>
+            <input id="lobby-project-title" type="text" placeholder="例如：校园低碳出行体验优化" />
+          </label>
+          <label>
+            <span>小组成员（可选）</span>
+            <input id="lobby-members" type="text" placeholder="例如：张三、李四、王五" />
+          </label>
+        </div>
+        <div class="lobby-form-actions">
+          <button type="submit" id="btn-lobby-create" class="accent">+ 创建小组并进入工作坊 →</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="lobby-teams-section">
+      <div class="lobby-section-head">
+        <h2>已有小组与项目（${workshops.length} 个）</h2>
+        <small>点击「进入工作坊」切换至该小组的七步工作台</small>
+      </div>
+      ${
+        workshops.length
+          ? `<div class="team-grid">
+              ${workshops
+                .map((w) => {
+                  const isActive = w.id === workshop?.id;
+                  const displayName = w.teamName?.trim() || w.title;
+                  const showProjectTitle = Boolean(w.teamName?.trim() && w.title && w.title !== w.teamName.trim());
+                  return `
+                    <article class="team-card ${isActive ? 'active' : ''}" data-team-id="${escapeHtml(w.id)}">
+                      <div class="team-card-head">
+                        <h3>${escapeHtml(displayName)}</h3>
+                        ${isActive ? '<span class="team-current-tag">当前</span>' : ''}
+                      </div>
+                      ${showProjectTitle ? `<p class="team-project-title">${escapeHtml(w.title)}</p>` : ''}
+                      ${w.members ? `<p class="team-members">成员：${escapeHtml(w.members)}</p>` : ''}
+                      <div class="team-meta">
+                        <span class="${w.confirmedCount >= 6 ? 'badge-ok' : 'badge-muted'}">已完成 ${w.confirmedCount} / 6 步</span>
+                        ${w.reportConfirmed ? '<span class="badge-ok">✓ 报告已确认</span>' : ''}
+                        <span class="team-updated">更新于 ${escapeHtml(formatUpdatedDate(w.updatedAt))}</span>
+                      </div>
+                      <div class="team-card-actions">
+                        <button type="button" class="primary" data-enter-ws="${escapeHtml(w.id)}">进入工作坊 →</button>
+                        <button type="button" data-rename-ws="${escapeHtml(w.id)}">重命名</button>
+                        <button type="button" class="ghost team-delete-btn" data-delete-ws="${escapeHtml(w.id)}">删除</button>
+                      </div>
+                    </article>
+                  `;
+                })
+                .join('')}
+            </div>`
+          : `<p class="models-empty">暂无已保存的小组项目，请在上方创建一个新小组开始工作坊。</p>`
+      }
+    </section>
+  `;
+
+  const form = appEl.querySelector('#lobby-create-form') as HTMLFormElement | null;
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const teamNameInput = appEl.querySelector('#lobby-team-name') as HTMLInputElement;
+    const projectTitleInput = appEl.querySelector('#lobby-project-title') as HTMLInputElement;
+    const membersInput = appEl.querySelector('#lobby-members') as HTMLInputElement;
+    const submitBtn = appEl.querySelector('#btn-lobby-create') as HTMLButtonElement | null;
+
+    const teamName = teamNameInput.value.trim();
+    const title = projectTitleInput.value.trim();
+    const members = membersInput.value.trim();
+    if (!teamName) {
+      teamNameInput.focus();
+      return;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>('/api/workshops', {
+        method: 'POST',
+        body: JSON.stringify({
+          teamName,
+          title,
+          members,
+          engine: currentEnginePayload(),
+        }),
+      });
+      workshop = res.workshop;
+      workshops = res.workshops;
+      stopInterviewRecording(false);
+      interviewTranscriptDraft = null;
+      clearAllInputDrafts();
+      if (drawerOpen) renderDrawer();
+      await go(-1);
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  appEl.querySelectorAll<HTMLButtonElement>('[data-enter-ws]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.enterWs;
+      if (!id) return;
+      btn.disabled = true;
+      try {
+        const res = await api<{ workshop: Workshop }>(`/api/workshops/${id}`);
+        workshop = res.workshop;
+        stopInterviewRecording(false);
+        interviewTranscriptDraft = null;
+        clearAllInputDrafts();
+        if (drawerOpen) renderDrawer();
+        await go(-1);
+      } catch (err) {
+        alert((err as Error).message);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  appEl.querySelectorAll<HTMLButtonElement>('[data-rename-ws]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.renameWs;
+      const target = workshops.find((item) => item.id === id);
+      if (!id || !target) return;
+      const nextTeamName = prompt('请输入新的小组名称：', target.teamName || target.title);
+      if (nextTeamName === null) return;
+      const nextTitle = prompt('请输入新的项目主题（留空保持原主题）：', target.title);
+      if (nextTitle === null) return;
+
+      const payload: { teamName?: string; title?: string } = {
+        teamName: nextTeamName.trim(),
+      };
+      if (nextTitle.trim()) {
+        payload.title = nextTitle.trim();
+      } else if (nextTeamName.trim() && !target.teamName) {
+        payload.title = nextTeamName.trim();
+      }
+
+      try {
+        const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>(`/api/workshops/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        workshops = res.workshops;
+        if (workshop?.id === id) {
+          workshop = res.workshop;
+        }
+        if (drawerOpen) renderDrawer();
+        render();
+      } catch (err) {
+        alert((err as Error).message);
+      }
+    });
+  });
+
+  appEl.querySelectorAll<HTMLButtonElement>('[data-delete-ws]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.deleteWs;
+      const target = workshops.find((item) => item.id === id);
+      if (!id || !target) return;
+      const label = target.teamName?.trim() || target.title;
+      if (!confirm(`确定删除小组「${label}」及其全部工作坊进度与产物吗？此操作不可撤销。`)) return;
+      try {
+        const res = await api<{ active: Workshop; workshops: WorkshopSummary[] }>(`/api/workshops/${id}`, {
+          method: 'DELETE',
+        });
+        workshops = res.workshops;
+        if (!workshop || workshop.id === id) {
+          workshop = res.active;
+          stopInterviewRecording(false);
+          interviewTranscriptDraft = null;
+          clearAllInputDrafts();
+        }
+        if (drawerOpen) renderDrawer();
+        render();
+      } catch (err) {
+        alert((err as Error).message);
+      }
+    });
+  });
+}
+
 // --- Overview Page ---
 function renderOverview() {
   if (!workshop) return;
@@ -954,6 +1179,8 @@ function renderOverview() {
   ];
 
   const confirmedCount = workshop.steps.filter((s) => s.confirmed).length;
+  const teamLabel = workshop.teamName?.trim() || workshop.title;
+  const showProjectSub = Boolean(workshop.teamName?.trim() && workshop.title && workshop.title !== workshop.teamName.trim());
 
   appEl.className = 'overview';
   appEl.innerHTML = `
@@ -961,9 +1188,15 @@ function renderOverview() {
       <div>
         <span class="hero-tag">中国传媒大学 · 设计思维学院 · AIDT 本地工作坊</span>
         <h1>设计思维七步工作坊</h1>
+        <div class="overview-team-bar">
+          <strong>当前小组：${escapeHtml(teamLabel)}</strong>
+          ${showProjectSub ? `<span class="overview-team-sep">·</span><span>项目主题：${escapeHtml(workshop.title)}</span>` : ''}
+          ${workshop.members ? `<span class="overview-team-sep">·</span><span>成员：${escapeHtml(workshop.members)}</span>` : ''}
+        </div>
         <p>由本机 Ollama 模型全程辅助，逐项收集材料、确认标准卡片产物，直至生成六章项目报告（已完成 ${confirmedCount} / 6 步）。</p>
       </div>
       <div class="hero-actions">
+        <button id="hero-switch-team">← 切换小组 / 项目</button>
         <button class="primary" id="hero-review">成果回顾 →</button>
       </div>
     </div>
@@ -1013,6 +1246,7 @@ function renderOverview() {
     </div>
   `;
 
+  appEl.querySelector('#hero-switch-team')?.addEventListener('click', () => go(-2));
   appEl.querySelector('#hero-review')?.addEventListener('click', () => go(6));
   appEl.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
     btn.addEventListener('click', () => go(Number(btn.dataset.step)));
@@ -2231,7 +2465,7 @@ function renderReportPage() {
       `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
       `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
       `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
-      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:22px"><span style="font-size:10px;color:#666">战略合作伙伴</span></div><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
+      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:22px"><span style="font-size:10px;color:#666">Powered by WorkspaceX · 战略合作伙伴</span></div><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
     const filename = `${workshop.title || 'AIDT'}-项目报告.pdf`;
     if (btn) btn.disabled = true;
     try {
@@ -2652,8 +2886,9 @@ function render() {
   }
 
   renderTopbar();
-  if (!workshop && page !== 8) return;
-  if (page === 8) renderModelsPage();
+  if (!workshop && page !== 8 && page !== -2) return;
+  if (page === -2) renderLobby();
+  else if (page === 8) renderModelsPage();
   else if (page === -1) renderOverview();
   else if (page === 6) renderReview();
   else if (page === 7) renderReportPage();
@@ -2729,7 +2964,12 @@ async function init() {
     await go(6);
   } else if (hash === '#models') {
     await go(8);
+  } else if (hash === '#overview') {
+    await go(-1);
+  } else if (hash === '#lobby') {
+    await go(-2);
   } else {
+    page = -2;
     render();
   }
 }

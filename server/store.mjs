@@ -15,12 +15,14 @@ const OUTPUT_DIR = process.env.AIDT_OUTPUT_DIR
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
-export function createEmptyWorkshop(title = '设计思维工作坊 · 第 1 轮') {
+export function createEmptyWorkshop(title = '设计思维工作坊 · 第 1 轮', teamName = '', members = '') {
   const id = 'ws-' + crypto.randomBytes(4).toString('hex');
   const now = new Date().toISOString();
   return {
     id,
     title,
+    teamName: String(teamName || '').trim(),
+    members: String(members || '').trim(),
     createdAt: now,
     updatedAt: now,
     engine: {
@@ -91,6 +93,8 @@ export function listWorkshops() {
       items.push({
         id: data.id,
         title: data.title || '未命名工作坊',
+        teamName: data.teamName || '',
+        members: data.members || '',
         updatedAt: data.updatedAt || data.createdAt,
         confirmedCount,
         reportConfirmed: Boolean(data.report?.confirmed),

@@ -58,6 +58,8 @@ export interface StepState {
 export interface Workshop {
   id: string;
   title: string;
+  teamName?: string;
+  members?: string;
   createdAt: string;
   updatedAt: string;
   engine: {
@@ -79,6 +81,8 @@ export interface Workshop {
 export interface WorkshopSummary {
   id: string;
   title: string;
+  teamName?: string;
+  members?: string;
   updatedAt: string;
   confirmedCount: number;
   reportConfirmed: boolean;
