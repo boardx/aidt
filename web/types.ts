@@ -43,6 +43,7 @@ export interface StepState {
   ideas: IdeasFlow;
   prototypeImage: number | null;
   customPrototypeImage: string | null;
+  generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
   storyApproved: boolean;
   feedbackGrid: {
@@ -95,5 +96,13 @@ export interface EngineStatus {
   port: number;
   models: LocalModelInfo[];
   activeModel: string;
+  message: string;
+}
+
+export interface ImageEngineStatus {
+  ok: boolean;
+  port: number;
+  model: string;
+  device: string;
   message: string;
 }

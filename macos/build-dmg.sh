@@ -53,6 +53,7 @@ cp -R "$root/dist" "$app/Contents/Resources/app/dist"
 cp -R "$root/public" "$app/Contents/Resources/app/public"
 cp -R "$root/server" "$app/Contents/Resources/app/server"
 cp -R "$root/voice" "$app/Contents/Resources/app/voice"
+cp -R "$root/image-engine" "$app/Contents/Resources/app/image-engine"
 cp "$root/package.json" "$app/Contents/Resources/app/package.json"
 
 speech_src="${AIDT_SPEECH_RUNTIME:-/Applications/FutureLab.app/Contents/Resources/speech-output}"

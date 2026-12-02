@@ -1,10 +1,11 @@
 import './style.css';
 import { marked } from 'marked';
-import type { EngineStatus, StepState, Workshop, WorkshopSummary } from './types';
+import type { EngineStatus, ImageEngineStatus, StepState, Workshop, WorkshopSummary } from './types';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   CARD_TITLES,
   LOGO_HORIZONTAL,
+  LOGO_WORKSPACEX,
   SCAMPER_METHODS,
   STEP_META,
   TEMPLATE_CSS,
@@ -32,15 +33,84 @@ let voiceStatus: VoiceStatus = {
 };
 let voiceState: 'idle' | 'listening' | 'thinking' | 'speaking' = 'idle';
 let voicePort = 8088;
+let imageStatus: ImageEngineStatus = {
+  ok: false,
+  port: 8090,
+  model: 'SD 1.5 + LCM-LoRA',
+  device: '',
+  message: '正在检查本地 SD 1.5 + LCM 图片引擎…',
+};
+let imagePort = 8090;
 let autoSpeakReplies = true;
 let autoIntroVoice = true;
 let drawerOpen = false;
 let busy = false;
-let page = -1; // -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report
+let page = -1; // -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report, 8: local models
+let renderedPage: number | null = null;
 let selectedCard = 0;
 let editingCard = false;
 let dirtyCard = false;
 let reportEditing = false;
+
+// Unsent user input drafts (preserved across re-renders & voice/status updates)
+const composerDrafts: Record<number, string> = {};
+const fieldDrafts: Record<string, string> = {};
+const TRACKED_FIELD_IDS = ['interview-transcript', 'discovery-scene', 'discovery-behavior', 'fact-input'] as const;
+
+function clearAllInputDrafts() {
+  for (const key of Object.keys(composerDrafts)) {
+    delete composerDrafts[Number(key)];
+  }
+  for (const key of Object.keys(fieldDrafts)) {
+    delete fieldDrafts[key];
+  }
+}
+
+function isUserTypingInChat(): boolean {
+  if (document.activeElement?.id === 'chat-input') return true;
+  const chatEl = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+  if (chatEl && chatEl.value.trim().length > 0) return true;
+  if ((composerDrafts[page] || '').trim().length > 0) return true;
+  return false;
+}
+
+// Local Model Manager state
+interface ModelCatalogItem {
+  id: string;
+  name: string;
+  category?: string;
+  provider?: string;
+  description?: string;
+  size?: string | number;
+  sizeLabel?: string;
+  sizeBytes?: number;
+  estimatedBytes?: number;
+  installed?: boolean;
+  builtin?: boolean;
+  builtIn?: boolean;
+  status?: string;
+  resumable?: boolean;
+  progress?: number;
+  percent?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  downloadedMB?: number;
+  totalMB?: number;
+  speedBps?: number;
+  speedMBps?: number;
+  speed?: number;
+  currentFile?: string;
+  filename?: string;
+  error?: string;
+  message?: string;
+}
+
+let modelCatalog: ModelCatalogItem[] = [];
+let modelsLoading = false;
+let modelsError = '';
+let selectedMirror = 'https://hf-mirror.com';
+let modelsPollTimerId: number | null = null;
+const modelActionBusy: Record<string, boolean> = {};
 
 // Crazy 8s timer state (8 panels x 60s)
 let crazySeconds = 480;
@@ -192,6 +262,7 @@ function currentEnginePayload() {
 }
 
 function isUnlocked(n: number): boolean {
+  if (n === 8) return true;
   if (!workshop) return false;
   if (n <= 0 || n === 6) return true;
   const limit = n === 7 ? 6 : n;
@@ -233,6 +304,7 @@ const voiceController = new FacilitatorVoiceController({
   },
   onAudioTurn: async (wavBase64) => {
     if (!workshop || page < 0 || page > 5) return;
+    if (isUserTypingInChat()) return;
     const res = await api<{
       workshop: Workshop;
       reply: string;
@@ -252,6 +324,7 @@ const voiceController = new FacilitatorVoiceController({
   },
   onTranscriptTurn: async (text) => {
     if (!workshop || page < 0 || page > 5) return;
+    if (isUserTypingInChat()) return;
     const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
       `/api/workshops/${workshop.id}/steps/${page}/message`,
       {
@@ -328,6 +401,43 @@ async function startMiniCpmVoice() {
   }
 }
 
+async function refreshImageEngine() {
+  try {
+    imageStatus = await api<ImageEngineStatus>(`/api/image/status?port=${encodeURIComponent(imagePort)}`);
+  } catch {
+    imageStatus = {
+      ok: false,
+      port: imagePort,
+      model: 'SD 1.5 + LCM-LoRA',
+      device: '',
+      message: `未检测到 127.0.0.1:${imagePort} 的 SD 1.5 + LCM 本地图片服务`,
+    };
+  }
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+  if (page === 4 && !editingCard && !dirtyCard) render();
+}
+
+async function startLocalImageEngine() {
+  if (busy) return;
+  busy = true;
+  renderTopbar();
+  if (drawerOpen) renderDrawer();
+  try {
+    imageStatus = await api<ImageEngineStatus>('/api/image/start', {
+      method: 'POST',
+      body: JSON.stringify({ port: imagePort }),
+    });
+  } catch (err) {
+    alert((err as Error).message);
+  } finally {
+    busy = false;
+    renderTopbar();
+    if (drawerOpen) renderDrawer();
+    if (page === 4 && !editingCard && !dirtyCard) render();
+  }
+}
+
 async function refreshEngine() {
   const port = workshop?.engine.port || engineStatus.port || 11434;
   const pref = workshop?.engine.model || '';
@@ -380,11 +490,14 @@ async function startLocalOllama() {
 
 // --- Navigation ---
 async function go(target: number) {
-  if (!workshop) return;
+  if (!workshop && target !== 8) return;
   if (dirtyCard && !confirm('当前模板还有未保存的编辑，确定离开？')) return;
   if (crazyTimerId !== null) {
     clearInterval(crazyTimerId);
     crazyTimerId = null;
+  }
+  if (target !== 8) {
+    stopModelsPolling();
   }
   stopInterviewRecording(false);
   interviewTranscriptDraft = null;
@@ -395,7 +508,7 @@ async function go(target: number) {
     render();
     return;
   }
-  if (target >= 0 && target <= 5) {
+  if (target >= 0 && target <= 5 && workshop) {
     try {
       const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${target}/enter`, {
         method: 'POST',
@@ -418,11 +531,16 @@ async function go(target: number) {
     location.hash = 'step-7';
   } else if (target === 6) {
     location.hash = 'review';
+  } else if (target === 8) {
+    location.hash = 'models';
   } else {
     location.hash = '';
   }
   render();
   window.scrollTo(0, 0);
+  if (target === 8) {
+    void refreshModelsCatalog(true);
+  }
   if (autoIntroVoice && ((target >= 0 && target <= 5) || target === 7)) {
     playStepOpeningVoice(target);
   }
@@ -441,6 +559,11 @@ function renderTopbar() {
     <div class="topbar-left">
       <div class="brand-lockup" id="nav-home" title="返回工作坊总览">
         <img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院" />
+        <span class="brand-x-sep">×</span>
+        <div class="partner-lockup">
+          <img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
+          <small>战略合作伙伴</small>
+        </div>
         <span class="brand-divider"></span>
         <div class="brand-subtitle">
           <strong>AIDT 七步工作坊</strong>
@@ -454,7 +577,9 @@ function renderTopbar() {
             ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">第 07 步 · 生成项目报告</strong>`
             : page === 6
               ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">成果回顾</strong>`
-              : ''
+              : page === 8
+                ? `<button class="ghost" id="btn-back-overview">← 返回总览</button><strong style="font-size:14px">本地模型管理</strong>`
+                : ''
       }
     </div>
     <div class="topbar-right">
@@ -464,6 +589,7 @@ function renderTopbar() {
       </button>
       <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">项目总览</button>
       <button id="btn-review" class="${page === 6 ? 'primary' : ''}">成果回顾</button>
+      <button id="btn-models" class="${page === 8 ? 'primary' : ''}">模型管理</button>
     </div>
   `;
 
@@ -471,6 +597,7 @@ function renderTopbar() {
   topbarEl.querySelector('#btn-back-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
+  topbarEl.querySelector('#btn-models')?.addEventListener('click', () => go(8));
   topbarEl.querySelector('#btn-toggle-drawer')?.addEventListener('click', () => {
     drawerOpen = !drawerOpen;
     drawerEl.hidden = !drawerOpen;
@@ -529,6 +656,27 @@ function renderDrawer() {
           <button id="voice-check" ${busy ? 'disabled' : ''}>检查语音引擎</button>
         </div>
         <p class="drawer-note">${escapeHtml(voiceStatus.message)}。硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见 <code>voice/README.md</code>。</p>
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+        <h3>
+          <span>本地图片引擎 · SD 1.5 + LCM 加速</span>
+          <small style="color:${imageStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${imageStatus.ok ? `已连接${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : '未启动'}</small>
+        </h3>
+        <div class="form-row">
+          <label>
+            本地文生图模型
+            <input type="text" value="${escapeHtml(imageStatus.model || 'SD 1.5 + LCM-LoRA')}" readonly style="min-width:220px;background:var(--surface)" />
+          </label>
+          <label>
+            图片端口
+            <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
+          </label>
+          <button id="image-start" class="primary" ${busy ? 'disabled' : ''}>启动 SD 1.5 + LCM</button>
+          <button id="image-check" ${busy ? 'disabled' : ''}>检查图片引擎</button>
+        </div>
+        <p class="drawer-note">${escapeHtml(imageStatus.message)}。支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见 <code>image-engine/README.md</code>。</p>
+        <div class="actions" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <button id="drawer-open-models" class="primary" type="button">📦 打开本地模型管理（下载 / 断点续传）</button>
+        </div>
       </div>
       <div class="drawer-card">
         <h3>
@@ -568,6 +716,14 @@ function renderDrawer() {
     voicePort = Number((drawerEl.querySelector('#voice-port') as HTMLInputElement).value || 8088);
     await refreshVoiceEngine();
   });
+  drawerEl.querySelector('#image-start')?.addEventListener('click', async () => {
+    imagePort = Number((drawerEl.querySelector('#image-port') as HTMLInputElement).value || 8090);
+    await startLocalImageEngine();
+  });
+  drawerEl.querySelector('#image-check')?.addEventListener('click', async () => {
+    imagePort = Number((drawerEl.querySelector('#image-port') as HTMLInputElement).value || 8090);
+    await refreshImageEngine();
+  });
   drawerEl.querySelector('#eng-check')?.addEventListener('click', async () => {
     const portVal = Number((drawerEl.querySelector('#eng-port') as HTMLInputElement).value || 11434);
     const modelVal = (drawerEl.querySelector('#eng-model') as HTMLSelectElement).value;
@@ -577,7 +733,7 @@ function renderDrawer() {
       method: 'PATCH',
       body: JSON.stringify({ engine: workshop!.engine }),
     });
-    await Promise.all([refreshEngine(), refreshVoiceEngine()]);
+    await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine()]);
   });
 
   drawerEl.querySelector('#eng-model')?.addEventListener('change', async (e) => {
@@ -604,6 +760,12 @@ function renderDrawer() {
     render();
   });
 
+  drawerEl.querySelector('#drawer-open-models')?.addEventListener('click', () => {
+    drawerOpen = false;
+    drawerEl.hidden = true;
+    void go(8);
+  });
+
   drawerEl.querySelector('#ws-new')?.addEventListener('click', async () => {
     const title = prompt('请输入新工作坊名称：', `设计思维工作坊 · 第 ${workshops.length + 1} 轮`);
     if (!title) return;
@@ -615,6 +777,7 @@ function renderDrawer() {
     workshops = res.workshops;
     stopInterviewRecording(false);
     interviewTranscriptDraft = null;
+    clearAllInputDrafts();
     page = -1;
     renderTopbar();
     renderDrawer();
@@ -629,6 +792,7 @@ function renderDrawer() {
       workshop = res.workshop;
       stopInterviewRecording(false);
       interviewTranscriptDraft = null;
+      clearAllInputDrafts();
       page = -1;
       renderTopbar();
       renderDrawer();
@@ -949,7 +1113,7 @@ function renderStage() {
           </div>
         </div>
         <div class="composer">
-          <textarea id="chat-input" aria-label="发送消息给 AIDT" placeholder="输入小组讨论内容，Enter 发送，Shift+Enter 换行" ${busy ? 'disabled' : ''}></textarea>
+          <textarea id="chat-input" data-step="${idx}" aria-label="发送消息给 AIDT" placeholder="输入小组讨论内容，Enter 发送，Shift+Enter 换行" ${busy ? 'disabled' : ''}></textarea>
           <div class="composerbar">
             <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>填入演示资料</button>
             <small>${busy ? '正在调用本地 Ollama 模型…' : `AIDT · ${meta.title}`}</small>
@@ -1174,10 +1338,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       transcriptTa.rows = 4;
       transcriptTa.placeholder = '点击上方「开始访谈录音」实时转写，或在此直接输入/粘贴访谈记录…';
       transcriptTa.style.cssText = 'width:100%;min-height:88px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff';
-      transcriptTa.value = interviewTranscriptDraft ?? st.interviewTranscript ?? '';
+      transcriptTa.value = fieldDrafts['interview-transcript'] ?? interviewTranscriptDraft ?? st.interviewTranscript ?? '';
       transcriptTa.disabled = busy;
       transcriptTa.addEventListener('input', () => {
         interviewTranscriptDraft = transcriptTa.value;
+        fieldDrafts['interview-transcript'] = transcriptTa.value;
       });
       sec1.append(transcriptTa);
 
@@ -1200,6 +1365,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           return;
         }
         interviewTranscriptDraft = null;
+        delete fieldDrafts['interview-transcript'];
         await runStepAction(1, { action: 'submit_interview_recording', transcript }, []);
       };
       submitRecActions.append(submitRecBtn);
@@ -1248,6 +1414,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             const spoken = (finalPart + interimPart).trim();
             const combined = [interviewBaseTranscript, spoken].filter(Boolean).join('\n');
             interviewTranscriptDraft = combined;
+            fieldDrafts['interview-transcript'] = combined;
             const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
             if (ta) {
               ta.value = combined;
@@ -1317,10 +1484,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       sceneLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
       sceneLabel.textContent = '当时情境（当时发生了什么）';
       const sceneInput = document.createElement('textarea');
+      sceneInput.id = 'discovery-scene';
       sceneInput.rows = 2;
       sceneInput.placeholder = '例如：傍晚 18:00 园区晚高峰与一批模型训练排期重叠…';
       sceneInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
-      sceneInput.value = st.fields['当时情境'] || '';
+      sceneInput.value = fieldDrafts['discovery-scene'] ?? st.fields['当时情境'] ?? '';
       sceneInput.disabled = busy;
       sceneLabel.append(sceneInput);
 
@@ -1328,10 +1496,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       behaviorLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
       behaviorLabel.textContent = '观察到的行为（关键动作与情绪细节）';
       const behaviorInput = document.createElement('textarea');
+      behaviorInput.id = 'discovery-behavior';
       behaviorInput.rows = 2;
       behaviorInput.placeholder = '例如：反复在两块屏幕间核对负载曲线，迟疑后才打电话确认…';
       behaviorInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
-      behaviorInput.value = st.fields['观察到的行为'] || '';
+      behaviorInput.value = fieldDrafts['discovery-behavior'] ?? st.fields['观察到的行为'] ?? '';
       behaviorInput.disabled = busy;
       behaviorLabel.append(behaviorInput);
 
@@ -1351,6 +1520,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           sceneInput.focus();
           return;
         }
+        delete fieldDrafts['discovery-scene'];
+        delete fieldDrafts['discovery-behavior'];
         await runStepAction(1, { action: 'submit_discovery_description', scene, behavior }, [2]);
       };
       descActions.append(saveDescBtn);
@@ -1601,6 +1772,65 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     });
     box.append(act);
 
+    const genWrap = document.createElement('div');
+    genWrap.style.cssText = 'margin-top:10px;padding-top:10px;border-top:1px solid var(--border)';
+    const genBtn = document.createElement('button');
+    genBtn.type = 'button';
+    genBtn.className = 'accent';
+    genBtn.textContent = st.customPrototypeImage ? '🎨 重新生成原型主图' : '🎨 用本地 SD 1.5 + LCM 生成原型主图';
+    genBtn.disabled = busy;
+    genBtn.onclick = async () => {
+      if (!workshop || busy) return;
+      if (!imageStatus.ok) {
+        const proceed = confirm(
+          `未检测到本地 SD 1.5 + LCM 图片引擎（127.0.0.1:${imagePort}）。\n\n请先点击右上角「本地引擎」抽屉启动 SD 1.5 + LCM，或参考 image-engine/README.md 完成安装。\n\n是否仍尝试直接请求生成？`
+        );
+        if (!proceed) return;
+      }
+      busy = true;
+      renderTopbar();
+      render();
+      try {
+        const res = await api<{ workshop: Workshop; prompt?: string }>(
+          `/api/workshops/${workshop.id}/steps/4/generate-image`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              prototypeType: st.prototypeImage ?? 0,
+              imagePort,
+              steps: 6,
+              engine: currentEnginePayload(),
+            }),
+          }
+        );
+        workshop = res.workshop;
+        await syncMaterializedArtifacts(4, [6]);
+      } catch (err) {
+        alert(
+          `${(err as Error).message}\n\n提示：请点击右上角「本地引擎」抽屉启动 SD 1.5 + LCM 图片引擎，详见 image-engine/README.md。`
+        );
+      } finally {
+        busy = false;
+        renderTopbar();
+        render();
+      }
+    };
+    genWrap.append(genBtn);
+    if (!imageStatus.ok) {
+      const hint = document.createElement('small');
+      hint.style.cssText = 'display:block;margin-top:6px;color:var(--muted)';
+      hint.innerHTML =
+        '提示：本地 SD 1.5 + LCM 图片引擎尚未启动，请点击右上角「本地引擎」抽屉启动（配置见 <code>image-engine/README.md</code>）。';
+      genWrap.append(hint);
+    }
+    if (st.generatedPrompt) {
+      const promptNote = document.createElement('small');
+      promptNote.style.cssText = 'display:block;margin-top:6px;color:var(--muted);word-break:break-word';
+      promptNote.textContent = `最近生成提示词：${st.generatedPrompt}`;
+      genWrap.append(promptNote);
+    }
+    box.append(genWrap);
+
     const uploadWrap = document.createElement('div');
     uploadWrap.style.marginTop = '10px';
     uploadWrap.innerHTML = `<small style="color:var(--muted);display:block;margin-bottom:4px">可选：上传自定义原型主图（JPG/PNG/WebP）</small>`;
@@ -1693,6 +1923,7 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
     input.focus();
     return;
   }
+  composerDrafts[stepIndex] = input.value;
   busy = true;
   renderTopbar();
   render();
@@ -1705,6 +1936,11 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
       }
     );
     workshop = res.workshop;
+    composerDrafts[stepIndex] = '';
+    const liveInput = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+    if (liveInput && Number(liveInput.dataset.step) === stepIndex) {
+      liveInput.value = '';
+    }
     if (res.generateDiscoveryCard) {
       await syncMaterializedArtifacts(1, [2]);
     }
@@ -1739,6 +1975,7 @@ function fillDemoInput(stepIndex: number, input: HTMLTextAreaElement) {
     };
     if (samples[flow.phase] && !input.value.trim()) {
       input.value = `${fieldName[flow.phase]}：${samples[flow.phase]}`;
+      composerDrafts[stepIndex] = input.value;
     }
     input.focus();
     return;
@@ -1752,6 +1989,7 @@ function fillDemoInput(stepIndex: number, input: HTMLTextAreaElement) {
   ) {
     if (!input.value.trim()) {
       input.value = 'HMW 原稿：我们如何帮助两类值班人员在晚高峰快速确认同一个可用改期窗口？';
+      composerDrafts[stepIndex] = input.value;
     }
     input.focus();
     return;
@@ -1787,6 +2025,7 @@ function fillDemoInput(stepIndex: number, input: HTMLTextAreaElement) {
   if (!next && !(stepIndex === 1 && st.guideDraft && !st.ready)) return;
   if (!input.value.trim()) {
     input.value = next || '修改扩展问题：如果低峰窗口也不足，谁来最终确认新的排期？';
+    composerDrafts[stepIndex] = input.value;
   }
   input.focus();
 }
@@ -1884,6 +2123,9 @@ function renderReportPage() {
         body: JSON.stringify({ id: nextFact[0], value: val }),
       });
       workshop = res.workshop;
+      delete fieldDrafts['fact-input'];
+      const factEl = document.getElementById('fact-input') as HTMLTextAreaElement | null;
+      if (factEl) factEl.value = '';
       render();
     };
     appEl.querySelector('#btn-save-fact')?.addEventListener('click', () => {
@@ -1989,7 +2231,7 @@ function renderReportPage() {
       `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
       `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
       `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
-      `<body><div class="pdf-header"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
+      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:22px"><span style="font-size:10px;color:#666">战略合作伙伴</span></div><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
     const filename = `${workshop.title || 'AIDT'}-项目报告.pdf`;
     if (btn) btn.disabled = true;
     try {
@@ -2004,14 +2246,462 @@ function renderReportPage() {
   body.querySelector('#rep-home')?.addEventListener('click', () => go(-1));
 }
 
+// --- Local Model Manager (Page 8) ---
+function currentOllamaPort(): number {
+  return workshop?.engine.port || engineStatus.port || 11434;
+}
+
+function stopModelsPolling() {
+  if (modelsPollTimerId !== null) {
+    clearTimeout(modelsPollTimerId);
+    modelsPollTimerId = null;
+  }
+}
+
+function scheduleModelsPolling() {
+  stopModelsPolling();
+  if (page !== 8) return;
+  const hasDownloading = modelCatalog.some((m) => m.status === 'downloading');
+  if (!hasDownloading) return;
+  modelsPollTimerId = window.setTimeout(() => {
+    modelsPollTimerId = null;
+    if (page !== 8) return;
+    void refreshModelsCatalog(false);
+  }, 1200);
+}
+
+async function refreshModelsCatalog(showSpinner = false) {
+  const prevDownloadingIds = new Set(
+    modelCatalog.filter((m) => m.status === 'downloading').map((m) => m.id)
+  );
+  if (showSpinner) {
+    modelsLoading = true;
+    modelsError = '';
+    if (page === 8) updateModelsBodyOrRender();
+  }
+  try {
+    const data = await api<
+      | ModelCatalogItem[]
+      | { models?: ModelCatalogItem[]; items?: ModelCatalogItem[]; mirror?: string }
+    >(`/api/models/catalog?port=${encodeURIComponent(currentOllamaPort())}`);
+    const list = Array.isArray(data) ? data : data.models || data.items || [];
+    modelCatalog = list;
+    modelsError = '';
+
+    // If any previously downloading model just finished installing, refresh engine statuses
+    const newlyInstalled = list.some(
+      (m) => prevDownloadingIds.has(m.id) && (m.installed || m.status === 'completed' || m.status === 'installed')
+    );
+    if (newlyInstalled) {
+      void Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine()]);
+    }
+  } catch (err) {
+    modelsError = (err as Error).message || '无法获取本地模型目录';
+  } finally {
+    modelsLoading = false;
+    if (page === 8) {
+      updateModelsBodyOrRender();
+      scheduleModelsPolling();
+    } else {
+      stopModelsPolling();
+    }
+  }
+}
+
+async function runModelAction(
+  endpoint: '/api/models/download' | '/api/models/pause' | '/api/models/delete',
+  model: ModelCatalogItem
+) {
+  if (modelActionBusy[model.id]) return;
+  if (endpoint === '/api/models/delete') {
+    const isPartial = !model.installed && (model.status === 'paused' || model.resumable);
+    const msg = isPartial
+      ? `确定删除「${model.name}」的断点续传缓存文件吗？`
+      : `确定删除本地模型「${model.name}」吗？删除后需要重新下载。`;
+    if (!confirm(msg)) return;
+  }
+  modelActionBusy[model.id] = true;
+  if (page === 8) updateModelsBodyOrRender();
+  try {
+    const payload: Record<string, unknown> = {
+      id: model.id,
+      port: currentOllamaPort(),
+    };
+    if (endpoint === '/api/models/download') {
+      payload.mirror = selectedMirror;
+    }
+    await api(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await refreshModelsCatalog(false);
+    if (endpoint === '/api/models/delete') {
+      void Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine()]);
+    }
+  } catch (err) {
+    alert((err as Error).message || '模型操作失败');
+  } finally {
+    delete modelActionBusy[model.id];
+    if (page === 8) {
+      updateModelsBodyOrRender();
+      scheduleModelsPolling();
+    }
+  }
+}
+
+function classifyModelGroup(m: ModelCatalogItem): 'llm' | 'voice' | 'image' {
+  const cat = (m.category || '').toLowerCase();
+  const idName = `${m.id} ${m.name}`.toLowerCase();
+  if (cat === 'llm' || cat === 'ollama' || cat === 'text' || cat === 'chat') return 'llm';
+  if (cat === 'voice' || cat === 'audio' || cat === 'speech' || cat === 'tts') return 'voice';
+  if (cat === 'image' || cat === 'vision' || cat === 'diffusion' || cat === 'sd') return 'image';
+  if (/(minicpm|kokoro|voice|speech|tts)/.test(idName)) return 'voice';
+  if (/(sd|lcm|stable|diffusion|image)/.test(idName)) return 'image';
+  return 'llm';
+}
+
+function formatSizeBadge(m: ModelCatalogItem): string {
+  if (m.sizeLabel) return m.sizeLabel;
+  if (typeof m.size === 'string' && m.size.trim()) return m.size.trim();
+  const bytes =
+    typeof m.sizeBytes === 'number' && m.sizeBytes > 0
+      ? m.sizeBytes
+      : typeof m.size === 'number' && m.size > 0
+        ? m.size
+        : 0;
+  if (!bytes) return '';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function computeModelMetrics(m: ModelCatalogItem) {
+  const downloadedMB =
+    typeof m.downloadedMB === 'number'
+      ? m.downloadedMB
+      : typeof m.downloadedBytes === 'number'
+        ? m.downloadedBytes / (1024 * 1024)
+        : 0;
+  const totalMB =
+    typeof m.totalMB === 'number'
+      ? m.totalMB
+      : typeof m.totalBytes === 'number' && m.totalBytes > 0
+        ? m.totalBytes / (1024 * 1024)
+        : typeof m.sizeBytes === 'number' && m.sizeBytes > 0
+          ? m.sizeBytes / (1024 * 1024)
+          : typeof m.estimatedBytes === 'number' && m.estimatedBytes > 0
+            ? m.estimatedBytes / (1024 * 1024)
+            : 0;
+
+  let pct = 0;
+  if (typeof m.percent === 'number' && Number.isFinite(m.percent)) {
+    pct = Math.max(0, Math.min(100, Math.round(m.percent)));
+  } else if (totalMB > 0 && downloadedMB > 0) {
+    pct = Math.max(0, Math.min(100, Math.round((downloadedMB / totalMB) * 100)));
+  } else if (typeof m.progress === 'number' && Number.isFinite(m.progress)) {
+    const raw = m.progress > 0 && m.progress <= 1 ? m.progress * 100 : m.progress;
+    pct = Math.max(0, Math.min(100, Math.round(raw)));
+  }
+
+  const speedMBps =
+    typeof m.speedMBps === 'number'
+      ? m.speedMBps
+      : typeof m.speedBps === 'number'
+        ? m.speedBps / (1024 * 1024)
+        : typeof m.speed === 'number'
+          ? m.speed > 10000
+            ? m.speed / (1024 * 1024)
+            : m.speed
+          : 0;
+
+  const currentFile = m.currentFile || m.filename || '';
+  return { downloadedMB, totalMB, pct, speedMBps, currentFile };
+}
+
+function isBuiltinModel(m: ModelCatalogItem): boolean {
+  return Boolean(m.provider === 'bundled' || m.builtin || m.builtIn || m.id.toLowerCase().includes('kokoro'));
+}
+
+function renderModelCardHtml(m: ModelCatalogItem): string {
+  const builtin = isBuiltinModel(m);
+  const installed = Boolean(m.installed || m.status === 'completed' || m.status === 'installed');
+  const downloading = m.status === 'downloading';
+  const pausedOrResumable = !installed && !downloading && Boolean(m.status === 'paused' || m.resumable);
+  const isBusy = Boolean(modelActionBusy[m.id]);
+  const sizeBadge = formatSizeBadge(m);
+  const { downloadedMB, totalMB, pct, speedMBps, currentFile } = computeModelMetrics(m);
+
+  let statusClass = 'model-status-idle';
+  let statusText = '未安装';
+  if (downloading) {
+    statusClass = 'model-status-downloading';
+    statusText = `下载中 ${pct}%`;
+  } else if (pausedOrResumable) {
+    statusClass = 'model-status-paused';
+    statusText = '已暂停 · 支持断点续传';
+  } else if (installed) {
+    statusClass = 'model-status-ok';
+    statusText = '✓ 已安装';
+  }
+
+  const showProgress = downloading || pausedOrResumable || (!installed && downloadedMB > 0);
+  const progressMetaParts: string[] = [];
+  if (totalMB > 0) {
+    progressMetaParts.push(`${downloadedMB.toFixed(1)} MB / ${totalMB.toFixed(1)} MB`);
+  } else if (downloadedMB > 0) {
+    progressMetaParts.push(`已下载 ${downloadedMB.toFixed(1)} MB`);
+  }
+  if (downloading && speedMBps > 0) {
+    progressMetaParts.push(`${speedMBps.toFixed(2)} MB/s`);
+  }
+
+  let actionsHtml = '';
+  if (downloading) {
+    actionsHtml = `
+      <button type="button" class="accent" data-model-action="pause" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+        ⏸ 暂停（保留进度）
+      </button>
+    `;
+  } else if (pausedOrResumable) {
+    actionsHtml = `
+      <button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+        ▶ 断点续传
+      </button>
+      <button type="button" data-model-action="delete" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+        删除缓存
+      </button>
+    `;
+  } else if (installed) {
+    if (builtin) {
+      actionsHtml = `<button type="button" disabled>已内置</button>`;
+    } else {
+      actionsHtml = `
+        <button type="button" disabled>已就绪</button>
+        <button type="button" data-model-action="delete" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+          删除模型
+        </button>
+      `;
+    }
+  } else {
+    actionsHtml = `
+      <button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+        ⬇ 下载模型
+      </button>
+    `;
+  }
+
+  return `
+    <article class="model-card">
+      <div class="model-card-head">
+        <div class="model-card-title">
+          <strong>${escapeHtml(m.name)}</strong>
+          ${sizeBadge ? `<span class="model-size-badge">${escapeHtml(sizeBadge)}</span>` : ''}
+        </div>
+        <span class="model-status-badge ${statusClass}">${escapeHtml(statusText)}</span>
+      </div>
+      ${m.description ? `<p class="model-desc">${escapeHtml(m.description)}</p>` : ''}
+      ${
+        showProgress
+          ? `
+        <div class="model-progress">
+          <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-fill ${pausedOrResumable ? 'is-paused' : ''}" style="width:${pct}%"></div>
+          </div>
+          <div class="model-progress-meta">
+            <span>${escapeHtml(progressMetaParts.join(' · ') || `${pct}%`)}</span>
+            ${currentFile ? `<span class="model-progress-file" title="${escapeHtml(currentFile)}">${escapeHtml(currentFile)}</span>` : ''}
+          </div>
+        </div>
+      `
+          : ''
+      }
+      ${m.error ? `<p class="model-error">⚠ ${escapeHtml(m.error)}</p>` : ''}
+      <div class="actions model-card-actions">${actionsHtml}</div>
+    </article>
+  `;
+}
+
+function renderModelsCatalogBody(container: HTMLElement) {
+  if (modelsLoading && !modelCatalog.length) {
+    container.innerHTML = `<div class="card-box"><p style="margin:0;color:var(--muted)">正在扫描本地模型状态…</p></div>`;
+    return;
+  }
+  if (modelsError && !modelCatalog.length) {
+    container.innerHTML = `
+      <div class="card-box warn-box">
+        <strong>无法获取本地模型目录</strong>
+        <p>${escapeHtml(modelsError)}</p>
+        <div class="actions">
+          <button type="button" class="primary" id="btn-models-retry">重试加载</button>
+        </div>
+      </div>
+    `;
+    container.querySelector('#btn-models-retry')?.addEventListener('click', () => {
+      void refreshModelsCatalog(true);
+    });
+    return;
+  }
+
+  const groups: Array<{ key: 'llm' | 'voice' | 'image'; title: string; items: ModelCatalogItem[] }> = [
+    { key: 'llm', title: '文本大模型（Ollama）', items: [] },
+    { key: 'voice', title: '实时全双工语音 & 开源神经播报（MiniCPM-o 4.5 / Kokoro v1.1-zh）', items: [] },
+    { key: 'image', title: '本地原型图片引擎（SD 1.5 + LCM）', items: [] },
+  ];
+
+  for (const m of modelCatalog) {
+    const gKey = classifyModelGroup(m);
+    const target = groups.find((g) => g.key === gKey);
+    if (target) target.items.push(m);
+  }
+
+  container.innerHTML = groups
+    .map(
+      (g) => `
+      <section class="models-section">
+        <h2 class="models-section-title">${escapeHtml(g.title)}</h2>
+        ${
+          g.items.length
+            ? `<div class="model-grid">${g.items.map(renderModelCardHtml).join('')}</div>`
+            : `<p class="models-empty">暂无该分类的模型条目</p>`
+        }
+      </section>
+    `
+    )
+    .join('');
+
+  container.querySelectorAll<HTMLButtonElement>('[data-model-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.modelAction;
+      const id = btn.dataset.modelId;
+      const model = modelCatalog.find((item) => item.id === id);
+      if (!model) return;
+      if (action === 'download') void runModelAction('/api/models/download', model);
+      else if (action === 'pause') void runModelAction('/api/models/pause', model);
+      else if (action === 'delete') void runModelAction('/api/models/delete', model);
+    });
+  });
+}
+
+function updateModelsBodyOrRender() {
+  const body = document.getElementById('models-catalog-body');
+  if (body && page === 8) {
+    renderModelsCatalogBody(body);
+  } else if (page === 8) {
+    renderModelsPage();
+  }
+}
+
+function renderModelsPage() {
+  appEl.className = 'models-wrap';
+  appEl.innerHTML = `
+    <div class="models-head">
+      <div>
+        <h1>本地模型管理</h1>
+        <p>一站式管理工作坊所需的本地大模型、全双工语音与原型图片引擎，支持暂停保留进度与断点续传。</p>
+      </div>
+      <div class="models-toolbar">
+        <label class="models-mirror-label">
+          <span>下载源</span>
+          <select id="models-mirror-select">
+            <option value="https://hf-mirror.com" ${selectedMirror === 'https://hf-mirror.com' ? 'selected' : ''}>国内加速镜像 (hf-mirror.com)</option>
+            <option value="https://huggingface.co" ${selectedMirror === 'https://huggingface.co' ? 'selected' : ''}>HuggingFace 官方 (huggingface.co)</option>
+          </select>
+        </label>
+        <button type="button" id="btn-models-refresh">刷新状态</button>
+      </div>
+    </div>
+    <div id="models-catalog-body"></div>
+  `;
+
+  appEl.querySelector('#models-mirror-select')?.addEventListener('change', (e) => {
+    selectedMirror = (e.target as HTMLSelectElement).value;
+  });
+  appEl.querySelector('#btn-models-refresh')?.addEventListener('click', () => {
+    void refreshModelsCatalog(true);
+  });
+
+  const body = appEl.querySelector('#models-catalog-body') as HTMLElement;
+  renderModelsCatalogBody(body);
+}
+
 // --- Root Render ---
 function render() {
+  const prevRenderedPage = renderedPage;
+
+  // Capture focus & unsent input drafts BEFORE replacing appEl DOM
+  const activeEl = document.activeElement as (HTMLTextAreaElement | HTMLInputElement | null);
+  const activeId = activeEl?.id || '';
+  const activeSelStart =
+    activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+  const activeSelEnd =
+    activeEl && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+
+  const existingChat = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+  if (existingChat) {
+    const ownerStep =
+      existingChat.dataset.step !== undefined ? Number(existingChat.dataset.step) : prevRenderedPage;
+    if (ownerStep !== null && !Number.isNaN(ownerStep)) {
+      composerDrafts[ownerStep] = existingChat.value;
+    }
+  }
+  for (const fid of TRACKED_FIELD_IDS) {
+    const el = document.getElementById(fid) as (HTMLTextAreaElement | HTMLInputElement | null);
+    if (el && (el.value.length > 0 || fid in fieldDrafts)) {
+      fieldDrafts[fid] = el.value;
+    }
+  }
+
   renderTopbar();
-  if (!workshop) return;
-  if (page === -1) renderOverview();
+  if (!workshop && page !== 8) return;
+  if (page === 8) renderModelsPage();
+  else if (page === -1) renderOverview();
   else if (page === 6) renderReview();
   else if (page === 7) renderReportPage();
   else renderStage();
+
+  renderedPage = page;
+
+  // Restore unsent input drafts AFTER re-rendering appEl
+  const newChat = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+  if (newChat) {
+    const savedDraft = composerDrafts[page];
+    if (savedDraft) {
+      newChat.value = savedDraft;
+    }
+    newChat.addEventListener('input', () => {
+      composerDrafts[page] = newChat.value;
+    });
+  }
+
+  for (const fid of TRACKED_FIELD_IDS) {
+    const el = document.getElementById(fid) as (HTMLTextAreaElement | HTMLInputElement | null);
+    if (!el) continue;
+    if (fid in fieldDrafts && fieldDrafts[fid] !== undefined && (fieldDrafts[fid].length > 0 || !el.value)) {
+      el.value = fieldDrafts[fid];
+    }
+    el.addEventListener('input', () => {
+      fieldDrafts[fid] = el.value;
+    });
+  }
+
+  // Restore focus & selection range if the same element is still present and enabled
+  if (activeId && prevRenderedPage === page) {
+    const restored = document.getElementById(activeId) as (HTMLTextAreaElement | HTMLInputElement | null);
+    if (
+      restored &&
+      !restored.disabled &&
+      (restored instanceof HTMLTextAreaElement || restored instanceof HTMLInputElement)
+    ) {
+      restored.focus();
+      if (activeSelStart !== null && activeSelEnd !== null && typeof restored.setSelectionRange === 'function') {
+        try {
+          restored.setSelectionRange(activeSelStart, activeSelEnd);
+        } catch {
+          // ignore input types that do not support selection ranges
+        }
+      }
+    }
+  }
 }
 
 function escapeHtml(s: string): string {
@@ -2028,7 +2718,7 @@ async function init() {
   workshops = data.workshops;
   workshop = data.active;
 
-  await Promise.all([refreshEngine(), refreshVoiceEngine()]);
+  await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine()]);
 
   const hash = location.hash;
   const stepMatch = hash.match(/^#step-([1-7])$/);
@@ -2037,6 +2727,8 @@ async function init() {
     await go(n === 7 ? 7 : n - 1);
   } else if (hash === '#review') {
     await go(6);
+  } else if (hash === '#models') {
+    await go(8);
   } else {
     render();
   }

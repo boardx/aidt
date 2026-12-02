@@ -19,6 +19,18 @@ import {
   synthesizeLocalSpeechMac,
 } from './voice.mjs';
 import {
+  checkImageEngine,
+  startImageEngine,
+  generatePrototypeImage,
+} from './image.mjs';
+import {
+  MODELS_DIR,
+  getCatalogStatus,
+  startModelDownload,
+  pauseModelDownload,
+  deleteModel,
+} from './models.mjs';
+import {
   STEP_ARTIFACT_INDEXES,
   extractInterviewQuotes,
   generatePersonaDetails,
@@ -159,6 +171,54 @@ async function handleApi(req, res, url) {
     if (!text) return sendJson(res, 400, { error: '缺少朗读文本' });
     const audioBase64 = await synthesizeLocalSpeechMac(text);
     return sendJson(res, 200, { audioBase64, mimeType: 'audio/wav' });
+  }
+
+  // --- Image Engine endpoints (Local SD 1.5 + LCM) ---
+  if (method === 'GET' && p === '/api/image/status') {
+    const port = Number(url.searchParams.get('port') || 8090);
+    const status = await checkImageEngine(port);
+    return sendJson(res, 200, status);
+  }
+
+  if (method === 'POST' && p === '/api/image/start') {
+    const body = await readBody(req);
+    const port = Number(body.port || 8090);
+    const status = await startImageEngine(port);
+    return sendJson(res, 200, status);
+  }
+
+  // --- Local Model Manager endpoints (Ollama pull + HTTP Range resumable downloads) ---
+  if (method === 'GET' && p === '/api/models/catalog') {
+    const port = Number(url.searchParams.get('port') || 11434);
+    const models = await getCatalogStatus(port);
+    return sendJson(res, 200, { ok: true, models, modelsDir: MODELS_DIR });
+  }
+
+  if (method === 'POST' && p === '/api/models/download') {
+    const body = await readBody(req);
+    const id = String(body.id || '').trim();
+    if (!id) return sendJson(res, 400, { error: '缺少模型 id' });
+    const ollamaPort = Number(body.port || body.ollamaPort || 11434);
+    const mirror = typeof body.mirror === 'string' && body.mirror.trim() ? body.mirror.trim() : undefined;
+    const task = await startModelDownload({ id, ollamaPort, mirror });
+    return sendJson(res, 200, { ok: true, task });
+  }
+
+  if (method === 'POST' && p === '/api/models/pause') {
+    const body = await readBody(req);
+    const id = String(body.id || '').trim();
+    if (!id) return sendJson(res, 400, { error: '缺少模型 id' });
+    const task = await pauseModelDownload(id);
+    return sendJson(res, 200, { ok: true, task });
+  }
+
+  if (method === 'POST' && p === '/api/models/delete') {
+    const body = await readBody(req);
+    const id = String(body.id || '').trim();
+    if (!id) return sendJson(res, 400, { error: '缺少模型 id' });
+    const ollamaPort = Number(body.port || body.ollamaPort || 11434);
+    const result = await deleteModel(id, ollamaPort);
+    return sendJson(res, 200, { ok: true, ...result });
   }
 
   // --- PDF Export ---
@@ -320,6 +380,49 @@ async function handleApi(req, res, url) {
       replyAudioBase64: duplex.replyAudioBase64 || '',
       mimeType: duplex.mimeType || 'audio/wav',
       model: duplex.model || 'MiniCPM-o 4.5 (4-bit)',
+    });
+  }
+
+  // Step 05 prototype image generation via local SD 1.5 + LCM
+  if (method === 'POST' && sub === 'steps/4/generate-image') {
+    if (!isUnlocked(ws, 4)) {
+      return sendJson(res, 403, { error: '前序步骤尚未确认，无法操作当前步骤。' });
+    }
+    const body = await readBody(req);
+    const st = ws.steps[4];
+    const prototypeType = Number(body.prototypeType ?? st.prototypeImage ?? 0);
+    const imgRes = await generatePrototypeImage({
+      port: Number(body.imagePort || 8090),
+      prototypeType,
+      purpose: st.fields['原型用途'] || '',
+      description: st.fields['展示图说明'] || '',
+      idea: ws.steps[3]?.fields['一句话点子'] || '',
+      storyboardPanels: st.storyboardPanels || [],
+      steps: Number(body.steps || 6),
+      engine: body.engine || ws.engine,
+    });
+
+    st.prototypeImage = prototypeType;
+    st.customPrototypeImage = imgRes.dataUrl;
+    st.generatedPrompt = imgRes.englishPrompt;
+
+    const elapsedSec = imgRes.elapsedMs ? `${(imgRes.elapsedMs / 1000).toFixed(1)}s` : '';
+    const typeLabels = ['产品原型', '信息图', '故事板'];
+    const typeLabel = typeLabels[prototypeType] || '原型展示图';
+    st.notes.push({
+      value: `本地生图 · ${typeLabel}`,
+      reply: `本地 SD 1.5 + LCM 已生成${typeLabel}${elapsedSec ? `（耗时 ${elapsedSec}）` : ''}，已更新到右侧原型展示图。`,
+      aiPowered: true,
+      timestamp: new Date().toISOString(),
+    });
+
+    saveWorkshop(ws);
+    return sendJson(res, 200, {
+      workshop: ws,
+      dataUrl: imgRes.dataUrl,
+      englishPrompt: imgRes.englishPrompt,
+      elapsedMs: imgRes.elapsedMs,
+      model: imgRes.model,
     });
   }
 
