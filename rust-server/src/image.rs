@@ -67,18 +67,55 @@ fn resolve_image_python(root_dir: &Path) -> String {
             return env_py;
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let app_support_py = Path::new(&home)
-            .join("Library/Application Support/AIDT/image-venv/bin/python");
-        if app_support_py.is_file() {
-            return app_support_py.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let venv_py = Path::new(&appdata)
+                .join("AIDT")
+                .join("image-venv")
+                .join("Scripts")
+                .join("python.exe");
+            if venv_py.is_file() {
+                return venv_py.to_string_lossy().to_string();
+            }
         }
+        let local_venv = root_dir
+            .join("image-engine")
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe");
+        if local_venv.is_file() {
+            return local_venv.to_string_lossy().to_string();
+        }
+        if let Some(path_os) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_os) {
+                let dir_lower = dir.to_string_lossy().to_lowercase();
+                if dir_lower.contains("windowsapps") {
+                    continue;
+                }
+                let cand = dir.join("python.exe");
+                if cand.is_file() {
+                    return cand.to_string_lossy().to_string();
+                }
+            }
+        }
+        "python".to_string()
     }
-    let venv_py = root_dir.join("image-engine").join(".venv").join("bin").join("python3");
-    if venv_py.is_file() {
-        return venv_py.to_string_lossy().to_string();
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            let app_support_py = Path::new(&home)
+                .join("Library/Application Support/AIDT/image-venv/bin/python");
+            if app_support_py.is_file() {
+                return app_support_py.to_string_lossy().to_string();
+            }
+        }
+        let venv_py = root_dir.join("image-engine").join(".venv").join("bin").join("python3");
+        if venv_py.is_file() {
+            return venv_py.to_string_lossy().to_string();
+        }
+        "python3".to_string()
     }
-    "python3".to_string()
 }
 
 pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, String> {
@@ -108,6 +145,12 @@ pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, Str
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         if let Ok(models_dir) = std::env::var("AIDT_MODELS_DIR") {
             let sd_local = Path::new(&models_dir).join("sd15-lcm");
             if sd_local.join(".complete.json").is_file() || sd_local.join("model_index.json").is_file() {

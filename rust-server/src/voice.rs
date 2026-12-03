@@ -104,8 +104,28 @@ pub async fn start_minicpm_voice(root_dir: &Path, port: u16) -> Result<Value, St
             }
         }
         if guard.is_none() {
-            let child = Command::new("python3")
-                .arg(&script)
+            #[cfg(target_os = "windows")]
+            let py_bin = {
+                let mut found = "python".to_string();
+                if let Some(path_os) = std::env::var_os("PATH") {
+                    for dir in std::env::split_paths(&path_os) {
+                        if dir.to_string_lossy().to_lowercase().contains("windowsapps") {
+                            continue;
+                        }
+                        let cand = dir.join("python.exe");
+                        if cand.is_file() {
+                            found = cand.to_string_lossy().to_string();
+                            break;
+                        }
+                    }
+                }
+                found
+            };
+            #[cfg(not(target_os = "windows"))]
+            let py_bin = "python3".to_string();
+
+            let mut cmd = Command::new(&py_bin);
+            cmd.arg(&script)
                 .arg("--host")
                 .arg("127.0.0.1")
                 .arg("--port")
@@ -113,7 +133,14 @@ pub async fn start_minicpm_voice(root_dir: &Path, port: u16) -> Result<Value, St
                 .env("PYTHONUNBUFFERED", "1")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let child = cmd
                 .spawn()
                 .map_err(|e| format!("启动 MiniCPM-o 4.5 失败：{e}"))?;
             *guard = Some((port, child));

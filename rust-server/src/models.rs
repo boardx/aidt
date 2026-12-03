@@ -403,8 +403,18 @@ impl ModelManager {
             .to_string();
         let tasks = self.tasks.lock().await;
 
+        let is_apple_silicon = cfg!(target_os = "macos") && std::env::consts::ARCH == "aarch64";
+        let is_windows = cfg!(target_os = "windows");
+
         CATALOG
             .iter()
+            .filter(|item| {
+                // Hide Apple Silicon MLX-only entries on non-Apple-Silicon platforms (Windows/Linux/Intel Mac)
+                if item.id == "ollama:qwen3.5:4b-mlx" && !is_apple_silicon {
+                    return false;
+                }
+                true
+            })
             .map(|item| {
                 let t = tasks.get(item.id).cloned().unwrap_or_default();
                 let mut installed = false;
@@ -413,6 +423,9 @@ impl ModelManager {
                 let mut downloaded = t.downloaded_bytes;
                 let total = if t.total_bytes > 0 { t.total_bytes } else { item.estimated_bytes };
                 let mut status = if t.status.is_empty() { "idle".to_string() } else { t.status.clone() };
+                let mut display_name = item.name;
+                let mut display_desc = item.description;
+                let mut display_size = item.size_label;
 
                 if item.provider == "ollama" {
                     installed = installed_ollama.iter().any(|n| n == item.ollama_model);
@@ -421,11 +434,21 @@ impl ModelManager {
                         downloaded = total;
                     }
                 } else if item.provider == "bundled" {
-                    installed = kokoro_bundled;
-                    if installed {
+                    if is_windows && !kokoro_bundled {
+                        installed = true;
                         status = "completed".to_string();
                         downloaded = total;
-                        local_path = "内置 Kokoro v1.1-zh 运行时".to_string();
+                        display_name = "Windows 原生中文语音播报 (SAPI)";
+                        display_desc = "Windows 系统已内置中文语音播报（学习中心 40 条微课已内置高保真离线音频，无需额外安装）";
+                        display_size = "系统内置";
+                        local_path = "Windows 系统原生语音 + 内置微课离线音频".to_string();
+                    } else {
+                        installed = kokoro_bundled;
+                        if installed {
+                            status = "completed".to_string();
+                            downloaded = total;
+                            local_path = "内置 Kokoro v1.1-zh 运行时".to_string();
+                        }
                     }
                 } else {
                     let dir = models_dir.join(item.local_subdir);
@@ -452,14 +475,14 @@ impl ModelManager {
 
                 json!({
                     "id": item.id,
-                    "name": item.name,
+                    "name": display_name,
                     "category": item.category,
                     "categoryLabel": item.category_label,
                     "provider": item.provider,
                     "ollamaModel": item.ollama_model,
                     "repo": item.repo,
-                    "description": item.description,
-                    "sizeLabel": item.size_label,
+                    "description": display_desc,
+                    "sizeLabel": display_size,
                     "recommended": item.recommended,
                     "hardwareRecommended": item.id == hw_rec_id,
                     "installed": installed,
