@@ -160,11 +160,16 @@ func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
     }
 
     if format.isPaginatedPortrait {
-        // Scale to fit A4 width (595.28 pt), then slice vertically into A4 pages (841.89 pt tall)
-        let scale = targetSize.width / srcBox.width
+        // Leave generous editorial margins on every A4 portrait page (~12mm left/right, ~12.7mm top/bottom)
+        let marginX: CGFloat = 34.0
+        let marginY: CGFloat = 36.0
+        let printableWidth = targetSize.width - marginX * 2.0
+        let printableHeight = targetSize.height - marginY * 2.0
+        let printableRect = CGRect(x: marginX, y: marginY, width: printableWidth, height: printableHeight)
+
+        let scale = printableWidth / srcBox.width
         let scaledTotalHeight = srcBox.height * scale
-        let pageHeight = targetSize.height
-        let pageCount = max(1, Int(ceil((scaledTotalHeight - 0.5) / pageHeight)))
+        let pageCount = max(1, Int(ceil((scaledTotalHeight - 0.5) / printableHeight)))
 
         var mediaBox = CGRect(origin: .zero, size: targetSize)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
@@ -173,15 +178,15 @@ func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
 
         for pageIndex in 0..<pageCount {
             ctx.beginPDFPage(nil)
-            // White background
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.fill(mediaBox)
 
             ctx.saveGState()
+            ctx.clip(to: printableRect)
             // PDF coordinate system has origin at bottom-left.
-            // Page 0 shows the top of the document: shift up so top of scaled content aligns with pageHeight.
-            let yOffset = CGFloat(pageIndex + 1) * pageHeight - scaledTotalHeight
-            ctx.translateBy(x: 0, y: yOffset)
+            // Align top of each vertical slice with the top of printableRect (marginY + printableHeight).
+            let yOffset = marginY + CGFloat(pageIndex + 1) * printableHeight - scaledTotalHeight
+            ctx.translateBy(x: marginX, y: yOffset)
             ctx.scaleBy(x: scale, y: scale)
             ctx.translateBy(x: -srcBox.origin.x, y: -srcBox.origin.y)
             ctx.drawPDFPage(firstPage)
