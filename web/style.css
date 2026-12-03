@@ -4461,3 +4461,18 @@ button.ghost:hover:not(:disabled) {
     display: none;
   }
 }
+
+/* Fix dark cinema player button contrast (prevent white-on-white inheritance) */
+.dt-video-dialog .dt-video-btns button:not(.accent),
+.dt-video-dialog .dt-vid-done-actions button:not(.accent) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f4f4f5;
+}
+
+.dt-video-dialog .dt-video-btns button:not(.accent):hover:not(:disabled),
+.dt-video-dialog .dt-vid-done-actions button:not(.accent):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.38);
+  color: #ffffff;
+}
