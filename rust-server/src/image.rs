@@ -27,6 +27,21 @@ pub async fn check_image_engine(port: u16) -> Value {
                     .and_then(|v| v.as_str())
                     .unwrap_or("SD 1.5 + LCM");
                 let device = info.get("device").and_then(|v| v.as_str()).unwrap_or("mps");
+                let load_error = info
+                    .get("load_error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !load_error.is_empty() {
+                    return json!({
+                        "ok": false,
+                        "port": port,
+                        "model": model,
+                        "device": device,
+                        "loadError": load_error,
+                        "message": format!("图片引擎依赖异常：{load_error}（点击「启动 SD 1.5 + LCM」将尝试使用隔离环境重启）")
+                    });
+                }
                 return json!({
                     "ok": true,
                     "port": port,
@@ -46,6 +61,26 @@ pub async fn check_image_engine(port: u16) -> Value {
     })
 }
 
+fn resolve_image_python(root_dir: &Path) -> String {
+    if let Ok(env_py) = std::env::var("AIDT_IMAGE_PYTHON") {
+        if !env_py.trim().is_empty() && Path::new(&env_py).is_file() {
+            return env_py;
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let app_support_py = Path::new(&home)
+            .join("Library/Application Support/AIDT/image-venv/bin/python");
+        if app_support_py.is_file() {
+            return app_support_py.to_string_lossy().to_string();
+        }
+    }
+    let venv_py = root_dir.join("image-engine").join(".venv").join("bin").join("python3");
+    if venv_py.is_file() {
+        return venv_py.to_string_lossy().to_string();
+    }
+    "python3".to_string()
+}
+
 pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, String> {
     let existing = check_image_engine(port).await;
     if existing.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -55,36 +90,35 @@ pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, Str
     if !script.is_file() {
         return Err("缺少 image-engine/sd15_lcm_server.py 启动脚本。".to_string());
     }
-    let venv_py = root_dir.join("image-engine").join(".venv").join("bin").join("python3");
-    let py = if venv_py.is_file() {
-        venv_py.to_string_lossy().to_string()
-    } else {
-        "python3".to_string()
-    };
+    let py = resolve_image_python(root_dir);
     {
         let mut guard = MANAGED_IMAGE.lock().map_err(|_| "锁异常".to_string())?;
-        if let Some((bound, child)) = guard.as_mut() {
-            if *bound != port {
-                let _ = child.kill();
-                let _ = child.wait();
-                *guard = None;
+        if let Some((_, child)) = guard.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+            *guard = None;
+        }
+        let mut cmd = Command::new(&py);
+        cmd.arg(&script)
+            .arg("--host")
+            .arg("127.0.0.1")
+            .arg("--port")
+            .arg(port.to_string())
+            .env("PYTHONUNBUFFERED", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Ok(models_dir) = std::env::var("AIDT_MODELS_DIR") {
+            let sd_local = Path::new(&models_dir).join("sd15-lcm");
+            if sd_local.join(".complete.json").is_file() || sd_local.join("model_index.json").is_file() {
+                cmd.env("SD15_LCM_MODEL", &sd_local);
+                cmd.env("SD15_LOCAL_FILES_ONLY", "1");
             }
         }
-        if guard.is_none() {
-            let child = Command::new(&py)
-                .arg(&script)
-                .arg("--host")
-                .arg("127.0.0.1")
-                .arg("--port")
-                .arg(port.to_string())
-                .env("PYTHONUNBUFFERED", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("启动 SD 1.5 + LCM 失败：{e}"))?;
-            *guard = Some((port, child));
-        }
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("启动 SD 1.5 + LCM 失败：{e}"))?;
+        *guard = Some((port, child));
     }
     for _ in 0..25 {
         tokio::time::sleep(Duration::from_millis(400)).await;

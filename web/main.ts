@@ -882,7 +882,7 @@ function renderDrawer() {
             图片端口
             <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
           </label>
-          <button id="image-start" class="primary" ${busy ? 'disabled' : ''}>启动 SD 1.5 + LCM</button>
+          <button id="image-start" class="${imageStatus.ok ? '' : 'primary'}" ${busy || imageStatus.ok ? 'disabled' : ''}>${imageStatus.ok ? '✓ SD 1.5 + LCM 运行中' : '启动 SD 1.5 + LCM'}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>检查图片引擎</button>
         </div>
         <p class="drawer-note">${escapeHtml(imageStatus.message)}。支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见 <code>image-engine/README.md</code>。</p>
