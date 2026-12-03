@@ -2,6 +2,7 @@ import './style.css';
 import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, WorkshopSummary } from './types';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
+import { openStepMethodModal, renderAcademyPage } from './academy';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
@@ -1086,6 +1087,8 @@ function renderTopbar() {
     breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><span id="bc-overview" style="cursor:pointer">${escapeHtml(teamOrTitle)}</span><span>/</span><strong>${t('成果回顾', 'Artifacts')}</strong></nav>`;
   } else if (page === 8) {
     breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${t('本地模型管理', 'Local Models')}</strong></nav>`;
+  } else if (page === 9) {
+    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${t('设计思维学习中心', 'Learning Hub')}</strong></nav>`;
   } else if (page === -1 && workshop) {
     breadcrumbHtml = `<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${escapeHtml(teamOrTitle)}</strong></nav>`;
   }
@@ -1118,6 +1121,7 @@ function renderTopbar() {
       <button id="btn-lobby" class="${page === -2 ? 'primary' : ''}">${t('小组大厅', 'Teams')}</button>
       <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">${t('项目总览', 'Overview')}</button>
       <button id="btn-review" class="${page === 6 ? 'primary' : ''}">${t('成果回顾', 'Artifacts')}</button>
+      <button id="btn-learn" class="${page === 9 ? 'primary' : ''}">${t('📚 学习中心', '📚 Learn')}</button>
       <button id="btn-models" class="${page === 8 ? 'primary' : ''}">${hasDownloadingModel ? t('模型管理 (下载中)', 'Models (Downloading)') : t('模型管理', 'Models')}</button>
     </div>
   `;
@@ -1135,6 +1139,7 @@ function renderTopbar() {
   topbarEl.querySelector('#btn-lobby')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
+  topbarEl.querySelector('#btn-learn')?.addEventListener('click', () => go(9));
   topbarEl.querySelector('#btn-models')?.addEventListener('click', () => go(8));
   topbarEl.querySelector('#btn-toggle-drawer')?.addEventListener('click', () => {
     drawerOpen = !drawerOpen;
@@ -1629,6 +1634,14 @@ function renderLobby() {
       </div>
     </div>
 
+    <div class="lobby-learn-banner" id="lobby-open-academy" role="button" tabindex="0">
+      <div>
+        <strong>${t('📚 初次接触设计思维？进入「设计思维学习中心」边学边练', '📚 New to Design Thinking? Explore the Learning Hub')}</strong>
+        <span>${t('图文掌握 55 年发展史、6 大 Mindset、双钻框架、10 大工具方法与 5 支 60 秒离线动画短视频 →', 'Visual history, 6 Mindsets, Double Diamond framework, 10 methods & 5 animated micro-videos →')}</span>
+      </div>
+      <span class="badge-next">${t('开始学习 →', 'Start Learning →')}</span>
+    </div>
+
     <section class="lobby-create-card">
       <div class="lobby-section-head">
         <h2>${t('创建新小组 / 项目', 'Create New Team / Project')}</h2>
@@ -1783,6 +1796,8 @@ function renderLobby() {
       });
     });
   };
+
+  appEl.querySelector('#lobby-open-academy')?.addEventListener('click', () => void go(9));
 
   const searchInput = appEl.querySelector('#lobby-search') as HTMLInputElement | null;
   const clearBtn = appEl.querySelector('#btn-lobby-search-clear') as HTMLButtonElement | null;
@@ -2246,6 +2261,9 @@ function renderStage() {
             <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
               ${t('📷 上传白板/便利贴', '📷 Upload Whiteboard')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
             </label>
+            <button type="button" class="table-act-btn" id="btn-step-method-guide">
+              ${t('💡 本步方法微课', '💡 Method Guide')}
+            </button>
             <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
           </div>
           ${
@@ -2336,6 +2354,9 @@ function renderStage() {
     } else {
       launchStepActivityTimer(idx);
     }
+  });
+  appEl.querySelector('#btn-step-method-guide')?.addEventListener('click', () => {
+    openStepMethodModal(idx, () => void go(9));
   });
   const boardPhotoInput = appEl.querySelector('#step-board-photo-input') as HTMLInputElement | null;
   boardPhotoInput?.addEventListener('change', async () => {
@@ -4622,6 +4643,16 @@ function render() {
   if (!workshop && page !== 8 && page !== -2) return;
   if (page === -2) renderLobby();
   else if (page === 8) renderModelsPage();
+  else if (page === 9) {
+    renderAcademyPage(appEl, {
+      onPracticeStep: (stepIdx) => {
+        if (workshop && isUnlocked(stepIdx)) void go(stepIdx);
+        else if (workshop) void go(-1);
+        else void go(-2);
+      },
+      onBackToLobby: () => void go(-2),
+    });
+  }
   else if (page === -1) renderOverview();
   else if (page === 6) renderReview();
   else if (page === 7) renderReportPage();
