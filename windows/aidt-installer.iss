@@ -37,6 +37,7 @@ Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubd
 Source: "..\voice\*"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\image-engine\*"; DestDir: "{app}\image-engine"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "..\ollama-runtime\*"; DestDir: "{app}\ollama-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
 

@@ -46,6 +46,27 @@ pub fn find_ollama_binary() -> Option<PathBuf> {
                 }
             }
         }
+        // Fall back to bundled Ollama runtime inside AIDT Windows install (zero manual install!)
+        if let Ok(bundled) = std::env::var("AIDT_OLLAMA_BIN") {
+            let p = PathBuf::from(bundled.trim());
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                let direct = exe_dir.join("ollama-runtime").join("ollama.exe");
+                if direct.is_file() {
+                    return Some(direct);
+                }
+                if let Some(app_dir) = exe_dir.parent() {
+                    let parent_bundled = app_dir.join("ollama-runtime").join("ollama.exe");
+                    if parent_bundled.is_file() {
+                        return Some(parent_bundled);
+                    }
+                }
+            }
+        }
         None
     }
     #[cfg(not(target_os = "windows"))]
@@ -217,6 +238,9 @@ pub async fn start_local_engine(port: u16) -> Result<Value, String> {
             {
                 const CREATE_NO_WINDOW: u32 = 0x08000000;
                 cmd.creation_flags(CREATE_NO_WINDOW);
+                if let Some(bin_dir) = bin.parent() {
+                    cmd.current_dir(bin_dir);
+                }
             }
             let child = cmd
                 .spawn()

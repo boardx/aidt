@@ -14,6 +14,11 @@ $env:AIDT_DATA_DIR = Join-Path $env:APPDATA "AIDT\Workshops"
 $env:AIDT_OUTPUT_DIR = Join-Path $env:APPDATA "AIDT\Output"
 $env:AIDT_MODELS_DIR = Join-Path $env:APPDATA "AIDT\Models"
 
+$BundledOllama = Join-Path $AppDir "ollama-runtime\ollama.exe"
+if (Test-Path $BundledOllama) {
+    $env:AIDT_OLLAMA_BIN = $BundledOllama
+}
+
 foreach ($d in @($env:AIDT_DATA_DIR, $env:AIDT_OUTPUT_DIR, $env:AIDT_MODELS_DIR)) {
     if (-not (Test-Path $d)) {
         New-Item -ItemType Directory -Force -Path $d | Out-Null

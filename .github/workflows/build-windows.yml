@@ -42,6 +42,31 @@ jobs:
         working-directory: rust-server
         run: cargo build --release
 
+      - name: Bundle standalone Ollama Windows runtime (CPU + Vulkan, zero manual install)
+        shell: pwsh
+        run: |
+          $ollamaVer = "v0.40.19"
+          $zipUrl = "https://github.com/ollama/ollama/releases/download/$ollamaVer/ollama-windows-amd64.zip"
+          $zipPath = "$env:RUNNER_TEMP\ollama-windows-amd64.zip"
+          Write-Host "Downloading Ollama $ollamaVer from $zipUrl ..."
+          curl.exe -fL --retry 3 -o $zipPath $zipUrl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (Test-Path "ollama-runtime") { Remove-Item -Recurse -Force "ollama-runtime" }
+          New-Item -ItemType Directory -Force -Path "ollama-runtime" | Out-Null
+
+          # Extract ollama.exe + CPU backends (SSE4.2..Zen4/SapphireRapids) + Vulkan GPU backend,
+          # excluding the ~2.1 GB CUDA 12/13 toolkits so the installer stays compact (~50 MB).
+          7z x $zipPath "-oollama-runtime" "-x!lib/ollama/cuda_v12*" "-x!lib/ollama/cuda_v13*" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path "ollama-runtime\ollama.exe")) {
+            throw "ollama-runtime\ollama.exe not found after extraction"
+          }
+          & ".\ollama-runtime\ollama.exe" --version
+          $totalMb = [math]::Round(((Get-ChildItem -Recurse -File "ollama-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+          Write-Host "Bundled Windows ollama-runtime size (uncompressed): $totalMb MB"
+
       - name: Build Windows installer with Inno Setup
         shell: pwsh
         run: |
