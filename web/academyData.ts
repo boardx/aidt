@@ -199,12 +199,12 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Enterprise Scale & Global University Adoption',
     },
     figure: {
-      zh: 'SAP、IBM Design Thinking 与全球高校联盟',
-      en: 'SAP, IBM Design Thinking & Global Universities',
+      zh: 'Steelcase、SAP、IBM Design Thinking 与全球高校联盟',
+      en: 'Steelcase, SAP, IBM Design Thinking & Global Universities',
     },
     summary: {
-      zh: '以 SAP、IBM、Airbnb 为代表的科技与制造巨头将设计思维嵌入研发与战略体系；IBM 提出适合大型组织的 Enterprise Design Thinking（Hills、Playbacks、Sponsor Users），全球数百所高校开设跨学科工作坊。',
-      en: 'Global enterprises including SAP, IBM, and Airbnb embedded Design Thinking into engineering and strategy—IBM scaled it for distributed teams via Hills and Playbacks—while hundreds of universities launched cross-disciplinary studios.',
+      zh: '以 Steelcase、SAP、IBM、Airbnb 为代表的制造与科技巨头将设计思维深度嵌入产品研发与企业战略：Steelcase 率先将人本观察与 IDEO 共创引入办公空间与工作方式革新，SAP 与 IBM 则通过 Enterprise Design Thinking（Hills、Playbacks、Sponsor Users）将其规模化至大型跨国团队，同时全球数百所高校开设跨学科工作坊。',
+      en: 'Global leaders including Steelcase, SAP, IBM, and Airbnb embedded Design Thinking into R&D and corporate strategy: Steelcase pioneered human-centered workplace and spatial innovation with IDEO, while SAP and IBM scaled it across distributed teams via Enterprise Design Thinking (Hills, Playbacks, Sponsor Users) alongside hundreds of university studios.',
     },
     impact: {
       zh: '设计思维从“产品外观升级”演进为组织转型、服务设计与公共政策创新的核心引擎。',
