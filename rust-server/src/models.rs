@@ -137,7 +137,7 @@ pub const CATALOG: &[CatalogItem] = &[
         category_label: "实时全双工语音模型",
         provider: "hf-repo",
         ollama_model: "",
-        repo: "openbmb/MiniCPM-o-4_5-int4",
+        repo: "openbmb/MiniCPM-o-4_5-gguf",
         local_subdir: "minicpm-o-4.5-4bit",
         description: "端到端全双工实时语音 · 约 5.5 GB · 需 8GB+ 显存或 Apple Silicon 16GB+",
         size_label: "约 5.5 GB",

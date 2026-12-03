@@ -62,6 +62,22 @@ if [ -d "$speech_src" ]; then
   cp -R "$speech_src" "$app/Contents/Resources/speech-output"
 fi
 
+ollama_res="${AIDT_OLLAMA_RESOURCES:-/Applications/Ollama.app/Contents/Resources}"
+if [ -f "$ollama_res/ollama" ]; then
+  echo "    内置免安装 Ollama 本地推理引擎 (arm64)..."
+  mkdir -p "$app/Contents/Resources/ollama-runtime"
+  if lipo -info "$ollama_res/ollama" 2>/dev/null | grep -q "arm64" && lipo -info "$ollama_res/ollama" 2>/dev/null | grep -q "x86_64"; then
+    lipo -thin arm64 "$ollama_res/ollama" -output "$app/Contents/Resources/ollama-runtime/ollama"
+  else
+    cp "$ollama_res/ollama" "$app/Contents/Resources/ollama-runtime/ollama"
+  fi
+  chmod +x "$app/Contents/Resources/ollama-runtime/ollama"
+  cp -a "$ollama_res"/libggml*.dylib "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
+  cp -a "$ollama_res"/libllama*.dylib "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
+  cp -a "$ollama_res"/libmtmd*.dylib "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
+  cp -a "$ollama_res"/libggml-blas.so "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
+fi
+
 echo "4/6 编译原生 macOS 应用壳与 PDF 导出器 (arm64)..."
 swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
   -module-cache-path "$stage/swift-cache" \
@@ -79,6 +95,9 @@ codesign --force --sign - "$app/Contents/Resources/runtime/aidt-server"
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
 if [ -d "$app/Contents/Resources/speech-output" ]; then
   find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "futurelab-kokoro" \) -exec codesign --force --sign - {} \;
+fi
+if [ -d "$app/Contents/Resources/ollama-runtime" ]; then
+  find "$app/Contents/Resources/ollama-runtime" -type f \( -name "*.dylib" -o -name "*.so" -o -name "ollama" \) -exec codesign --force --sign - {} \;
 fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

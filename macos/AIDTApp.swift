@@ -447,6 +447,10 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         if FileManager.default.fileExists(atPath: pdfBin.path) {
             env["AIDT_PDF_BIN"] = pdfBin.path
         }
+        let ollamaBin = resURL.appendingPathComponent("ollama-runtime/ollama")
+        if FileManager.default.fileExists(atPath: ollamaBin.path) {
+            env["AIDT_OLLAMA_BIN"] = ollamaBin.path
+        }
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

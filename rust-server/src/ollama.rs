@@ -71,6 +71,13 @@ pub fn find_ollama_binary() -> Option<PathBuf> {
                 }
             }
         }
+        // Fall back to bundled Ollama runtime inside AIDT.app (zero manual install!)
+        if let Ok(bundled) = std::env::var("AIDT_OLLAMA_BIN") {
+            let p = PathBuf::from(bundled.trim());
+            if p.is_file() {
+                return Some(p);
+            }
+        }
         None
     }
 }
@@ -202,6 +209,10 @@ pub async fn start_local_engine(port: u16) -> Result<Value, String> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
+            #[cfg(target_os = "macos")]
+            if let Some(bin_dir) = bin.parent() {
+                cmd.env("DYLD_LIBRARY_PATH", bin_dir);
+            }
             #[cfg(target_os = "windows")]
             {
                 const CREATE_NO_WINDOW: u32 = 0x08000000;
