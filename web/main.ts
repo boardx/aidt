@@ -1,6 +1,7 @@
 import './style.css';
 import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, WorkshopSummary } from './types';
+import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
@@ -3868,13 +3869,13 @@ function renderReportPage() {
               : ''
           }
           <div class="card-box">
-            <strong>${t('生成六章项目报告', 'Generate 6-Chapter Project Report')}</strong>
-            <p>${t('推荐点击「用本地模型撰写」，由本机 Ollama 模型综合前六步已确认成果撰写流畅完整的六章正文。', 'Click "Write with Local LLM" to let your local Ollama model synthesize all 6 steps into a cohesive 6-chapter report.')}</p>
+            <strong>${t('生成完整图文项目总结报告（默认导出 PDF）', 'Generate Illustrated Project Report (PDF Default)')}</strong>
+            <p>${t('自动整合第 01–06 步全部产物卡片、用户原话、投票结果、SD 原型与 Storyboard 迭代图、四象限反馈网格、白板照片及六章正文，生成印刷级 A4 图文报告并默认下载 PDF。', 'Automatically integrates all Step 01–06 artifacts, user quotes, dot-voting results, SD prototypes & storyboards, 4-quadrant feedback grid, whiteboard photos, and 6-chapter synthesis into a print-ready A4 PDF.')}</p>
             <div class="actions">
               <button class="accent" id="btn-gen-ai" ${busy || !engineStatus.ok ? 'disabled' : ''}>
-                ${busy ? t('本地模型撰写中…', 'Writing with Local LLM…') : t('用本地模型撰写六章报告', 'Write with Local LLM')}
+                ${busy ? t('本地模型撰写并生成 PDF 中…', 'Writing & Building PDF…') : t('✨ 本地模型生成图文报告 + 下载 PDF', '✨ Generate AI Illustrated Report + PDF')}
               </button>
-              <button id="btn-gen-fast" ${busy ? 'disabled' : ''}>${t('快速结构化拼装', 'Fast Structured Assembly')}</button>
+              <button id="btn-gen-fast" ${busy ? 'disabled' : ''}>${t('⚡ 快速整合全部产物 + 下载 PDF', '⚡ Fast Assemble All Artifacts + PDF')}</button>
             </div>
           </div>
           ${busy && !pendingUserMessage ? `<div class="ai-thinking-bar">✦ ${t('本地模型正在思考与生成结构化结果，请稍候…', 'Local AI is generating structured results…')}</div>` : ''}
@@ -3882,8 +3883,14 @@ function renderReportPage() {
       </section>
       <section class="panel artifact-panel">
         <div class="artifactbar">
-          <span>${t('◇ 项目报告（Markdown / PDF）', '◇ Project Report (Markdown / PDF)')}</span>
-          ${rep.markdown ? `<span id="report-word-count" class="badge-muted">${t(`共 ${reportWordCount} 字 · 六章大纲`, `${reportWordCount} chars · 6-Chapter Outline`)}</span>` : ''}
+          <span>${t('◇ 项目图文总结报告（默认 PDF 格式）', '◇ Illustrated Project Report (PDF Default)')}</span>
+          ${(() => {
+            const st = computeReportStats(workshop!);
+            return `<span id="report-word-count" class="badge-muted">${t(
+              `整合 ${st.confirmedSteps}/6 步 · ${st.imageCount} 张图${rep.markdown ? ` · ${reportWordCount} 字` : ''}`,
+              `${st.confirmedSteps}/6 steps · ${st.imageCount} visuals${rep.markdown ? ` · ${reportWordCount} chars` : ''}`
+            )}</span>`;
+          })()}
         </div>
         <div id="report-body"></div>
       </section>
@@ -3920,11 +3927,19 @@ function renderReportPage() {
     appEl.querySelector('#btn-skip-fact')?.addEventListener('click', () => saveFact(t('待补', 'TBD')));
   }
 
+  const triggerDownloadIllustratedPdf = async (statusEl?: HTMLElement | null) => {
+    if (!workshop) return;
+    const fullHtml = buildIllustratedReportPdfHtml(workshop);
+    const filename = `${workshop.title || 'AIDT'}-${t('图文项目总结报告', 'Illustrated-Project-Report')}.pdf`;
+    await downloadPdfFromHtml(fullHtml, filename, 'a4-portrait', statusEl ?? null);
+  };
+
   const triggerGen = async (useLocalModel: boolean) => {
     if (!workshop || busy) return;
     busy = true;
     renderTopbar();
     render();
+    let generatedOk = false;
     try {
       const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/report/generate`, {
         method: 'POST',
@@ -3932,6 +3947,7 @@ function renderReportPage() {
       });
       workshop = res.workshop;
       reportEditing = false;
+      generatedOk = true;
     } catch (err) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -3939,39 +3955,52 @@ function renderReportPage() {
       renderTopbar();
       render();
     }
+    if (generatedOk && workshop) {
+      try {
+        const statusEl = appEl.querySelector<HTMLElement>('#rep-pdf-status');
+        await triggerDownloadIllustratedPdf(statusEl);
+      } catch (err) {
+        showToast((err as Error).message || t('PDF 自动下载失败，请点击右上角按钮重试', 'Auto PDF download failed — click Download PDF to retry'), 'error');
+      }
+    }
   };
 
   appEl.querySelector('#btn-gen-ai')?.addEventListener('click', () => triggerGen(true));
   appEl.querySelector('#btn-gen-fast')?.addEventListener('click', () => triggerGen(false));
 
   const body = appEl.querySelector('#report-body') as HTMLElement;
-  if (!rep.markdown) {
-    body.innerHTML = `<p style="color:var(--muted);padding:16px 0">${t('生成后可在这里按六章预览、编辑 Markdown 正文、确认并导出印刷级 A4 PDF。', 'Once generated, preview all 6 chapters, edit Markdown, confirm, and export print-ready A4 PDF here.')}</p>`;
-    return;
-  }
-
   const actions = document.createElement('div');
   actions.className = 'actions';
+  actions.style.marginBottom = '10px';
   actions.innerHTML = `
-    <button id="rep-toggle">${reportEditing ? t('切换排版预览', 'Preview Mode') : t('编辑 Markdown', 'Edit Markdown')}</button>
-    <button id="rep-confirm" class="primary" ${rep.confirmed ? 'disabled' : ''}>${rep.confirmed ? t('✓ 已确认报告', '✓ Report Confirmed') : t('确认报告', 'Confirm Report')}</button>
-    <button id="rep-md" type="button">${t('⬇ 导出 Markdown (.md)', '⬇ Export Markdown (.md)')}</button>
-    <button id="rep-pdf" ${!rep.confirmed ? 'disabled' : ''}>${t('导出 PDF', 'Export PDF')}</button>
+    <button id="rep-pdf" class="accent" type="button">${t('⬇ 下载完整图文 PDF 报告', '⬇ Download Illustrated PDF Report')}</button>
+    ${rep.markdown ? `<button id="rep-confirm" class="primary" ${rep.confirmed ? 'disabled' : ''}>${rep.confirmed ? t('✓ 已确认归档', '✓ Confirmed & Archived') : t('确认并归档', 'Confirm & Archive')}</button>` : ''}
+    ${rep.markdown ? `<button id="rep-toggle">${reportEditing ? t('切换图文 PDF 预览', 'Illustrated PDF Preview') : t('编辑正文 Markdown', 'Edit Narrative Markdown')}</button>` : ''}
+    ${rep.markdown ? `<button id="rep-md" type="button">${t('导出 Markdown (.md)', 'Export Markdown (.md)')}</button>` : ''}
     ${rep.confirmed ? `<button id="rep-home">${t('返回工作坊总览', 'Back to Overview')}</button>` : ''}
   `;
   body.append(actions);
 
-  if (rep.confirmed) {
-    const ok = document.createElement('p');
-    ok.className = 'status-line';
-    ok.textContent = t(
-      '✓ Markdown 确认版已保存至本机 output/ 目录，可直接导出 PDF。',
-      '✓ Confirmed Markdown saved to local output/ directory — ready to export PDF.'
-    );
-    body.append(ok);
-  }
+  const statusLine = document.createElement('p');
+  statusLine.id = 'rep-pdf-status';
+  statusLine.className = 'status-line';
+  statusLine.textContent = rep.confirmed
+    ? t(
+        '✓ 图文项目总结报告已整合全部产物并归档，随时可点击上方按钮下载 A4 印刷级 PDF。',
+        '✓ Illustrated report archived with all project artifacts — click above anytime to download print-ready A4 PDF.'
+      )
+    : rep.markdown
+      ? t(
+          '✨ 已整合全流程 6 步产物、原型图、白板照片与六章正文，下方为 PDF 实时排版预览。',
+          '✨ Integrated all 6 steps, prototypes, whiteboard photos & narrative. Live WYSIWYG PDF preview below.'
+        )
+      : t(
+          '💡 下方已自动汇总第 01–06 步全部图文产物，可直接下载 PDF，或点击左侧「本地模型生成图文报告」补充六章综合正文。',
+          '💡 All Step 01–06 visual artifacts are pre-assembled below. Download PDF directly or generate the AI 6-chapter synthesis on the left.'
+        );
+  body.append(statusLine);
 
-  if (reportEditing) {
+  if (reportEditing && rep.markdown) {
     const ta = document.createElement('textarea');
     ta.className = 'report-editor';
     ta.value = rep.markdown;
@@ -3979,17 +4008,22 @@ function renderReportPage() {
       rep.markdown = ta.value;
       rep.confirmed = false;
       const wcEl = appEl.querySelector('#report-word-count');
-      if (wcEl) {
+      if (wcEl && workshop) {
         const len = rep.markdown.replace(/\s+/g, '').length;
-        wcEl.textContent = t(`共 ${len} 字 · 六章大纲`, `${len} chars · 6-Chapter Outline`);
+        const st = computeReportStats(workshop);
+        wcEl.textContent = t(
+          `整合 ${st.confirmedSteps}/6 步 · ${st.imageCount} 张图 · ${len} 字`,
+          `${st.confirmedSteps}/6 steps · ${st.imageCount} visuals · ${len} chars`
+        );
       }
     };
     body.append(ta);
   } else {
-    const paper = document.createElement('article');
-    paper.className = 'report-paper';
-    paper.innerHTML = String(marked.parse(rep.markdown));
-    body.append(paper);
+    const iframe = document.createElement('iframe');
+    iframe.className = 'report-pdf-preview-frame';
+    iframe.title = t('图文项目总结报告 PDF 预览', 'Illustrated Project Report PDF Preview');
+    iframe.srcdoc = buildIllustratedReportPdfHtml(workshop);
+    body.append(iframe);
   }
 
   body.querySelector('#rep-md')?.addEventListener('click', async (e) => {
@@ -4044,20 +4078,12 @@ function renderReportPage() {
   });
 
   body.querySelector('#rep-pdf')?.addEventListener('click', async (e) => {
-    if (!workshop?.report.confirmed || !workshop.report.markdown) return;
+    if (!workshop) return;
     const btn = e.currentTarget as HTMLButtonElement | null;
-    const statusEl = body.querySelector<HTMLElement>('.status-line');
-    const htmlContent = String(marked.parse(workshop.report.markdown));
-    const fullHtml =
-      `<!doctype html><meta charset="utf-8"><title>${t('学生设计思维项目报告 · 中国传媒大学设计思维学院', 'Design Thinking Project Report · CUC School of Design Thinking')}</title>` +
-      `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
-      `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
-      `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
-      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="${t('中国传媒大学 设计思维学院', 'CUC School of Design Thinking')}"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:28px"><span style="font-size:10px;color:#666">Powered by WorkspaceX</span></div><span>${t('AIDT 七步工作坊', 'AIDT 7-Step Workshop')} · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
-    const filename = `${workshop.title || 'AIDT'}-${t('项目报告', 'Project-Report')}.pdf`;
+    const statusEl = body.querySelector<HTMLElement>('#rep-pdf-status');
     if (btn) btn.disabled = true;
     try {
-      await downloadPdfFromHtml(fullHtml, filename, 'a4-portrait', statusEl);
+      await triggerDownloadIllustratedPdf(statusEl);
     } catch (err) {
       if (!statusEl) showToast((err as Error).message, 'error');
     } finally {

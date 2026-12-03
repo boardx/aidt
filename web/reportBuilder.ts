@@ -1,0 +1,737 @@
+import { marked } from 'marked';
+import { t, isEn } from './i18n';
+import { LOGO_HORIZONTAL, LOGO_WORKSPACEX } from './templates';
+import type { BoardPhoto, Workshop } from './types';
+
+function esc(s: unknown): string {
+  return String(s ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function fieldVal(ws: Workshop, stepIdx: number, key: string): string {
+  return (ws.steps[stepIdx]?.fields?.[key] || '').trim();
+}
+
+function collectAllBoardPhotos(ws: Workshop): Array<{ stepNum: number; photo: BoardPhoto }> {
+  const out: Array<{ stepNum: number; photo: BoardPhoto }> = [];
+  ws.steps.forEach((st, i) => {
+    (st.boardPhotos || []).forEach((photo) => {
+      if (photo?.dataUrl) out.push({ stepNum: i + 1, photo });
+    });
+  });
+  return out;
+}
+
+function renderPhotosGrid(photos: BoardPhoto[], captionPrefix: string): string {
+  if (!photos.length) return '';
+  return `
+    <div class="rep-photo-grid">
+      ${photos
+        .slice(0, 6)
+        .map(
+          (p, i) => `
+        <figure class="rep-photo-item">
+          <img src="${p.dataUrl}" alt="${esc(p.caption || p.name || `${captionPrefix} ${i + 1}`)}" />
+          <figcaption>${esc(p.caption || p.name || `${captionPrefix} #${i + 1}`)}</figcaption>
+        </figure>`
+        )
+        .join('')}
+    </div>`;
+}
+
+export function computeReportStats(ws: Workshop) {
+  const confirmedSteps = ws.steps.filter((s) => s.confirmed).length;
+  const savedCards = ws.artifacts.saved.filter(Boolean).length;
+  const gallery = ws.steps[4]?.prototypeGallery || [];
+  const boardPhotos = collectAllBoardPhotos(ws);
+  const imageCount =
+    gallery.length +
+    (ws.steps[1]?.discoveryPhoto ? 1 : 0) +
+    (ws.steps[4]?.customPrototypeImage && !gallery.length ? 1 : 0) +
+    boardPhotos.length;
+  return { confirmedSteps, savedCards, prototypeCount: gallery.length, photoCount: boardPhotos.length, imageCount };
+}
+
+export const REPORT_PDF_CSS = `
+  @page { size: A4 portrait; margin: 14mm 14mm 15mm 14mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    color: #18181b;
+    background: #ffffff;
+    font-size: 10pt;
+    line-height: 1.65;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .rep-doc { max-width: 100%; margin: 0 auto; }
+
+  /* Cover */
+  .rep-cover {
+    min-height: 256mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 18mm 14mm;
+    border-radius: 16px;
+    border: 1.5px solid #e5e2dc;
+    background: linear-gradient(155deg, #fffaf8 0%, #ffffff 52%, #f4f1ea 100%);
+    page-break-after: always;
+    margin-bottom: 18px;
+  }
+  .rep-brand-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1.5px solid #e5e2dc;
+    padding-bottom: 12px;
+  }
+  .rep-brand-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .rep-brand-left img { height: 32px; width: auto; display: block; }
+  .rep-brand-left img.wsx { height: 26px; }
+  .rep-brand-tag {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: #fdf2f2;
+    color: #b83a3a;
+    border: 1px solid rgba(184, 58, 58, 0.25);
+    font-size: 8.8pt;
+    font-weight: 600;
+  }
+  .rep-cover-title {
+    margin: 22px 0 10px;
+    font-size: 26pt;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    color: #18181b;
+  }
+  .rep-cover-sub {
+    font-size: 11.5pt;
+    color: #52504b;
+    margin: 0 0 18px;
+  }
+  .rep-meta-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .rep-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e5e2dc;
+    font-size: 9pt;
+    color: #3f3d38;
+  }
+  .rep-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin: 14px 0 18px;
+  }
+  .rep-kpi {
+    background: #ffffff;
+    border: 1px solid #e5e2dc;
+    border-radius: 12px;
+    padding: 11px 12px;
+    text-align: center;
+  }
+  .rep-kpi strong {
+    display: block;
+    font-size: 18pt;
+    line-height: 1.15;
+    color: #b83a3a;
+    font-variant-numeric: tabular-nums;
+  }
+  .rep-kpi span { font-size: 8.5pt; color: #64615b; }
+  .rep-spotlight {
+    background: #ffffff;
+    border: 1px solid #e5e2dc;
+    border-left: 4px solid #b83a3a;
+    border-radius: 10px;
+    padding: 12px 15px;
+    margin: 10px 0;
+  }
+  .rep-spotlight.ok { border-left-color: #0a7a61; background: #f4fbf8; }
+  .rep-spotlight-label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #b83a3a;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+  }
+  .rep-spotlight.ok .rep-spotlight-label { color: #0a7a61; }
+  .rep-spotlight-text { font-size: 11pt; font-weight: 600; color: #18181b; margin: 0; }
+  .rep-cover-foot {
+    border-top: 1px solid #e5e2dc;
+    padding-top: 10px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5pt;
+    color: #64615b;
+  }
+
+  /* Chapters */
+  .rep-section {
+    margin-bottom: 18px;
+    padding-top: 6px;
+    page-break-inside: avoid;
+  }
+  .rep-section.break-before { page-break-before: always; }
+  .rep-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 2px solid #18181b;
+    padding-bottom: 6px;
+    margin-bottom: 12px;
+  }
+  .rep-sec-num {
+    display: inline-block;
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #b83a3a;
+    background: #fdf2f2;
+    padding: 2px 9px;
+    border-radius: 999px;
+    margin-right: 8px;
+  }
+  .rep-sec-head h2 {
+    margin: 0;
+    font-size: 14.5pt;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+  }
+  .rep-sec-badge {
+    font-size: 8.5pt;
+    color: #0a7a61;
+    background: #ecf8f4;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  /* Grids & Cards */
+  .rep-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0; }
+  .rep-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 10px 0; }
+  .rep-card {
+    background: #faf9f6;
+    border: 1px solid #e5e2dc;
+    border-radius: 10px;
+    padding: 10px 12px;
+    page-break-inside: avoid;
+  }
+  .rep-card strong {
+    display: block;
+    font-size: 9pt;
+    color: #64615b;
+    margin-bottom: 4px;
+  }
+  .rep-card p { margin: 0; font-size: 9.8pt; color: #18181b; }
+
+  .rep-quote {
+    margin: 10px 0;
+    padding: 12px 16px;
+    background: #fffdfa;
+    border: 1px solid #e5e2dc;
+    border-left: 4px solid #b83a3a;
+    border-radius: 8px;
+    font-size: 11pt;
+    font-weight: 600;
+    color: #18181b;
+  }
+
+  /* Voting bars */
+  .rep-vote-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+  .rep-vote-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 11px;
+    border-radius: 9px;
+    background: #faf9f6;
+    border: 1px solid #e5e2dc;
+    font-size: 9.5pt;
+  }
+  .rep-vote-item.winner {
+    background: #ecf8f4;
+    border-color: rgba(10, 122, 97, 0.35);
+    font-weight: 600;
+  }
+  .rep-vote-pill {
+    background: #fdf2f2;
+    color: #b83a3a;
+    font-weight: 700;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 8.8pt;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Prototype Showcase */
+  .rep-proto-hero {
+    margin: 10px 0 12px;
+    border: 1px solid #e5e2dc;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #faf9f6;
+    page-break-inside: avoid;
+  }
+  .rep-proto-hero img {
+    width: 100%;
+    max-height: 360px;
+    object-fit: contain;
+    display: block;
+    background: #ffffff;
+  }
+  .rep-proto-cap {
+    padding: 8px 12px;
+    font-size: 8.8pt;
+    color: #52504b;
+    border-top: 1px solid #e5e2dc;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .rep-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 8px 0 12px;
+  }
+  .rep-gallery-item {
+    border: 1px solid #e5e2dc;
+    border-radius: 9px;
+    overflow: hidden;
+    background: #fff;
+    page-break-inside: avoid;
+  }
+  .rep-gallery-item.selected { border: 2px solid #b83a3a; }
+  .rep-gallery-item img { width: 100%; height: 110px; object-fit: cover; display: block; }
+  .rep-gallery-item figcaption { padding: 5px 7px; font-size: 8pt; color: #52504b; }
+
+  /* 4-Quadrant Feedback Grid */
+  .rep-fg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+  .rep-fg { border-radius: 10px; padding: 10px 12px; border: 1px solid #e5e2dc; page-break-inside: avoid; }
+  .rep-fg.pos { background: #f4fbf8; border-color: rgba(10, 122, 97, 0.28); }
+  .rep-fg.neg { background: #fff6f6; border-color: rgba(184, 58, 58, 0.24); }
+  .rep-fg.q { background: #f3f8ff; border-color: rgba(37, 99, 235, 0.24); }
+  .rep-fg.idea { background: #fffaf0; border-color: rgba(180, 105, 14, 0.26); }
+  .rep-fg strong { display: block; font-size: 9.5pt; margin-bottom: 4px; }
+  .rep-fg p { margin: 0; font-size: 9.3pt; }
+
+  /* Whiteboard Photos */
+  .rep-photo-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 10px 0;
+  }
+  .rep-photo-item {
+    margin: 0;
+    border: 1px solid #e5e2dc;
+    border-radius: 9px;
+    overflow: hidden;
+    background: #fff;
+    page-break-inside: avoid;
+  }
+  .rep-photo-item img { width: 100%; height: 115px; object-fit: cover; display: block; }
+  .rep-photo-item figcaption { padding: 4px 7px; font-size: 8pt; color: #64615b; text-align: center; }
+
+  /* AI Narrative Markdown */
+  .rep-narrative {
+    background: #ffffff;
+    border: 1px solid #e5e2dc;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-top: 10px;
+  }
+  .rep-narrative h1 { font-size: 14pt; margin: 8px 0 6px; }
+  .rep-narrative h2 { font-size: 12pt; margin: 14px 0 6px; color: #b83a3a; border-bottom: 1px solid #ebe8e1; padding-bottom: 4px; }
+  .rep-narrative h3 { font-size: 10.5pt; margin: 10px 0 4px; }
+  .rep-narrative p { margin: 5px 0; }
+  .rep-narrative ul, .rep-narrative ol { margin: 4px 0 8px; padding-left: 18px; }
+
+  .rep-footer {
+    margin-top: 22px;
+    padding-top: 10px;
+    border-top: 1px solid #e5e2dc;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5pt;
+    color: #64615b;
+  }
+`;
+
+export function buildIllustratedReportBodyHtml(ws: Workshop): string {
+  const stats = computeReportStats(ws);
+  const teamLabel = ws.teamName?.trim() || ws.title;
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const s1 = ws.steps[0];
+  const s2 = ws.steps[1];
+  const s3 = ws.steps[2];
+  const s4 = ws.steps[3];
+  const s5 = ws.steps[4];
+  const s6 = ws.steps[5];
+
+  const chosenTopic = s1?.chosen || fieldVal(ws, 0, '遇到的问题') || ws.title;
+  const confirmedHmw = s3?.hmwChoice || fieldVal(ws, 2, 'HMW问题') || s3?.hmwOriginal || '';
+
+  // Step 04 votes
+  const votesObj = s4?.ideas?.votes || {};
+  const voteEntries = Object.entries(votesObj).sort((a, b) => b[1] - a[1]);
+  const winnerIdea = fieldVal(ws, 3, '一句话点子') || s4?.ideas?.seed || voteEntries[0]?.[0] || '';
+
+  // Step 05 featured prototype image
+  const gallery = s5?.prototypeGallery || [];
+  const selectedVer =
+    gallery.find((v) => v.id === s5?.selectedPrototypeId) || (gallery.length ? gallery[gallery.length - 1] : null);
+  const heroProtoImg = selectedVer?.dataUrl || s5?.customPrototypeImage || '';
+  const heroProtoLabel = selectedVer
+    ? `V${selectedVer.version} · ${selectedVer.scenario || s5?.prototypeScenario || 'prototype'} · ${selectedVer.style || s5?.prototypeStyle || ''}`
+    : s5?.customPrototypeImage
+      ? t('小组上传手绘原型图', 'Team Uploaded Sketch Prototype')
+      : '';
+
+  // Step 06 4-quadrant feedback grid
+  const fg = s6?.feedbackGrid;
+  const fgPos = fg?.positive || fieldVal(ws, 5, '测试反馈') || t('用户对核心流程表示认可', 'Users validated the core flow');
+  const fgNeg = fg?.negative || fieldVal(ws, 5, '改进要点') || t('见下方改进清单', 'See prioritized improvements below');
+  const fgQ = fg?.question || t('真实场景下的长期留存与习惯养成', 'Long-term adoption in real settings');
+  const fgIdea = fg?.newIdea || fieldVal(ws, 5, '改进要点') || t('下一轮迭代重点优化体验细节', 'Refine details in the next sprint');
+
+  // Supplemental facts
+  const factsEntries = Object.entries(ws.report.facts || {}).filter(([, v]) => String(v || '').trim());
+
+  // AI narrative HTML
+  const aiMarkdownHtml = ws.report.markdown ? String(marked.parse(ws.report.markdown)) : '';
+
+  // All whiteboard photos appendix
+  const allBoardPhotos = collectAllBoardPhotos(ws);
+  const allActivityLogs = ws.steps.flatMap((st, i) =>
+    (st.activityLogs || []).map((log) => ({ stepNum: i + 1, log }))
+  );
+
+  return `
+    <div class="rep-doc">
+      <!-- COVER PAGE -->
+      <section class="rep-cover">
+        <div>
+          <div class="rep-brand-bar">
+            <div class="rep-brand-left">
+              <img src="${LOGO_HORIZONTAL}" alt="${t('中国传媒大学 设计思维学院', 'CUC School of Design Thinking')}" />
+              <span style="color:#a6a198">×</span>
+              <img class="wsx" src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
+              <span style="font-size:8.5pt;color:#64615b">Powered by WorkspaceX</span>
+            </div>
+            <span class="rep-brand-tag">${t('AIDT 七步工作坊 · 项目总结报告', 'AIDT 7-Step Workshop · Project Summary')}</span>
+          </div>
+
+          <h1 class="rep-cover-title">${esc(ws.title)}</h1>
+          <p class="rep-cover-sub">${t('设计思维全流程共创成果、标准产物卡片、原型可视化迭代与测试验证综合报告', 'End-to-End Design Thinking Synthesis: Artifacts, Prototypes, User Insights & Validation Report')}</p>
+
+          <div class="rep-meta-chips">
+            <span class="rep-chip">👥 <strong>${t('共创小组：', 'Team: ')}</strong>${esc(teamLabel)}</span>
+            ${ws.members ? `<span class="rep-chip">🧑‍🤝‍🧑 <strong>${t('成员：', 'Members: ')}</strong>${esc(ws.members)}</span>` : ''}
+            <span class="rep-chip">📅 ${dateStr}</span>
+            <span class="rep-chip">🤖 ${esc(ws.engine?.model || 'Local AI')}</span>
+          </div>
+
+          <div class="rep-kpi-grid">
+            <div class="rep-kpi"><strong>${stats.confirmedSteps}/6</strong><span>${t('已确认核心步骤', 'Steps Confirmed')}</span></div>
+            <div class="rep-kpi"><strong>${Math.max(stats.savedCards, stats.confirmedSteps)}</strong><span>${t('整合标准产物', 'Artifacts Integrated')}</span></div>
+            <div class="rep-kpi"><strong>${stats.prototypeCount || (heroProtoImg ? 1 : 0)}</strong><span>${t('原型可视化版本', 'Prototype Versions')}</span></div>
+            <div class="rep-kpi"><strong>${stats.photoCount}</strong><span>${t('线下白板档案图', 'Whiteboard Photos')}</span></div>
+          </div>
+
+          <div class="rep-spotlight">
+            <div class="rep-spotlight-label">${t('🎯 确认研究命题（Step 01）', '🎯 Confirmed Research Proposition (Step 01)')}</div>
+            <p class="rep-spotlight-text">${esc(chosenTopic)}</p>
+          </div>
+          ${
+            confirmedHmw
+              ? `<div class="rep-spotlight ok">
+                  <div class="rep-spotlight-label">${t('💡 核心 HMW 挑战（Step 03）', '💡 Confirmed HMW Challenge (Step 03)')}</div>
+                  <p class="rep-spotlight-text">${esc(confirmedHmw)}</p>
+                </div>`
+              : ''
+          }
+          ${
+            winnerIdea
+              ? `<div class="rep-spotlight">
+                  <div class="rep-spotlight-label">${t('🏆 胜出创新方案（Step 04）', '🏆 Winning Solution Concept (Step 04)')}</div>
+                  <p class="rep-spotlight-text">${esc(winnerIdea)}</p>
+                </div>`
+              : ''
+          }
+        </div>
+
+        <div class="rep-cover-foot">
+          <span>${t('中国传媒大学 · 设计思维学院 · AIDT 本地工作坊', 'CUC School of Design Thinking · AIDT Local Workshop')}</span>
+          <span>${isEn() ? '100% Local Privacy · Powered by WorkspaceX' : '纯本地隐私架构 · Powered by WorkspaceX'}</span>
+        </div>
+      </section>
+
+      <!-- CHAPTER 01 -->
+      <section class="rep-section">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">01</span>${t('理解与界定问题 · 问题定义卡 (1-1)', 'Understand & Frame · Problem Definition (1-1)')}</h2>
+          <span class="rep-sec-badge">${s1?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        <div class="rep-grid-3">
+          <div class="rep-card"><strong>${t('目标用户', 'Target User')}</strong><p>${esc(fieldVal(ws, 0, '目标用户') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('具体场景', 'Specific Context')}</strong><p>${esc(fieldVal(ws, 0, '具体场景') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('遇到的问题', 'Core Problem')}</strong><p>${esc(fieldVal(ws, 0, '遇到的问题') || '—')}</p></div>
+        </div>
+        <div class="rep-spotlight">
+          <div class="rep-spotlight-label">${t('最终选定命题', 'Selected Proposition')}</div>
+          <p class="rep-spotlight-text">${esc(chosenTopic)}</p>
+        </div>
+        ${renderPhotosGrid(s1?.boardPhotos || [], t('第01步白板', 'Step 01 Board'))}
+      </section>
+
+      <!-- CHAPTER 02 -->
+      <section class="rep-section">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">02</span>${t('同理心访谈 · 访谈指南与人物发现卡 (2-1 / 2-2)', 'Empathize · Interview Guide & Discovery Card (2-1 / 2-2)')}</h2>
+          <span class="rep-sec-badge">${s2?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        <div class="rep-grid-2">
+          <div class="rep-card"><strong>${t('访谈对象', 'Interviewee')}</strong><p>${esc(fieldVal(ws, 1, '访谈对象') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('访谈目标', 'Interview Goal')}</strong><p>${esc(fieldVal(ws, 1, '访谈目标') || '—')}</p></div>
+        </div>
+        ${
+          s2?.guideDraft
+            ? `<div class="rep-grid-2">
+                <div class="rep-card"><strong>${t('主要访谈问题', 'Primary Questions')}</strong><p>${esc(s2.guideDraft.主要问题).replaceAll('\n', '<br/>')}</p></div>
+                <div class="rep-card"><strong>${t('延伸追问问题', 'Follow-up Questions')}</strong><p>${esc(s2.guideDraft.扩展问题).replaceAll('\n', '<br/>')}</p></div>
+              </div>`
+            : ''
+        }
+        ${
+          fieldVal(ws, 1, '用户原话')
+            ? `<blockquote class="rep-quote">“${esc(fieldVal(ws, 1, '用户原话'))}”</blockquote>`
+            : ''
+        }
+        <div class="rep-grid-2">
+          <div class="rep-card"><strong>${t('观察到的关键行为', 'Observed Behavior')}</strong><p>${esc(fieldVal(ws, 1, '主要行为') || fieldVal(ws, 1, '行为描述') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('核心痛点洞察', 'Core Pain Insight')}</strong><p>${esc(fieldVal(ws, 1, '核心痛点') || fieldVal(ws, 1, '场景描述') || '—')}</p></div>
+        </div>
+        ${
+          s2?.discoveryPhoto
+            ? `<figure class="rep-proto-hero"><img src="${s2.discoveryPhoto}" alt="${t('访谈现场人物照片', 'Interview Discovery Photo')}" /><div class="rep-proto-cap"><span>${t('📷 2-2 人物发现卡现场照片', '📷 Card 2-2 Discovery Photo')}</span></div></figure>`
+            : ''
+        }
+        ${renderPhotosGrid(s2?.boardPhotos || [], t('第02步白板', 'Step 02 Board'))}
+      </section>
+
+      <!-- CHAPTER 03 -->
+      <section class="rep-section">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">03</span>${t('综合与定义 · 人物画像卡与 HMW (3-1 / 3-2)', 'Synthesize & Define · User Persona & HMW (3-1 / 3-2)')}</h2>
+          <span class="rep-sec-badge">${s3?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        <div class="rep-grid-2">
+          <div class="rep-card"><strong>${t('典型人物画像', 'User Persona')}</strong><p>${esc(fieldVal(ws, 2, '画像名称') || fieldVal(ws, 2, '人物姓名与背景') || fieldVal(ws, 2, '目标用户') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('画像聚焦方向', 'Persona Focus')}</strong><p>${esc(s3?.personaChosen || fieldVal(ws, 2, '期望结果') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('核心需求', 'Core Needs')}</strong><p>${esc(fieldVal(ws, 2, '核心需求') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('主要阻碍', 'Key Obstacles')}</strong><p>${esc(fieldVal(ws, 2, '核心阻碍') || fieldVal(ws, 2, '主要障碍') || '—')}</p></div>
+        </div>
+        ${
+          confirmedHmw
+            ? `<div class="rep-spotlight ok"><div class="rep-spotlight-label">${t('确认版 HMW 问题卡 (3-2)', 'Confirmed HMW Card (3-2)')}</div><p class="rep-spotlight-text">${esc(confirmedHmw)}</p></div>`
+            : ''
+        }
+        ${renderPhotosGrid(s3?.boardPhotos || [], t('第03步白板', 'Step 03 Board'))}
+      </section>
+
+      <!-- CHAPTER 04 -->
+      <section class="rep-section">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">04</span>${t('构思方案 · Crazy 8s / SCAMPER 与投票决策 (4-1)', 'Ideate · Crazy 8s, SCAMPER & Dot-Voting (4-1)')}</h2>
+          <span class="rep-sec-badge">${s4?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        <div class="rep-spotlight">
+          <div class="rep-spotlight-label">${t('🏆 胜出点子方案', '🏆 Winning Solution')}</div>
+          <p class="rep-spotlight-text">${esc(winnerIdea || '—')}</p>
+        </div>
+        <div class="rep-grid-2">
+          <div class="rep-card"><strong>${t('核心特点与使用流程', 'Core Features & Flow')}</strong><p>${esc(fieldVal(ws, 3, '核心特点') || fieldVal(ws, 3, '使用流程') || (s4?.ideas?.variants?.[0]?.detail) || '—')}</p></div>
+          <div class="rep-card"><strong>${t('预期测试目标', 'Target Test Goal')}</strong><p>${esc(fieldVal(ws, 3, '测试目标') || fieldVal(ws, 5, '测试目标') || '—')}</p></div>
+        </div>
+        ${
+          voteEntries.length
+            ? `<div class="rep-vote-list">
+                ${voteEntries
+                  .slice(0, 6)
+                  .map(
+                    ([idea, votes], idx) => `
+                  <div class="rep-vote-item ${idx === 0 ? 'winner' : ''}">
+                    <span>${idx === 0 ? '🏆 ' : '• '}${esc(idea)}</span>
+                    <span class="rep-vote-pill">${votes} ${t('票', 'votes')}</span>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${renderPhotosGrid(s4?.boardPhotos || [], t('第04步白板', 'Step 04 Board'))}
+      </section>
+
+      <!-- CHAPTER 05 -->
+      <section class="rep-section break-before">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">05</span>${t('制作原型 · 原型展示板与迭代画廊 (5-1)', 'Prototype · Prototype Board & Iteration Gallery (5-1)')}</h2>
+          <span class="rep-sec-badge">${s5?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        <div class="rep-grid-2">
+          <div class="rep-card"><strong>${t('原型用途', 'Prototype Purpose')}</strong><p>${esc(fieldVal(ws, 4, '原型用途') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('展示图与交互说明', 'Visual & Interaction Description')}</strong><p>${esc(fieldVal(ws, 4, '展示图说明') || '—')}</p></div>
+        </div>
+        ${
+          heroProtoImg
+            ? `<figure class="rep-proto-hero">
+                <img src="${heroProtoImg}" alt="${t('最终选定原型图', 'Selected Final Prototype')}" />
+                <div class="rep-proto-cap">
+                  <span><strong>${t('最终输出原型（卡片 5-1）', 'Final Output Prototype (Card 5-1)')}</strong></span>
+                  <span>${esc(heroProtoLabel)}</span>
+                </div>
+              </figure>`
+            : ''
+        }
+        ${
+          gallery.length > 1
+            ? `<div style="font-size:9pt;font-weight:600;color:#64615b;margin:8px 0 4px">${t(`原型多轮迭代记录（共 ${gallery.length} 版）`, `Prototype Iteration History (${gallery.length} versions)`)}</div>
+              <div class="rep-gallery-grid">
+                ${gallery
+                  .map((v) => {
+                    const isSel = selectedVer && v.id === selectedVer.id;
+                    return `<figure class="rep-gallery-item ${isSel ? 'selected' : ''}">
+                      <img src="${v.dataUrl}" alt="V${v.version}" />
+                      <figcaption><strong>V${v.version}${isSel ? t(' · 最终选用', ' · Final') : ''}</strong><br/>${esc(v.note || `${v.scenario || ''} · ${v.style || ''}`)}</figcaption>
+                    </figure>`;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${
+          s5?.storyboardPanels?.length
+            ? `<div class="rep-grid-3">
+                ${s5.storyboardPanels
+                  .slice(0, 9)
+                  .map(
+                    (p, idx) => `<div class="rep-card"><strong>${idx + 1}. ${esc(p.title)}</strong><p>${esc(p.desc)}</p></div>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${renderPhotosGrid(s5?.boardPhotos || [], t('第05步白板', 'Step 05 Board'))}
+      </section>
+
+      <!-- CHAPTER 06 -->
+      <section class="rep-section">
+        <div class="rep-sec-head">
+          <h2><span class="rep-sec-num">06</span>${t('测试与迭代 · 四象限反馈网格与行动计划 (6-1)', 'Test & Iterate · 4-Quadrant Feedback Grid & Roadmap (6-1)')}</h2>
+          <span class="rep-sec-badge">${s6?.confirmed ? t('✓ 已确认', '✓ Confirmed') : t('草稿', 'Draft')}</span>
+        </div>
+        ${
+          fieldVal(ws, 5, '测试目标') || fieldVal(ws, 5, '测试目的')
+            ? `<div class="rep-card" style="margin-bottom:10px"><strong>${t('本轮测试目标', 'Testing Goal')}</strong><p>${esc(fieldVal(ws, 5, '测试目标') || fieldVal(ws, 5, '测试目的'))}</p></div>`
+            : ''
+        }
+        <div class="rep-fg-grid">
+          <div class="rep-fg pos"><strong>＋ ${t('亮点与认可 (Worked Well)', 'Likes / Worked Well')}</strong><p>${esc(fgPos)}</p></div>
+          <div class="rep-fg neg"><strong>－ ${t('问题与槽点 (Needs Change)', 'Constructive Criticism')}</strong><p>${esc(fgNeg)}</p></div>
+          <div class="rep-fg q"><strong>？ ${t('新疑问 (Questions)', 'Questions Raised')}</strong><p>${esc(fgQ)}</p></div>
+          <div class="rep-fg idea"><strong>✦ ${t('新点子与改进 (New Ideas)', 'New Ideas & Improvements')}</strong><p>${esc(fgIdea)}</p></div>
+        </div>
+        ${renderPhotosGrid(s6?.boardPhotos || [], t('第06步白板', 'Step 06 Board'))}
+      </section>
+
+      <!-- AI EXECUTIVE SYNTHESIS & SUPPLEMENTAL FACTS -->
+      ${
+        aiMarkdownHtml || factsEntries.length
+          ? `<section class="rep-section break-before">
+              <div class="rep-sec-head">
+                <h2><span class="rep-sec-num">07</span>${t('综合阐述与完整项目总结正文', 'Executive Synthesis & Full Narrative Report')}</h2>
+                <span class="rep-sec-badge">${t('六章综合版', '6-Chapter Synthesis')}</span>
+              </div>
+              ${
+                factsEntries.length
+                  ? `<div class="rep-grid-2" style="margin-bottom:12px">
+                      ${factsEntries
+                        .map(([k, v]) => `<div class="rep-card"><strong>${esc(k)}</strong><p>${esc(v)}</p></div>`)
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+              ${aiMarkdownHtml ? `<div class="rep-narrative">${aiMarkdownHtml}</div>` : ''}
+            </section>`
+          : ''
+      }
+
+      <!-- APPENDIX: WHITEBOARD & DISCUSSION LOGS -->
+      ${
+        allActivityLogs.length
+          ? `<section class="rep-section">
+              <div class="rep-sec-head">
+                <h2><span class="rep-sec-num">📎</span>${t('附录 · 线下共创讨论纪要', 'Appendix · Offline Discussion Summaries')}</h2>
+                <span class="rep-sec-badge">${allActivityLogs.length} ${t('条纪要', 'logs')}</span>
+              </div>
+              <div class="rep-grid-2">
+                ${allActivityLogs
+                  .slice(0, 8)
+                  .map(
+                    ({ stepNum, log }) => `<div class="rep-card">
+                      <strong>${t(`第 0${stepNum} 步 · `, `Step 0${stepNum} · `)}${esc(log.title)}</strong>
+                      <p>${esc(log.summary || log.transcript).slice(0, 260)}</p>
+                    </div>`
+                  )
+                  .join('')}
+              </div>
+            </section>`
+          : ''
+      }
+
+      <footer class="rep-footer">
+        <span>${t('中国传媒大学 · 设计思维学院 · AIDT 七步工作坊', 'CUC School of Design Thinking · AIDT 7-Step Workshop')} · ${esc(teamLabel)}</span>
+        <span>Powered by WorkspaceX · ${dateStr}</span>
+      </footer>
+    </div>
+  `;
+}
+
+export function buildIllustratedReportPdfHtml(ws: Workshop): string {
+  const title = `${ws.title || 'AIDT'} · ${t('项目图文总结报告', 'Illustrated Project Summary Report')}`;
+  return `<!doctype html>
+<html lang="${isEn() ? 'en' : 'zh-CN'}">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(title)}</title>
+  <style>${REPORT_PDF_CSS}</style>
+</head>
+<body>
+  ${buildIllustratedReportBodyHtml(ws)}
+</body>
+</html>`;
+}

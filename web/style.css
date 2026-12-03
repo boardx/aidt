@@ -2987,3 +2987,14 @@ button.ghost:hover:not(:disabled) {
   border-radius: 12px;
   box-shadow: var(--shadow-md);
 }
+
+/* --- Illustrated PDF Report WYSIWYG Preview Frame --- */
+.report-pdf-preview-frame {
+  width: 100%;
+  height: calc(100vh - 230px);
+  min-height: 540px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
