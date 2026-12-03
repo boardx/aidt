@@ -2045,3 +2045,65 @@ button.ghost:hover:not(:disabled) {
   color: #a6a198;
   font-size: 13px;
 }
+
+/* --- Optimistic Chat Bubble & AI Typing Indicator --- */
+.bubble.is-optimistic {
+  animation: fadeSlideUp 0.18s var(--ease);
+}
+
+.ai-typing-turn {
+  animation: fadeSlideUp 0.2s var(--ease);
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+
+.typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.35;
+  animation: aidtDotPulse 1.2s infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.typing-dots em {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+
+@keyframes aidtDotPulse {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

@@ -138,6 +138,7 @@ let modelCatalog: ModelCatalogItem[] = [];
 let hardwareInfo: HardwareRecommendation | null = null;
 let onboardingFirstLaunch = false;
 let voiceInterimText = '';
+let pendingUserMessage: { stepIndex: number; text: string } | null = null;
 let facilitatorSpeechSpeed = 0.92;
 try {
   const savedSpeed = Number(localStorage.getItem('aidt_speech_speed_v1'));
@@ -1824,7 +1825,7 @@ function renderStage() {
           <div id="handoff-slot"></div>
           <div id="notes-slot"></div>
           <div id="guide-slot"></div>
-          ${busy ? '<div class="ai-thinking-bar">✦ 本地模型正在思考与生成结构化结果，请稍候…</div>' : ''}
+          ${busy && !pendingUserMessage ? `<div class="ai-thinking-bar">✦ ${t('本地模型正在思考与生成结构化结果，请稍候…', 'Local AI is generating structured results…')}</div>` : ''}
           <div class="actions confirmation" ${!stageCanConfirm(idx, st) ? 'hidden' : ''}>
             <button class="primary" id="btn-confirm-step" ${st.confirmed || busy ? 'disabled' : ''}>
               ${st.confirmed ? '✓ 本步已确认' : '确认本步成果'}
@@ -1941,7 +1942,7 @@ function renderStage() {
     handoffSlot.append(p);
   }
 
-  // 2. Chat history
+  // 2. Chat history (+ optimistic sent bubble & AI typing indicator when sending)
   const notesSlot = appEl.querySelector('#notes-slot') as HTMLElement;
   for (const n of st.notes) {
     const userP = document.createElement('p');
@@ -1953,12 +1954,33 @@ function renderStage() {
     aiDiv.className = 'turn';
     aiDiv.innerHTML = `
       <div class="turn-head">
-        <strong>AIDT · ${meta.title}</strong>
-        ${n.aiPowered ? '<span class="ai-badge">本地模型生成</span>' : ''}
+        <strong>AIDT · ${escapeHtml(stepTitle)}</strong>
+        ${n.aiPowered ? `<span class="ai-badge">${t('本地模型生成', 'Local AI')}</span>` : ''}
       </div>
       <p>${escapeHtml(n.reply)}</p>
     `;
     notesSlot.append(aiDiv);
+  }
+  if (pendingUserMessage && pendingUserMessage.stepIndex === idx) {
+    const optBubble = document.createElement('p');
+    optBubble.className = 'bubble is-optimistic';
+    optBubble.textContent = pendingUserMessage.text;
+    notesSlot.append(optBubble);
+
+    const typingDiv = document.createElement('div');
+    typingDiv.className = 'turn ai-typing-turn';
+    typingDiv.innerHTML = `
+      <div class="turn-head">
+        <span class="avatar">AI</span>
+        <strong>AIDT · ${escapeHtml(stepTitle)}</strong>
+        <span class="ai-badge">${t('正在思考…', 'Thinking…')}</span>
+      </div>
+      <div class="typing-dots">
+        <span></span><span></span><span></span>
+        <em>${t('消息已发送，本地模型正在理解并提取关键信息…', 'Sent — local AI is understanding your message…')}</em>
+      </div>
+    `;
+    notesSlot.append(typingDiv);
   }
 
   // 3. Step-specific interactive Skill cards
@@ -3004,7 +3026,7 @@ async function runStepAction(stepIndex: number, body: Record<string, unknown>, m
 async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) {
   if (!workshop || busy) return;
   if (dirtyCard) {
-    showToast('请先保存右侧模板修改', 'warn');
+    showToast(t('请先保存右侧模板修改', 'Please save edits on the artifact card first'), 'warn');
     return;
   }
   const msg = input.value.trim();
@@ -3012,10 +3034,14 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
     input.focus();
     return;
   }
-  composerDrafts[stepIndex] = input.value;
+  // Optimistic UI: clear composer immediately and render the sent user bubble + AI loading indicator
+  input.value = '';
+  composerDrafts[stepIndex] = '';
+  pendingUserMessage = { stepIndex, text: msg };
   busy = true;
   renderTopbar();
   render();
+  let succeeded = false;
   try {
     const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
       `/api/workshops/${workshop.id}/steps/${stepIndex}/message`,
@@ -3025,11 +3051,7 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
       }
     );
     workshop = res.workshop;
-    composerDrafts[stepIndex] = '';
-    const liveInput = document.getElementById('chat-input') as HTMLTextAreaElement | null;
-    if (liveInput && Number(liveInput.dataset.step) === stepIndex) {
-      liveInput.value = '';
-    }
+    succeeded = true;
     if (res.generateDiscoveryCard) {
       await syncMaterializedArtifacts(1, [2]);
     }
@@ -3040,11 +3062,18 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
       maybeAutoTriggerTimerFromReply(stepIndex, res.reply);
     }
   } catch (err) {
+    // Restore unsent text into composer so user never loses pasted/typed content on error
+    composerDrafts[stepIndex] = msg;
     showToast((err as Error).message, 'error');
   } finally {
+    pendingUserMessage = null;
     busy = false;
     renderTopbar();
     render();
+    if (succeeded && page === stepIndex) {
+      const nextInput = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+      nextInput?.focus();
+    }
   }
 }
 
@@ -3197,7 +3226,7 @@ function renderReportPage() {
               <button id="btn-gen-fast" ${busy ? 'disabled' : ''}>快速结构化拼装</button>
             </div>
           </div>
-          ${busy ? '<div class="ai-thinking-bar">✦ 本地模型正在思考与生成结构化结果，请稍候…</div>' : ''}
+          ${busy && !pendingUserMessage ? `<div class="ai-thinking-bar">✦ ${t('本地模型正在思考与生成结构化结果，请稍候…', 'Local AI is generating structured results…')}</div>` : ''}
         </div>
       </section>
       <section class="panel artifact-panel">
