@@ -1351,6 +1351,8 @@ fn mime_for(path: &std::path::Path) -> &'static str {
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "mp3" => "audio/mpeg",
         _ => "application/octet-stream",
     }
 }
