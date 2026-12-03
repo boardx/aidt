@@ -1,0 +1,100 @@
+name: Build Windows x64 Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "windows/**"
+      - "rust-server/**"
+      - "web/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Build frontend
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust server (release)
+        shell: pwsh
+        working-directory: rust-server
+        run: cargo build --release
+
+      - name: Build Windows installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $iscc = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $iscc = $defaultPath
+            }
+          }
+          & $iscc windows/aidt-installer.iss
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = "output\aidt-windows\AIDT-Setup-2.0.0-x64.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Installer not found at $exe"
+          }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  AIDT-Setup-2.0.0-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          Get-Content "$exe.sha256"
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aidt-windows-installer
+          path: |
+            output/aidt-windows/AIDT-Setup-2.0.0-x64.exe
+            output/aidt-windows/AIDT-Setup-2.0.0-x64.exe.sha256
+          if-no-files-found: error
+
+      - name: Attach installer to GitHub Release v2.0.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = @(
+            "output/aidt-windows/AIDT-Setup-2.0.0-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.0.0-x64.exe.sha256"
+          )
+          gh release view v2.0.0 *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload v2.0.0 @files --clobber
+          } else {
+            gh release create v2.0.0 @files --title "AIDT 七步工作坊 v2.0.0" --notes "AIDT 七步工作坊 v2.0.0 桌面安装包"
+          }
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }

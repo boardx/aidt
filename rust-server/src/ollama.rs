@@ -1,12 +1,15 @@
 use reqwest::Client;
 use serde_json::{json, Value};
-use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
 static MANAGED_OLLAMA: Mutex<Option<(u16, Child)>> = Mutex::new(None);
 
+#[cfg(not(target_os = "windows"))]
 const OLLAMA_PATHS: &[&str] = &[
     "/Applications/Ollama.app/Contents/Resources/ollama",
     "/opt/homebrew/bin/ollama",
@@ -23,8 +26,35 @@ fn loopback_client(timeout_secs: u64) -> Client {
         .unwrap_or_else(|_| Client::new())
 }
 
-pub fn find_ollama_binary() -> Option<&'static str> {
-    OLLAMA_PATHS.iter().copied().find(|p| Path::new(p).is_file())
+pub fn find_ollama_binary() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let candidate = PathBuf::from(local_app_data)
+                .join("Programs")
+                .join("Ollama")
+                .join("ollama.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(path_os) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_os) {
+                let candidate = dir.join("ollama.exe");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        OLLAMA_PATHS
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+    }
 }
 
 pub async fn list_local_models(port: u16) -> Result<Vec<Value>, String> {
@@ -137,14 +167,20 @@ pub async fn start_local_engine(port: u16) -> Result<Value, String> {
             }
         }
         if guard.is_none() {
-            let child = Command::new(bin)
-                .arg("serve")
+            let mut cmd = Command::new(&bin);
+            cmd.arg("serve")
                 .env("OLLAMA_HOST", format!("127.0.0.1:{port}"))
                 .env("OLLAMA_NO_CLOUD", "1")
                 .env("OLLAMA_NOPRUNE", "1")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let child = cmd
                 .spawn()
                 .map_err(|e| format!("启动 Ollama 失败：{e}"))?;
             *guard = Some((port, child));

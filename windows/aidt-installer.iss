@@ -1,0 +1,52 @@
+﻿#define MyAppName "AIDT 七步工作坊"
+#define MyAppVersion "2.0.0"
+#define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
+#define MyAppExeName "AIDT.vbs"
+
+[Setup]
+AppId={{8E7C4A2B-6F1D-4E93-B2C5-1D9A7E6F3C01}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={autopf}\AIDT
+DefaultGroupName={#MyAppName}
+AllowNoIcons=yes
+OutputDir=..\output\aidt-windows
+OutputBaseFilename=AIDT-Setup-2.0.0-x64
+SetupIconFile=..\public\assets\logo-icon.ico
+UninstallDisplayIcon={app}\public\assets\logo-icon.ico
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+DisableProgramGroupPage=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\voice\*"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\image-engine\*"; DestDir: "{app}\image-engine"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM aidt-server.exe"; Flags: runhidden; RunOnceId: "StopAidtServer"

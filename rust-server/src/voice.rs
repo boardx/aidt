@@ -66,10 +66,13 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
     }
 
     let kokoro_ready = find_kokoro_runtime(root_dir).is_some();
-    let has_say = Path::new("/usr/bin/say").is_file();
+    #[cfg(target_os = "windows")]
+    let has_native_tts = true;
+    #[cfg(not(target_os = "windows"))]
+    let has_native_tts = Path::new("/usr/bin/say").is_file();
     json!({
         "ok": false,
-        "mode": if kokoro_ready { "kokoro-v1.1-zh" } else if has_say { "fallback-local-speech" } else { "browser-speech" },
+        "mode": if kokoro_ready { "kokoro-v1.1-zh" } else if has_native_tts { "fallback-local-speech" } else { "browser-speech" },
         "port": port,
         "model": if kokoro_ready { "Kokoro v1.1-zh (开源神经中文语音 · 音色 zf_001)" } else { MODEL_LABEL },
         "duplex": false,
@@ -196,29 +199,56 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         let _ = fs::remove_file(&tmp_wav);
     }
 
-    // Fallback to macOS /usr/bin/say
-    if !Path::new("/usr/bin/say").is_file() {
-        return Err("缺少 Kokoro 语音运行时与本机 say 语音合成".to_string());
-    }
-    let status = Command::new("/usr/bin/say")
-        .args(["-v", "Tingting", "-o"])
-        .arg(&tmp_wav)
-        .args(["--data-format=LEI16@22050", &clean])
-        .status()
-        .or_else(|_| {
-            Command::new("/usr/bin/say")
-                .arg("-o")
-                .arg(&tmp_wav)
-                .args(["--data-format=LEI16@22050", &clean])
-                .status()
-        })
-        .map_err(|e| format!("本机语音合成失败：{e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let safe_wav = tmp_wav.to_string_lossy().replace('\'', "''");
+        let safe_text = clean.replace('\'', "''");
+        let ps_script = format!(
+            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('{safe_wav}'); $s.Speak('{safe_text}'); $s.Dispose()"
+        );
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("本机语音合成失败：{e}"))?;
 
-    if !status.success() {
+        if !status.success() {
+            let _ = fs::remove_file(&tmp_wav);
+            return Err("本机语音合成返回错误".to_string());
+        }
+        let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp_wav);
-        return Err("本机语音合成返回错误".to_string());
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     }
-    let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&tmp_wav);
-    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Fallback to macOS /usr/bin/say
+        if !Path::new("/usr/bin/say").is_file() {
+            return Err("缺少 Kokoro 语音运行时与本机 say 语音合成".to_string());
+        }
+        let status = Command::new("/usr/bin/say")
+            .args(["-v", "Tingting", "-o"])
+            .arg(&tmp_wav)
+            .args(["--data-format=LEI16@22050", &clean])
+            .status()
+            .or_else(|_| {
+                Command::new("/usr/bin/say")
+                    .arg("-o")
+                    .arg(&tmp_wav)
+                    .args(["--data-format=LEI16@22050", &clean])
+                    .status()
+            })
+            .map_err(|e| format!("本机语音合成失败：{e}"))?;
+
+        if !status.success() {
+            let _ = fs::remove_file(&tmp_wav);
+            return Err("本机语音合成返回错误".to_string());
+        }
+        let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&tmp_wav);
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
 }
