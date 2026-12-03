@@ -145,105 +145,97 @@ pub async fn generate_prototype_image(
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
-    let scenario_cue = match scenario {
-        "app" => "mobile smartphone app UI screens, clean modern mobile interface mockup",
-        "web" => "desktop web application dashboard UI interface mockup, crisp layout",
-        "service" => "offline service experience blueprint and physical space scene, people interacting warmly",
-        "video" => "cinematic short film storyboard frames, expressive camera angles and lighting",
-        "product" => "industrial physical product hardware design prototype on clean studio table",
-        "event" => "interactive community workshop installation and participatory pop-up space",
-        _ => match prototype_type {
-            1 => "industrial product and service concept prototype",
-            2 => "3x3 grid comic storyboard illustration, 9 square panels",
-            _ => "clean modern UI interface mockup",
-        },
+    let _ = prototype_type;
+    let scenario_subject = match scenario {
+        "app" => "mobile app screens showing cards, map pin, profile avatars, action buttons",
+        "web" => "web dashboard interface with sidebar navigation, clean data cards, matching list, colorful status tags",
+        "service" => "welcoming community service space with interactive kiosk, wayfinding board, people collaborating",
+        "video" => "sequential human-centered story scenes showing a user discovering and enjoying the solution",
+        "product" => "ergonomic smart physical device with tactile controls and clean minimal form",
+        "event" => "bright interactive pop-up workshop booth with colorful sticky-note wall and smiling participants",
+        _ => "clean design thinking prototype layout",
     };
 
-    let (style_cue, width, height) = match style {
+    let (style_prefix, style_negative, width, height) = match style {
         "wireframe" => (
-            "hand-drawn marker and pencil UI wireframe sketch on crisp white design paper, clean lines, minimal shading, no readable text",
+            "flat 2D top-down UX wireframe sketch on bright white paper, crisp black fineliner ink drawing, neat UI layout boxes, clean icons, subtle warm highlighter accents, bright even daylight",
+            "dark background, black background, 3d render, monitor, laptop, desk, hand, mouse, gloomy, vignette, blurry, messy, photo, watermark",
             768,
             512,
         ),
         "modern-ui" => (
-            "ultra-clean modern minimalist product UI high-fidelity mockup, soft neutral background, refined typography shapes, Apple and Linear design aesthetic, no garbled text",
+            "flat 2D UI UX interface design screenshot, full-bleed bright white light-mode screen, Dribbble Behance featured SaaS web and app design, crisp rounded white cards, vibrant indigo and warm coral accent buttons, clean vector charts and avatars, ultra bright clean layout",
+            "3d render, computer monitor, screen bezel, laptop, desk, table, hand, mouse, keyboard, dark mode, dark background, black theme, gloomy, vignette, shadow, moody lighting, photograph, blurry, low contrast, watermark",
             768,
             512,
         ),
         "industrial" => (
-            "studio industrial product design 3D render, matte materials, soft global illumination, clean minimal backdrop, architectural quality",
+            "bright high-key white seamless studio product photography, Dieter Rams minimalist industrial design, matte warm white and brushed aluminum materials, subtle coral accent button, soft studio softbox lighting, crisp clean silhouette",
+            "dark background, black background, gloomy, cluttered room, blurry, low quality, distorted, watermark, text",
             768,
             512,
         ),
         "storyboard" => (
-            "warm cinematic storyboard illustration, sequential visual storytelling frames, expressive lighting, clean composition, NO text, NO subtitles",
+            "clean 2x2 storyboard panels on bright white page, warm modern editorial animation illustration, friendly characters using the product in bright daylight, vibrant clean colors, crisp ink outlines",
+            "dark, gloomy, horror, text, letters, speech bubbles, subtitles, blurry, deformed, watermark",
             768,
             768,
         ),
         "illustration" => (
-            "warm editorial hand-drawn concept illustration, gouache and ink accents, inviting human-centered design mood, clean background",
+            "bright modern editorial concept illustration, Notion and Airbnb illustration style, warm sunlit pastel palette, friendly diverse people collaborating, clean white background, crisp flat vector and gouache texture",
+            "dark background, black background, 3d render, gloomy, moody, blurry, distorted faces, watermark, text",
             768,
             512,
         ),
         "photorealistic" => (
-            "authentic documentary lifestyle photography, natural daylight, real people interacting naturally in a bright contemporary space, shallow depth of field",
+            "bright natural daylight documentary lifestyle photography, airy sunlit modern campus or community space, smiling people naturally interacting together, clean Fujifilm colors, sharp focus, high brightness",
+            "dark, gloomy, night, neon, moody shadow, blurry, deformed hands, ugly, watermark, text",
             768,
             512,
         ),
-        _ => match prototype_type {
-            1 => (
-                "isometric architectural and industrial product concept illustration, bright studio lighting, clean diagram, no text",
-                768,
-                512,
-            ),
-            2 => (
-                "3x3 grid comic storyboard illustration, 9 square panels, warm modern animation illustration style, NO text, NO subtitles, NO speech bubbles",
-                768,
-                768,
-            ),
-            _ => (
-                "clean modern UI dashboard wireframe mockup, flat vector interface design, crisp minimal layout, soft neutral background, high readability",
-                768,
-                512,
-            ),
-        },
+        _ => (
+            "flat 2D UI UX interface design screenshot, bright white light-mode screen, Dribbble featured clean layout, crisp cards and colorful accent buttons, flat vector design",
+            "3d render, monitor, desk, hand, dark background, gloomy, vignette, blurry, watermark",
+            768,
+            512,
+        ),
     };
 
-    let fallback_prompt = format!(
-        "{scenario_cue}, {style_cue}, human-centered design thinking prototype concept"
-    );
-
-    let english_prompt = if !ollama_model.trim().is_empty() {
+    // Ask local LLM ONLY to translate the user's specific content/iteration into 10-16 crisp English visual keywords (never overriding our locked style/lighting!)
+    let subject_tags = if !ollama_model.trim().is_empty() {
         let user_msg = format!(
-            "Convert this design-thinking prototype brief into ONE concise English Stable Diffusion 1.5 prompt (max 55 words, comma-separated visual tags, no Chinese, no markdown):\nScenario: {scenario_cue}\nVisual style: {style_cue}\nCore idea: {idea}\nPrototype purpose: {purpose}\nVisual details: {description}\nLatest user iteration request: {iteration_note}"
+            "Extract ONLY 10 to 16 concise English visual keywords (comma-separated nouns/visual elements, NO style words, NO monitor/desk words, NO Chinese, NO explanations) describing what should appear visually in this design prototype:\nIdea: {idea}\nPurpose: {purpose}\nDetails: {description}\nUser tweak: {iteration_note}"
         );
         ollama::generate_text(
             ollama_model,
             ollama_port,
-            "You output only a single concise English Stable Diffusion 1.5 prompt with rich visual details and no explanations.",
+            "Output ONLY comma-separated English visual content keywords (max 18 words). No sentences, no quotes, no markdown.",
             &user_msg,
             None,
-            0.35,
-            130,
+            0.25,
+            60,
         )
         .await
         .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_prompt)
+        .map(|s| s.trim().trim_matches('"').replace('\n', ", "))
+        .filter(|s| !s.is_empty() && s.len() < 220)
+        .unwrap_or_else(|| scenario_subject.to_string())
     } else {
-        fallback_prompt
+        scenario_subject.to_string()
     };
+
+    let english_prompt = format!("{style_prefix}, {scenario_subject}, {subject_tags}");
 
     let client = loopback_client(120);
     let res = client
         .post(format!("http://127.0.0.1:{port}/api/generate"))
         .json(&json!({
             "prompt": english_prompt,
-            "negative_prompt": "blurry, low quality, distorted, watermark, ugly, text, letters, subtitle",
+            "negative_prompt": style_negative,
             "width": width,
             "height": height,
-            "steps": steps.clamp(4, 8),
-            "guidance_scale": 1.5
+            "steps": steps.clamp(6, 8),
+            "guidance_scale": 2.0
         }))
         .send()
         .await
