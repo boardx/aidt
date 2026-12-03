@@ -132,6 +132,35 @@ pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, Str
     ))
 }
 
+#[derive(Debug, Clone)]
+pub struct SdParams {
+    pub steps: i64,
+    pub guidance_scale: f64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub seed: Option<i64>,
+    pub prompt_prefix: String,
+    pub negative_prompt: String,
+}
+
+impl Default for SdParams {
+    fn default() -> Self {
+        Self {
+            steps: 6,
+            guidance_scale: 2.0,
+            width: None,
+            height: None,
+            seed: None,
+            prompt_prefix: String::new(),
+            negative_prompt: String::new(),
+        }
+    }
+}
+
+fn clamp_dim(v: i64) -> i64 {
+    (v.clamp(256, 1024) / 8) * 8
+}
+
 pub async fn generate_prototype_image(
     port: u16,
     prototype_type: i64,
@@ -141,7 +170,7 @@ pub async fn generate_prototype_image(
     scenario: &str,
     style: &str,
     iteration_note: &str,
-    steps: i64,
+    sd_params: &SdParams,
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
@@ -225,19 +254,42 @@ pub async fn generate_prototype_image(
         scenario_subject.to_string()
     };
 
-    let english_prompt = format!("{style_prefix}, {scenario_subject}, {subject_tags}");
+    let prefix_clean = sd_params.prompt_prefix.trim();
+    let english_prompt = if prefix_clean.is_empty() {
+        format!("{style_prefix}, {scenario_subject}, {subject_tags}")
+    } else {
+        format!("{prefix_clean}, {style_prefix}, {scenario_subject}, {subject_tags}")
+    };
+
+    let neg_extra = sd_params.negative_prompt.trim();
+    let negative_prompt = if neg_extra.is_empty() {
+        style_negative.to_string()
+    } else {
+        format!("{style_negative}, {neg_extra}")
+    };
+
+    let eff_width = clamp_dim(sd_params.width.unwrap_or(width));
+    let eff_height = clamp_dim(sd_params.height.unwrap_or(height));
+    let eff_steps = sd_params.steps.clamp(4, 12);
+    let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
+    let eff_seed = sd_params.seed.filter(|&s| s >= 0);
+
+    let mut payload = json!({
+        "prompt": english_prompt,
+        "negative_prompt": negative_prompt,
+        "width": eff_width,
+        "height": eff_height,
+        "steps": eff_steps,
+        "guidance_scale": eff_guidance
+    });
+    if let Some(seed) = eff_seed {
+        payload["seed"] = json!(seed);
+    }
 
     let client = loopback_client(120);
     let res = client
         .post(format!("http://127.0.0.1:{port}/api/generate"))
-        .json(&json!({
-            "prompt": english_prompt,
-            "negative_prompt": style_negative,
-            "width": width,
-            "height": height,
-            "steps": steps.clamp(6, 8),
-            "guidance_scale": 2.0
-        }))
+        .json(&payload)
         .send()
         .await
         .map_err(|_| format!("未检测到 127.0.0.1:{port} 上的 SD 1.5 + LCM 本地图片引擎，请先在右上角「本地引擎」或「模型管理」中启动。"))?;
@@ -258,6 +310,13 @@ pub async fn generate_prototype_image(
         "dataUrl": format!("data:{mime};base64,{b64}"),
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),
-        "model": body.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM")
+        "model": body.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
+        "params": {
+            "width": eff_width,
+            "height": eff_height,
+            "steps": eff_steps,
+            "guidanceScale": eff_guidance,
+            "seed": eff_seed
+        }
     }))
 }

@@ -130,3 +130,131 @@ export const ACTIVITY_SPEC_EN: Array<{
     photoPrompt: 'Upload a photo of your 4-quadrant Feedback Grid whiteboard.',
   },
 ];
+
+export const FIELD_LABELS_EN: Record<string, string> = {
+  // Step 1: Problem Framing
+  目标用户: 'Target User',
+  具体场景: 'Specific Context',
+  遇到的问题: 'Core Problem',
+  核心问题: 'Core Problem',
+  本轮命题: 'Chosen Proposition',
+  为什么值得研究: 'Why It Matters',
+  仍需了解什么: 'Still Need to Learn',
+  // Step 2: Empathize
+  访谈对象: 'Interviewee',
+  想了解什么: 'Interview Goal',
+  访谈目的: 'Interview Goal',
+  主要问题: 'Core Questions',
+  扩展问题: 'Follow-up Questions',
+  一句原话: 'Key User Quote',
+  用户原话: 'Key User Quote',
+  学生选出的一句原话: 'Selected User Quote',
+  当时情境: 'What Happened',
+  当时发生了什么: 'What Happened',
+  观察到的行为: 'Observed Behavior',
+  主要行为: 'Key Behaviors',
+  核心痛点: 'Core Pain Points',
+  现场照片或情境图: 'Field Photo or Context Sketch',
+  // Step 3: Synthesize & Define
+  画像名称: 'Persona Name',
+  人物姓名与背景: 'Persona Name & Background',
+  核心需求: 'Core Needs',
+  核心阻碍: 'Core Obstacles',
+  主要障碍: 'Main Obstacles',
+  期望结果: 'Desired Outcome',
+  HMW问题: 'HMW Question',
+  'HMW 问题': 'HMW Question',
+  姓名: 'Name',
+  性别: 'Gender',
+  年龄: 'Age',
+  职位: 'Role / Occupation',
+  行业: 'Industry',
+  区域: 'Region',
+  教育水平: 'Education',
+  家庭情况: 'Family',
+  收入水平: 'Income',
+  用户描述: 'User Bio',
+  目标和需求: 'Goals & Needs',
+  行为与偏好: 'Behaviors & Preferences',
+  痛点和挑战: 'Pains & Challenges',
+  动机: 'Motivations',
+  影响因素: 'Influences',
+  '目标用户 / 对象': 'Target User',
+  '具体场景 / 关键时刻': 'Specific Context / Key Moment',
+  '核心痛点 / 阻碍': 'Core Pain / Obstacle',
+  '期望结果 / 创造价值': 'Desired Outcome / Value',
+  // Step 4: Ideate
+  一句话点子: 'One-Line Idea',
+  核心特点: 'Key Features',
+  使用过程: 'User Flow',
+  用户会怎样使用: 'How Users Will Use It',
+  '如何回应本轮 HMW': 'How It Answers HMW',
+  最想验证什么: 'Key Hypothesis to Test',
+  贴纸照片或草图: 'Sticky-Note Photo or Sketch',
+  // Step 5: Prototype
+  原型用途: 'Prototype Purpose',
+  展示图说明: 'Visual Explanation',
+  // Step 6: Test & Iterate
+  测试目标: 'Testing Goal',
+  测试目的: 'Testing Goal',
+  本轮唯一测试目标: 'Single Testing Goal for This Round',
+  使用的原型版本: 'Prototype Version Used',
+  要请参与者做什么: 'Tasks for Participants',
+  要问的问题: 'Questions to Ask',
+  现场观察重点: 'Key Observation Focus',
+  现场反馈: 'Live Feedback',
+  测试反馈: 'Test Feedback',
+  本轮改进: 'Key Improvements',
+  改进要点: 'Key Improvements',
+  '＋ 有效的地方': '+ What Worked',
+  '− 不顺的地方': '− What Struggled',
+  '？ 疑问': '? Questions',
+  '✦ 新点子': '✦ New Ideas',
+  测试发现与证据: 'Test Findings & Evidence',
+  当前要改进的列表: 'Priority Improvements List',
+};
+
+export function tField(zhKey: string): string {
+  if (!isEn()) return zhKey;
+  return FIELD_LABELS_EN[zhKey] || zhKey;
+}
+
+export const ARTIFACT_TITLES_EN: Record<string, string> = {
+  问题方向卡: 'Problem Direction Card',
+  问题定义卡: 'Problem Definition Card',
+  访谈提纲: 'Interview Guide',
+  访谈指南: 'Interview Guide',
+  人物发现卡: 'Participant Discovery Card',
+  用户画像卡: 'User Persona Card',
+  人物画像卡: 'User Persona Card',
+  'HMW 问题定义卡': 'HMW Question Card',
+  HMW问题卡: 'HMW Question Card',
+  点子描述单: 'Idea Concept Card',
+  疯狂八分钟与点子方案卡: 'Crazy 8s & Idea Concept Card',
+  原型展示板: 'Prototype Board',
+  测试问题清单: 'Test Checklist',
+  四格反馈表: 'Feedback Capture Grid',
+  迭代记录卡: 'Iteration Record Card',
+  测试反馈与迭代卡: 'Test Feedback & Iteration Card',
+  项目总结海报: 'Project Summary Poster',
+};
+
+export function tArtifactTitle(zhTitle: string): string {
+  if (!isEn()) return zhTitle;
+  return ARTIFACT_TITLES_EN[zhTitle] || zhTitle;
+}
+
+export const SCAMPER_METHODS_EN: Record<string, string> = {
+  'S · 替换': 'S · Substitute',
+  'C · 组合': 'C · Combine',
+  'A · 借鉴': 'A · Adapt',
+  'M · 调整': 'M · Modify',
+  'P · 转作他用': 'P · Put to Another Use',
+  'E · 去除': 'E · Eliminate',
+  'R · 反转或重排': 'R · Reverse / Rearrange',
+};
+
+export function tScamper(zhMethod: string): string {
+  if (!isEn()) return zhMethod;
+  return SCAMPER_METHODS_EN[zhMethod] || zhMethod;
+}

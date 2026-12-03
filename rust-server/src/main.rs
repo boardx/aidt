@@ -464,7 +464,49 @@ async fn api_step4_generate_image(
         .unwrap_or("")
         .trim()
         .to_string();
-    let steps = body.get("steps").and_then(|v| v.as_i64()).unwrap_or(6);
+    let sd_obj = body.get("sdParams");
+    let steps = sd_obj
+        .and_then(|p| p.get("steps"))
+        .and_then(|v| v.as_i64())
+        .or_else(|| body.get("steps").and_then(|v| v.as_i64()))
+        .unwrap_or(6);
+    let guidance_scale = sd_obj
+        .and_then(|p| p.get("guidanceScale"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(2.0);
+    let width = sd_obj
+        .and_then(|p| p.get("width"))
+        .and_then(|v| v.as_i64())
+        .filter(|&w| w > 0);
+    let height = sd_obj
+        .and_then(|p| p.get("height"))
+        .and_then(|v| v.as_i64())
+        .filter(|&h| h > 0);
+    let seed = sd_obj
+        .and_then(|p| p.get("seed"))
+        .and_then(|v| v.as_i64())
+        .filter(|&s| s >= 0);
+    let prompt_prefix = sd_obj
+        .and_then(|p| p.get("promptPrefix"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let negative_prompt = sd_obj
+        .and_then(|p| p.get("negativePrompt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let sd_params = image::SdParams {
+        steps,
+        guidance_scale,
+        width,
+        height,
+        seed,
+        prompt_prefix,
+        negative_prompt,
+    };
     let (model, port) = extract_engine(&body, &ws);
     if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
         ws["engine"]["lang"] = json!(lang);
@@ -484,7 +526,7 @@ async fn api_step4_generate_image(
         &scenario,
         &style,
         &iteration_note,
-        steps,
+        &sd_params,
         &model,
         port,
     )
@@ -553,7 +595,8 @@ async fn api_step4_generate_image(
                 "englishPrompt": res.get("englishPrompt"),
                 "elapsedMs": elapsed,
                 "version": next_ver,
-                "model": res.get("model")
+                "model": res.get("model"),
+                "params": res.get("params")
             }))
             .into_response()
         }

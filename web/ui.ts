@@ -2,6 +2,7 @@
  * Non-blocking Toast notifications and accessible Modal dialogs
  * replacing jarring native browser alert() / confirm() / prompt().
  */
+import { t } from './i18n';
 
 function ensureToastStack(): HTMLElement {
   let stack = document.getElementById('aidt-toast-stack');
@@ -36,7 +37,7 @@ export function showToast(
 export function showConfirmDialog(
   title: string,
   message: string,
-  confirmLabel = '确定',
+  confirmLabel = t('确定', 'Confirm'),
   danger = false
 ): Promise<boolean> {
   return new Promise((resolve) => {
@@ -47,7 +48,7 @@ export function showConfirmDialog(
         <h3></h3>
         <p></p>
         <div class="modal-actions">
-          <button type="button" data-cancel>取消</button>
+          <button type="button" data-cancel>${t('取消', 'Cancel')}</button>
           <button type="button" data-ok class="${danger ? 'accent' : 'primary'}"></button>
         </div>
       </div>
@@ -91,8 +92,8 @@ export function showPromptDialog(
         <p></p>
         <input type="text" class="modal-input" />
         <div class="modal-actions">
-          <button type="button" data-cancel>取消</button>
-          <button type="button" data-ok class="primary">确定</button>
+          <button type="button" data-cancel>${t('取消', 'Cancel')}</button>
+          <button type="button" data-ok class="primary">${t('确定', 'Confirm')}</button>
         </div>
       </div>
     `;

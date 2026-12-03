@@ -33,7 +33,7 @@ DEFAULT_PORT = 8090
 DEFAULT_LCM_MODEL = "SimianLuo/LCM_Dreamshaper_v7"
 DEFAULT_STEPS = 6
 MIN_STEPS = 4
-MAX_STEPS = 8
+MAX_STEPS = 12
 DEFAULT_WIDTH = 768
 DEFAULT_HEIGHT = 512
 DEFAULT_GUIDANCE_SCALE = 1.5
@@ -95,7 +95,7 @@ def _parse_guidance(value: Any) -> float:
         v = float(value)
     except (TypeError, ValueError):
         v = DEFAULT_GUIDANCE_SCALE
-    return max(0.0, min(4.0, v))
+    return max(0.0, min(8.0, v))
 
 
 class SD15LCMRuntime:

@@ -148,3 +148,12 @@ export interface ImageEngineStatus {
   device: string;
   message: string;
 }
+
+export interface SdParams {
+  steps: number;
+  guidanceScale: number;
+  sizePreset: 'auto' | '768x512' | '512x768' | '768x768' | '512x512';
+  seed: number | null;
+  promptPrefix: string;
+  negativePrompt: string;
+}

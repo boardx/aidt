@@ -1,4 +1,4 @@
-import { getSpeechLocale } from './i18n';
+import { getSpeechLocale, t } from './i18n';
 
 export interface VoiceStatus {
   ok: boolean;
@@ -269,7 +269,12 @@ export class FacilitatorVoiceController {
               });
           }
         } else if (ev.type === 'error') {
-          const msg = ev.message || '原生语音识别启动失败，请检查系统麦克风与语音识别权限。';
+          const msg =
+            ev.message ||
+            t(
+              '原生语音识别启动失败，请检查系统麦克风与语音识别权限。',
+              'Native speech recognition failed to start. Please check microphone and speech recognition permissions.'
+            );
           this.stop();
           this.callbacks.onError(msg);
         }
@@ -280,7 +285,9 @@ export class FacilitatorVoiceController {
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      this.callbacks.onError('当前浏览器不支持麦克风权限，请继续使用文字输入。');
+      this.callbacks.onError(
+        t('当前浏览器不支持麦克风权限，请继续使用文字输入。', 'This browser does not support microphone access. Please continue using text input.')
+      );
       return;
     }
 
@@ -375,7 +382,12 @@ export class FacilitatorVoiceController {
         const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SR) {
           this.stop();
-          this.callbacks.onError('当前浏览器不支持网页语音识别，请使用 AIDT 桌面客户端、Chrome/Edge，或启动本地 MiniCPM-o 4.5 全双工服务。');
+          this.callbacks.onError(
+            t(
+              '当前浏览器不支持网页语音识别，请使用 AIDT 桌面客户端、Chrome/Edge，或启动本地 MiniCPM-o 4.5 全双工服务。',
+              'Web Speech Recognition is not supported in this browser. Please use the AIDT Desktop app, Chrome/Edge, or start the local MiniCPM-o 4.5 full-duplex service.'
+            )
+          );
           return;
         }
         const rec = new SR();
@@ -415,9 +427,19 @@ export class FacilitatorVoiceController {
           if (code === 'no-speech' || code === 'aborted') return;
           if (code === 'not-allowed' || code === 'service-not-allowed') {
             this.stop();
-            this.callbacks.onError('浏览器未授予语音识别权限，请检查麦克风权限或使用 AIDT 桌面客户端。');
+            this.callbacks.onError(
+              t(
+                '浏览器未授予语音识别权限，请检查麦克风权限或使用 AIDT 桌面客户端。',
+                'Speech recognition permission was denied. Please check microphone permissions or use the AIDT Desktop app.'
+              )
+            );
           } else if (code === 'network') {
-            this.callbacks.onError('浏览器在线语音识别网络异常，建议启动本地 MiniCPM-o 4.5 全双工语音服务或检查网络。');
+            this.callbacks.onError(
+              t(
+                '浏览器在线语音识别网络异常，建议启动本地 MiniCPM-o 4.5 全双工语音服务或检查网络。',
+                'Online speech recognition network error. Try starting the local MiniCPM-o 4.5 full-duplex voice service or checking your connection.'
+              )
+            );
           }
         };
         rec.onend = () => {
@@ -432,7 +454,7 @@ export class FacilitatorVoiceController {
       }
     } catch (err) {
       this.stop();
-      this.callbacks.onError((err as Error).message || '无法开启麦克风');
+      this.callbacks.onError((err as Error).message || t('无法开启麦克风', 'Unable to access microphone'));
     }
   }
 

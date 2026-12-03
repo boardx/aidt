@@ -81,7 +81,7 @@ export function detectTimerRequestFromText(text: string): { minutes: number; dur
 export async function compressImageFileToDataUrl(file: File, maxDim = 1600): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('无法读取所选图片文件'));
+    reader.onerror = () => reject(new Error(t('无法读取所选图片文件', 'Unable to read the selected image file')));
     reader.onload = () => {
       const src = String(reader.result || '');
       const img = new Image();
@@ -270,9 +270,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const footHintEl = overlay.querySelector('#act-foot-hint') as HTMLElement;
 
   const renderPhotos = () => {
-    photoCountEl.textContent = `已上传 ${photos.length} 张`;
+    photoCountEl.textContent = t(`已上传 ${photos.length} 张`, `${photos.length} uploaded`);
     if (!photos.length) {
-      photoGridEl.innerHTML = `<div class="activity-photo-empty">暂未上传照片 · 讨论结束后记得拍下白板与便利贴哦</div>`;
+      photoGridEl.innerHTML = `<div class="activity-photo-empty">${t('暂未上传照片 · 讨论结束后记得拍下白板与便利贴哦', 'No photos yet · Remember to snap your whiteboard & sticky notes when done')}</div>`;
       return;
     }
     photoGridEl.innerHTML = photos
@@ -314,13 +314,13 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     if (!force && text === lastSavedText) return;
     if (savingNow) return;
     savingNow = true;
-    saveStatusEl.textContent = '正在实时保存…';
+    saveStatusEl.textContent = t('正在实时保存…', 'Saving…');
     try {
       await opts.onSaveTranscript(text);
       lastSavedText = text;
-      saveStatusEl.textContent = `✓ 已实时保存 ${formatNowTime()}`;
+      saveStatusEl.textContent = t(`✓ 已实时保存 ${formatNowTime()}`, `✓ Saved ${formatNowTime()}`);
     } catch {
-      saveStatusEl.textContent = '⚠ 实时保存暂缓';
+      saveStatusEl.textContent = t('⚠ 实时保存暂缓', '⚠ Auto-save paused');
     } finally {
       savingNow = false;
     }
@@ -387,7 +387,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       recording = true;
       usingNativeSpeech = true;
       recStatusEl.classList.add('is-recording');
-      recLabelEl.textContent = '原生中文语音识别已开启 · 自动记录小组讨论';
+      recLabelEl.textContent = t('原生中文语音识别已开启 · 自动记录小组讨论', 'Native speech recognition active · Recording team discussion');
       prevNativeHandler = (window as any).__aidtNativeSpeechEvent || null;
       (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
         if (!recording || paused) return;
@@ -398,7 +398,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         } else if (ev.type === 'final' && typeof ev.text === 'string') {
           appendCommittedText(ev.text);
         } else if (ev.type === 'error') {
-          recLabelEl.textContent = ev.message || '语音权限未授予，可手动输入讨论记录';
+          recLabelEl.textContent = ev.message || t('语音权限未授予，可手动输入讨论记录', 'Speech permission not granted · You can type notes manually');
           recStatusEl.classList.remove('is-recording');
         }
       };
@@ -411,7 +411,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
 
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      recLabelEl.textContent = '当前浏览器不支持自动语音转录，可直接打字补充讨论要点';
+      recLabelEl.textContent = t('当前浏览器不支持自动语音转录，可直接打字补充讨论要点', 'Live transcription not supported in this browser · Type discussion notes directly');
       return;
     }
     try {
@@ -439,7 +439,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         }
       };
       rec.onerror = () => {
-        recLabelEl.textContent = '麦克风语音识别已暂停，可手动补充记录';
+        recLabelEl.textContent = t('麦克风语音识别已暂停，可手动补充记录', 'Speech recognition paused · You can type notes manually');
       };
       rec.onend = () => {
         if (recording && !finished && !paused) {
@@ -452,9 +452,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       recognition = rec;
       recording = true;
       recStatusEl.classList.add('is-recording');
-      recLabelEl.textContent = '自动录音转录中 · 小组直接口头讨论即可';
+      recLabelEl.textContent = t('自动录音转录中 · 小组直接口头讨论即可', 'Live recording & transcription active · Speak freely');
     } catch {
-      recLabelEl.textContent = '无法开启自动录音，请检查麦克风权限';
+      recLabelEl.textContent = t('无法开启自动录音，请检查麦克风权限', 'Unable to start recording · Please check microphone permissions');
     }
   };
 
@@ -464,7 +464,10 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     progressFillEl.style.width = `${pct}%`;
     if (remainingSeconds <= 30 && remainingSeconds > 0) {
       photoCardEl.classList.add('is-highlighted');
-      footHintEl.textContent = '⏰ 仅剩不到 30 秒！请准备收尾，并拍下白板与便利贴成果上传。';
+      footHintEl.textContent = t(
+        '⏰ 仅剩不到 30 秒！请准备收尾，并拍下白板与便利贴成果上传。',
+        '⏰ Less than 30 seconds left! Wrap up and snap a photo of your whiteboard & sticky notes.'
+      );
     }
   };
 
@@ -486,33 +489,46 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     pauseBtn.disabled = true;
     addMinBtn.disabled = true;
     finishBtn.disabled = true;
-    finishBtn.textContent = '⏳ AI 正在总结讨论…';
-    recLabelEl.textContent = autoEnded ? '⏰ 计时结束 · 已停止录音并开始自动总结' : '✓ 已结束计时 · 正在生成 AI 讨论总结';
+    finishBtn.textContent = t('⏳ AI 正在总结讨论…', '⏳ AI is summarizing…');
+    recLabelEl.textContent = autoEnded
+      ? t('⏰ 计时结束 · 已停止录音并开始自动总结', '⏰ Time’s up · Recording stopped, generating summary')
+      : t('✓ 已结束计时 · 正在生成 AI 讨论总结', '✓ Timer ended · Generating AI summary');
     photoCardEl.classList.add('is-highlighted');
 
     const transcript = transcriptEl.value.trim();
     if (autoEnded) {
-      opts.onSpeakReminder?.('时间到！请小组成员把白板和便利贴上的讨论成果拍照上传，我马上为你们总结刚才的讨论要点。');
+      opts.onSpeakReminder?.(
+        t(
+          '时间到！请小组成员把白板和便利贴上的讨论成果拍照上传，我马上为你们总结刚才的讨论要点。',
+          'Time is up! Please snap and upload photos of your whiteboard and sticky notes while I summarize your discussion.'
+        )
+      );
     }
 
     try {
       const summary = await opts.onSummarize(transcript, Math.max(elapsedSeconds, 1), title);
       summaryBoxEl.hidden = false;
       summaryBoxEl.innerHTML = `
-        <div class="activity-summary-head">✨ AI 引导师自动总结（已写入本步对话）</div>
+        <div class="activity-summary-head">${t('✨ AI 引导师自动总结（已写入本步对话）', '✨ AI Facilitator Summary (saved to this step)')}</div>
         <div class="activity-summary-text">${summary.replace(/\n/g, '<br>')}</div>
       `;
-      finishBtn.textContent = '✓ 已生成总结';
+      finishBtn.textContent = t('✓ 已生成总结', '✓ Summary Ready');
       doneBtn.hidden = false;
       footHintEl.textContent =
         photos.length > 0
-          ? `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击右侧「完成并返回工作坊」继续下一步。`
-          : '📸 别忘了在右侧上传小组的白板 / 便利贴照片，完成后点击「完成并返回工作坊」。';
+          ? t(
+              `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击右侧「完成并返回工作坊」继续下一步。`,
+              `✓ ${photos.length} whiteboard photo(s) uploaded and summary complete. Click "Done & Return" to continue.`
+            )
+          : t(
+              '📸 别忘了在右侧上传小组的白板 / 便利贴照片，完成后点击「完成并返回工作坊」。',
+              '📸 Don’t forget to upload your whiteboard / sticky-note photos on the right, then click "Done & Return".'
+            );
     } catch (err) {
       summaryBoxEl.hidden = false;
-      summaryBoxEl.innerHTML = `<div class="activity-summary-head">⚠ 总结请求失败</div><div class="activity-summary-text">${(err as Error).message || '请稍后重试'}</div>`;
+      summaryBoxEl.innerHTML = `<div class="activity-summary-head">${t('⚠ 总结请求失败', '⚠ Summary Request Failed')}</div><div class="activity-summary-text">${(err as Error).message || t('请稍后重试', 'Please try again later')}</div>`;
       finishBtn.disabled = false;
-      finishBtn.textContent = '重试 AI 总结';
+      finishBtn.textContent = t('重试 AI 总结', 'Retry AI Summary');
       doneBtn.hidden = false;
     } finally {
       summarizing = false;
@@ -541,13 +557,15 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   pauseBtn.addEventListener('click', () => {
     if (finished) return;
     paused = !paused;
-    pauseBtn.textContent = paused ? '▶ 继续计时' : '⏸ 暂停';
+    pauseBtn.textContent = paused ? t('▶ 继续计时', '▶ Resume') : t('⏸ 暂停', '⏸ Pause');
     if (usingNativeSpeech) {
       try {
         (window as any).webkit?.messageHandlers?.aidtSpeech?.postMessage({ action: 'setMuted', muted: paused });
       } catch {}
     }
-    recLabelEl.textContent = paused ? '⏸ 计时与录音已暂停' : '自动录音转录中 · 小组直接口头讨论即可';
+    recLabelEl.textContent = paused
+      ? t('⏸ 计时与录音已暂停', '⏸ Timer & recording paused')
+      : t('自动录音转录中 · 小组直接口头讨论即可', 'Live recording & transcription active · Speak freely');
     recStatusEl.classList.toggle('is-recording', !paused);
   });
 
@@ -576,7 +594,10 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
     photoInputEl.value = '';
     if (finished && photos.length > 0) {
-      footHintEl.textContent = `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击「完成并返回工作坊」继续。`;
+      footHintEl.textContent = t(
+        `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击「完成并返回工作坊」继续。`,
+        `✓ ${photos.length} whiteboard photo(s) uploaded and summary complete. Click "Done & Return" to continue.`
+      );
     }
   });
 
