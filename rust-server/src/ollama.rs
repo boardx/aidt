@@ -50,10 +50,28 @@ pub fn find_ollama_binary() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        OLLAMA_PATHS
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| p.is_file())
+        if let Some(found) = OLLAMA_PATHS.iter().map(PathBuf::from).find(|p| p.is_file()) {
+            return Some(found);
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let user_app = PathBuf::from(&home).join("Applications/Ollama.app/Contents/Resources/ollama");
+            if user_app.is_file() {
+                return Some(user_app);
+            }
+            let local_bin = PathBuf::from(&home).join(".local/bin/ollama");
+            if local_bin.is_file() {
+                return Some(local_bin);
+            }
+        }
+        if let Some(path_os) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_os) {
+                let candidate = dir.join("ollama");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -134,19 +152,28 @@ pub async fn check_engine(port: u16, preferred: &str) -> Value {
             };
             json!({
                 "ok": true,
+                "installed": true,
                 "port": port,
                 "models": models,
                 "activeModel": active,
                 "message": msg
             })
         }
-        Err(_) => json!({
-            "ok": false,
-            "port": port,
-            "models": [],
-            "activeModel": "",
-            "message": format!("未检测到 127.0.0.1:{port} 上的本地 Ollama 引擎")
-        }),
+        Err(_) => {
+            let installed = find_ollama_binary().is_some();
+            json!({
+                "ok": false,
+                "installed": installed,
+                "port": port,
+                "models": [],
+                "activeModel": "",
+                "message": if installed {
+                    format!("本机已安装 Ollama，但尚未启动（端口 {port}）")
+                } else {
+                    "本机尚未安装 Ollama 引擎，请先下载安装 Ollama 后即可一键拉取本地模型".to_string()
+                }
+            })
+        }
     }
 }
 

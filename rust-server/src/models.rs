@@ -588,6 +588,14 @@ async fn pull_ollama_model(
     id: &str,
     tasks: Arc<Mutex<HashMap<String, TaskState>>>,
 ) -> Result<(), String> {
+    // Auto-start local Ollama before pulling if installed but not running
+    if let Err(start_err) = crate::ollama::start_local_engine(port).await {
+        if crate::ollama::find_ollama_binary().is_none() {
+            return Err("本机尚未安装 Ollama 引擎：请先点击页面上方「下载并安装 Ollama」，安装完成后点击「下载模型」即可自动拉取。".to_string());
+        }
+        return Err(format!("自动启动本机 Ollama 失败：{start_err}"));
+    }
+
     let client = Client::builder()
         .no_proxy()
         .build()
@@ -597,7 +605,7 @@ async fn pull_ollama_model(
         .json(&json!({ "name": model_name, "stream": true }))
         .send()
         .await
-        .map_err(|e| format!("无法连接本机 Ollama（端口 {port}）：{e}"))?;
+        .map_err(|e| format!("无法连接本机 Ollama（端口 {port}），请确认 Ollama 已运行：{e}"))?;
     if !res.status().is_success() {
         return Err(format!("Ollama 拉取失败 HTTP {}", res.status()));
     }

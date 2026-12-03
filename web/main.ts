@@ -4503,8 +4503,44 @@ function renderModelsCatalogBody(container: HTMLElement) {
     `;
   })();
 
+  const ollamaBannerHtml = (() => {
+    if (engineStatus.ok) return '';
+    const isWin = /win/i.test(navigator.platform || navigator.userAgent);
+    const dlUrl = isWin ? 'https://ollama.com/download/windows' : 'https://ollama.com/download/mac';
+    if (engineStatus.installed) {
+      return `
+        <section class="card-box warn-box" style="margin-bottom:16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong>${t('⚡ 本机已安装 Ollama，但引擎尚未启动', '⚡ Ollama is installed but not running yet')}</strong>
+              <p style="margin:4px 0 0;font-size:13px;color:var(--muted)">${t('下载和运行下方文本大模型需要先启动本机 Ollama 服务（端口 11434）。你也可以直接点击下方「下载模型」，系统将尝试自动启动。', 'Starting local Ollama (port 11434) is required to download and run local LLMs. Clicking any Download button will also auto-start it.')}</p>
+            </div>
+            <button type="button" class="accent" id="btn-models-start-ollama" ${busy ? 'disabled' : ''}>${t('▶ 一键启动本地 Ollama', '▶ Start Local Ollama')}</button>
+          </div>
+        </section>
+      `;
+    }
+    return `
+      <section class="card-box warn-box" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+          <div style="flex:1;min-width:260px">
+            <strong>${t('📥 需先安装本机 Ollama 引擎，才能下载下方文本大模型（免费开源 · 约 1 分钟）', '📥 Install Local Ollama First to Download LLMs (Free & Open Source · ~1 min)')}</strong>
+            <p style="margin:4px 0 0;font-size:13px;color:var(--muted)">${t('检测到当前电脑尚未安装 Ollama。请先点击右侧按钮前往官网下载并安装 Ollama，安装完成后点击「重新检测并启动」即可一键下载模型。', 'Ollama was not detected on this machine. Download and install Ollama first, then click "Re-check & Start" to pull models.')}</p>
+          </div>
+          <div class="actions" style="margin:0">
+            <a href="${dlUrl}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">
+              <button type="button" class="accent">${t('⬇ 下载并安装 Ollama', '⬇ Download Ollama')}</button>
+            </a>
+            <button type="button" class="primary" id="btn-models-start-ollama" ${busy ? 'disabled' : ''}>${t('✓ 已安装 · 重新检测并启动', '✓ Installed · Re-check & Start')}</button>
+          </div>
+        </div>
+      </section>
+    `;
+  })();
+
   container.innerHTML =
     hwCardHtml +
+    ollamaBannerHtml +
     groups
       .map(
         (g) => `
@@ -4520,6 +4556,11 @@ function renderModelsCatalogBody(container: HTMLElement) {
     `
       )
       .join('');
+
+  container.querySelector('#btn-models-start-ollama')?.addEventListener('click', async () => {
+    await startLocalOllama();
+    await refreshModelsCatalog(true);
+  });
 
   bindSdParamsControls(container, 'models-sd', () => renderModelsCatalogBody(container));
 
@@ -4758,6 +4799,18 @@ async function init() {
   workshop = data.active;
 
   await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine(), refreshModelsCatalog(false)]);
+
+  // Auto-start local Ollama in background if installed but not yet running
+  if (!engineStatus.ok && engineStatus.installed) {
+    try {
+      const st = await api<EngineStatus>('/api/engine/start', {
+        method: 'POST',
+        body: JSON.stringify({ port: workshop?.engine.port || 11434 }),
+      });
+      engineStatus = st;
+      await refreshModelsCatalog(false);
+    } catch {}
+  }
 
   // Auto-start local SD 1.5 + LCM image engine in background if already downloaded
   if (!imageStatus.ok && modelCatalog.some((m) => m.id === 'sd15-lcm' && (m.installed || m.status === 'completed'))) {

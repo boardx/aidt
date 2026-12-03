@@ -135,6 +135,7 @@ export interface LocalModelInfo {
 
 export interface EngineStatus {
   ok: boolean;
+  installed?: boolean;
   port: number;
   models: LocalModelInfo[];
   activeModel: string;
