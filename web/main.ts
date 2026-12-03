@@ -4144,7 +4144,7 @@ async function init() {
 
   // Auto-start local SD 1.5 + LCM image engine in background if already downloaded
   if (!imageStatus.ok && modelCatalog.some((m) => m.id === 'sd15-lcm' && (m.installed || m.status === 'completed'))) {
-    void api<ImageStatus>('/api/image/start', {
+    void api<typeof imageStatus>('/api/image/start', {
       method: 'POST',
       body: JSON.stringify({ port: imagePort }),
     })
