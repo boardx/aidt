@@ -30,7 +30,7 @@ pub struct CatalogItem {
 }
 
 pub const CATALOG: &[CatalogItem] = &[
-    // FutureLab official curated Ollama model list
+    // AIDT curated local Ollama model list
     CatalogItem {
         id: "ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
         name: "Qwen3.5 9B · Q4_K_M",
@@ -40,7 +40,7 @@ pub const CATALOG: &[CatalogItem] = &[
         ollama_model: "hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
         repo: "",
         local_subdir: "",
-        description: "FutureLab 默认推荐（Unsloth GGUF · 8K 上下文）· 约 6.6 GB",
+        description: "旗舰均衡推荐（Unsloth GGUF · 8K 上下文）· 约 6.6 GB",
         size_label: "约 6.6 GB",
         estimated_bytes: 7_086_696_038,
         recommended: true,
@@ -68,7 +68,7 @@ pub const CATALOG: &[CatalogItem] = &[
         ollama_model: "qwen3.5:2b",
         repo: "",
         local_subdir: "",
-        description: "轻量选项 · 约 2.7 GB",
+        description: "轻量极速选项（适合 8–12 GB 内存设备）· 约 2.7 GB",
         size_label: "约 2.7 GB",
         estimated_bytes: 2_899_102_924,
         recommended: false,
@@ -82,7 +82,7 @@ pub const CATALOG: &[CatalogItem] = &[
         ollama_model: "mimo-v2.6:9b-q4_K_M",
         repo: "",
         local_subdir: "",
-        description: "FutureLab 试用模型 · 约 6.6 GB",
+        description: "推理增强模型（9B 蒸馏版）· 约 6.6 GB",
         size_label: "约 6.6 GB",
         estimated_bytes: 7_086_696_038,
         recommended: false,
@@ -96,7 +96,7 @@ pub const CATALOG: &[CatalogItem] = &[
         ollama_model: "razoring/bonsai-2.5:27b",
         repo: "",
         local_subdir: "",
-        description: "FutureLab 试用模型（Ollama 社区分发）· 约 8.3 GB",
+        description: "高参数进阶模型（27B · 适合 32 GB+ 内存）· 约 8.3 GB",
         size_label: "约 8.3 GB",
         estimated_bytes: 8_912_057_139,
         recommended: false,
@@ -160,6 +160,167 @@ pub const CATALOG: &[CatalogItem] = &[
     },
 ];
 
+pub fn detect_hardware_recommendation() -> Value {
+    let os_name = if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
+    } else {
+        "Linux"
+    };
+    let arch = std::env::consts::ARCH;
+    let is_apple_silicon = cfg!(target_os = "macos") && arch == "aarch64";
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+
+    let mut memory_gb: u64 = 16;
+    let mut cpu_brand = String::new();
+    #[allow(unused_mut)]
+    let mut gpu_summary = if is_apple_silicon {
+        "Apple Silicon 统一内存（Metal / MLX 加速）".to_string()
+    } else {
+        "本机 CPU / 独立显卡推理".to_string()
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+        {
+            if let Ok(s) = String::from_utf8(out.stdout) {
+                if let Ok(bytes) = s.trim().parse::<u64>() {
+                    memory_gb = ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round() as u64;
+                }
+            }
+        }
+        if let Ok(out) = std::process::Command::new("sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+        {
+            if let Ok(s) = String::from_utf8(out.stdout) {
+                cpu_brand = s.trim().to_string();
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Ok(out) = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "$m=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; $c=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name); $g=(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name); Write-Output \"$m|$c|$g\"",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if let Ok(s) = String::from_utf8(out.stdout) {
+                let parts: Vec<&str> = s.trim().split('|').collect();
+                if let Some(bytes) = parts.first().and_then(|v| v.trim().parse::<u64>().ok()) {
+                    memory_gb = ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round() as u64;
+                }
+                if let Some(cpu) = parts.get(1) {
+                    cpu_brand = cpu.trim().to_string();
+                }
+                if let Some(gpu) = parts.get(2) {
+                    let g = gpu.trim();
+                    if !g.is_empty() {
+                        gpu_summary = g.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(content) = fs::read_to_string("/proc/meminfo") {
+            for line in content.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                        memory_gb = ((kb as f64) / (1024.0 * 1024.0)).round() as u64;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if cpu_brand.is_empty() {
+        cpu_brand = format!("{os_name} {arch} ({cpu_cores} 核)");
+    }
+
+    let (tier, tier_label, rec_id, secondary_id, reason) = if memory_gb >= 24 {
+        (
+            "high",
+            "高配工作站",
+            "ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+            if is_apple_silicon { "ollama:qwen3.5:4b-mlx" } else { "ollama:qwen3.5:4b" },
+            format!(
+                "检测到本机为 {} · {} GB 内存，算力充裕。推荐下载 Qwen3.5 9B · Q4_K_M（约 6.6 GB），可获得最佳中文设计思维引导与六章报告撰写质量。",
+                cpu_brand, memory_gb
+            ),
+        )
+    } else if memory_gb >= 14 {
+        let primary = if is_apple_silicon {
+            "ollama:qwen3.5:4b-mlx"
+        } else {
+            "ollama:qwen3.5:4b"
+        };
+        let primary_label = if is_apple_silicon {
+            "Qwen3.5 4B MLX（约 4.0 GB）"
+        } else {
+            "Qwen3.5 4B（约 3.4 GB）"
+        };
+        (
+            "balanced",
+            "均衡主流配置",
+            primary,
+            "ollama:qwen3.5:2b",
+            format!(
+                "检测到本机为 {} · {} GB 内存，推荐下载 {}，兼顾流畅响应速度与高质量中文对话生成。",
+                cpu_brand, memory_gb, primary_label
+            ),
+        )
+    } else {
+        (
+            "light",
+            "轻量节能配置",
+            "ollama:qwen3.5:2b",
+            "ollama:qwen3.5:4b",
+            format!(
+                "检测到本机为 {} · {} GB 内存，为保证系统流畅不卡顿，推荐优先下载轻量版 Qwen3.5 2B（约 2.7 GB）。",
+                cpu_brand, memory_gb
+            ),
+        )
+    };
+
+    let rec_item = CATALOG.iter().find(|c| c.id == rec_id);
+    let rec_name = rec_item.map(|c| c.name).unwrap_or("Qwen3.5 4B");
+    let rec_size = rec_item.map(|c| c.size_label).unwrap_or("约 3.4 GB");
+
+    json!({
+        "os": os_name,
+        "arch": arch,
+        "isAppleSilicon": is_apple_silicon,
+        "cpuBrand": cpu_brand,
+        "cpuCores": cpu_cores,
+        "memoryGb": memory_gb,
+        "gpuSummary": gpu_summary,
+        "tier": tier,
+        "tierLabel": tier_label,
+        "recommendedModelId": rec_id,
+        "recommendedModelName": rec_name,
+        "recommendedModelSize": rec_size,
+        "secondaryModelId": secondary_id,
+        "reason": reason
+    })
+}
+
 #[derive(Clone, Default)]
 pub struct TaskState {
     pub status: String, // idle | downloading | paused | completed | error
@@ -220,6 +381,12 @@ impl ModelManager {
             .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
         let kokoro_bundled = voice::find_kokoro_runtime(root_dir).is_some();
+        let hw = detect_hardware_recommendation();
+        let hw_rec_id = hw
+            .get("recommendedModelId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let tasks = self.tasks.lock().await;
 
         CATALOG
@@ -280,6 +447,7 @@ impl ModelManager {
                     "description": item.description,
                     "sizeLabel": item.size_label,
                     "recommended": item.recommended,
+                    "hardwareRecommended": item.id == hw_rec_id,
                     "installed": installed,
                     "status": status,
                     "downloadedBytes": downloaded,

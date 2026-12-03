@@ -27,7 +27,7 @@ const ALLOWED_MIRRORS = new Set(['https://hf-mirror.com', 'https://huggingface.c
 const MAX_REDIRECTS = 10;
 
 export const CATALOG = [
-  // --- 文本大模型 (Ollama · 引用 FutureLab 官方推荐模型列表) ---
+  // --- 文本大模型 (Ollama · AIDT 精选推荐模型列表) ---
   {
     id: 'ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M',
     name: 'Qwen3.5 9B · Q4_K_M',
@@ -35,7 +35,7 @@ export const CATALOG = [
     categoryLabel: '文本大模型 (Ollama)',
     provider: 'ollama',
     ollamaModel: 'hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M',
-    description: 'FutureLab 默认推荐（Unsloth GGUF · 8K 上下文）· 约 6.6 GB',
+    description: '旗舰均衡推荐（Unsloth GGUF · 8K 上下文）· 约 6.6 GB',
     sizeLabel: '约 6.6 GB',
     estimatedBytes: Math.round(6.6 * 1024 * 1024 * 1024),
     recommended: true,
@@ -71,7 +71,7 @@ export const CATALOG = [
     categoryLabel: '文本大模型 (Ollama)',
     provider: 'ollama',
     ollamaModel: 'mimo-v2.6:9b-q4_K_M',
-    description: 'FutureLab 试用模型 · 约 6.6 GB',
+    description: '推理增强模型（9B 蒸馏版）· 约 6.6 GB',
     sizeLabel: '约 6.6 GB',
     estimatedBytes: Math.round(6.6 * 1024 * 1024 * 1024),
     recommended: false,
@@ -83,7 +83,7 @@ export const CATALOG = [
     categoryLabel: '文本大模型 (Ollama)',
     provider: 'ollama',
     ollamaModel: 'razoring/bonsai-2.5:27b',
-    description: 'FutureLab 试用模型（Ollama 社区分发）· 约 8.3 GB',
+    description: '高参数进阶模型（27B · 适合 32 GB+ 内存）· 约 8.3 GB',
     sizeLabel: '约 8.3 GB',
     estimatedBytes: Math.round(8.3 * 1024 * 1024 * 1024),
     recommended: false,

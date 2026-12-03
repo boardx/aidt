@@ -10,6 +10,7 @@ export interface VoiceStatus {
 export interface DuplexCallbacks {
   onLevel: (level: number) => void;
   onState: (state: 'idle' | 'listening' | 'thinking' | 'speaking') => void;
+  onInterimTranscript?: (text: string) => void;
   onAudioTurn?: (wavBase64: string) => Promise<void>;
   onTranscriptTurn?: (text: string) => Promise<void>;
   onError: (message: string) => void;
@@ -65,12 +66,28 @@ export class FacilitatorVoiceController {
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
   private recognition: any = null;
+  private usingNativeSpeech = false;
   private speaking = false;
   private processing = false;
   private callbacks: DuplexCallbacks;
 
   constructor(callbacks: DuplexCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private postNativeSpeech(payload: Record<string, unknown>) {
+    try {
+      (window as any).webkit?.messageHandlers?.aidtSpeech?.postMessage(payload);
+    } catch {}
+  }
+
+  private hasNativeSpeechBridge(): boolean {
+    return Boolean(typeof window !== 'undefined' && (window as any).webkit?.messageHandlers?.aidtSpeech);
+  }
+
+  private syncNativeMute() {
+    if (!this.usingNativeSpeech) return;
+    this.postNativeSpeech({ action: 'setMuted', muted: this.speaking || this.processing });
   }
 
   isActive() {
@@ -87,6 +104,7 @@ export class FacilitatorVoiceController {
       window.speechSynthesis.cancel();
     }
     this.speaking = false;
+    this.syncNativeMute();
     if (this.active && !this.processing) {
       this.callbacks.onState('listening');
     } else if (!this.active) {
@@ -98,6 +116,7 @@ export class FacilitatorVoiceController {
     this.stopSpeaking();
     if (!url) return;
     this.speaking = true;
+    this.syncNativeMute();
     this.callbacks.onState('speaking');
     return new Promise<void>((resolve) => {
       const audio = new Audio(url);
@@ -105,18 +124,21 @@ export class FacilitatorVoiceController {
       audio.onended = () => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
       audio.onerror = () => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
       audio.play().catch(() => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       });
@@ -127,6 +149,7 @@ export class FacilitatorVoiceController {
     this.stopSpeaking();
     if (!base64) return;
     this.speaking = true;
+    this.syncNativeMute();
     this.callbacks.onState('speaking');
     return new Promise<void>((resolve) => {
       const audio = new Audio(`data:${mimeType};base64,${base64}`);
@@ -134,18 +157,21 @@ export class FacilitatorVoiceController {
       audio.onended = () => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
       audio.onerror = () => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
       audio.play().catch(() => {
         this.speaking = false;
         this.currentAudio = null;
+        this.syncNativeMute();
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       });
@@ -157,6 +183,7 @@ export class FacilitatorVoiceController {
     if (!clean) return;
     this.stopSpeaking();
     this.speaking = true;
+    this.syncNativeMute();
     this.callbacks.onState('speaking');
 
     try {
@@ -183,11 +210,13 @@ export class FacilitatorVoiceController {
         utter.rate = 1.05;
         utter.onend = () => {
           this.speaking = false;
+          this.syncNativeMute();
           this.callbacks.onState(this.active ? 'listening' : 'idle');
           resolve();
         };
         utter.onerror = () => {
           this.speaking = false;
+          this.syncNativeMute();
           this.callbacks.onState(this.active ? 'listening' : 'idle');
           resolve();
         };
@@ -195,17 +224,66 @@ export class FacilitatorVoiceController {
       });
     }
     this.speaking = false;
+    this.syncNativeMute();
     this.callbacks.onState(this.active ? 'listening' : 'idle');
   }
 
   async start(useMiniCpmDuplex: boolean) {
     if (this.active) return;
+
+    // Inside macOS AIDT.app (WKWebView), Web Speech API is unavailable; use native Apple SFSpeechRecognizer bridge!
+    if (!useMiniCpmDuplex && this.hasNativeSpeechBridge()) {
+      this.active = true;
+      this.usingNativeSpeech = true;
+      this.callbacks.onState('listening');
+      (window as any).__aidtNativeSpeechEvent = (ev: {
+        type: string;
+        level?: number;
+        text?: string;
+        message?: string;
+      }) => {
+        if (!this.active || !this.usingNativeSpeech) return;
+        if (ev.type === 'level' && typeof ev.level === 'number') {
+          this.callbacks.onLevel(ev.level);
+        } else if (ev.type === 'interim' && typeof ev.text === 'string') {
+          if (!this.processing && !this.speaking) {
+            this.callbacks.onInterimTranscript?.(ev.text);
+          }
+        } else if (ev.type === 'final' && typeof ev.text === 'string') {
+          const transcript = ev.text.trim();
+          this.callbacks.onInterimTranscript?.('');
+          if (transcript && !this.processing && this.callbacks.onTranscriptTurn) {
+            this.stopSpeaking();
+            this.processing = true;
+            this.syncNativeMute();
+            this.callbacks.onState('thinking');
+            void this.callbacks
+              .onTranscriptTurn(transcript)
+              .catch((err) => this.callbacks.onError((err as Error).message))
+              .finally(() => {
+                this.processing = false;
+                this.syncNativeMute();
+                if (this.active && !this.speaking) this.callbacks.onState('listening');
+              });
+          }
+        } else if (ev.type === 'error') {
+          const msg = ev.message || '原生语音识别启动失败，请检查系统麦克风与语音识别权限。';
+          this.stop();
+          this.callbacks.onError(msg);
+        }
+      };
+      this.postNativeSpeech({ action: 'start' });
+      this.syncNativeMute();
+      return;
+    }
+
     if (!navigator.mediaDevices?.getUserMedia) {
       this.callbacks.onError('当前浏览器不支持麦克风权限，请继续使用文字输入。');
       return;
     }
 
     this.active = true;
+    this.usingNativeSpeech = false;
     this.callbacks.onState('listening');
 
     try {
@@ -293,38 +371,62 @@ export class FacilitatorVoiceController {
       // In fallback mode (when MiniCPM-o 4.5 server isn't running yet), use Web SpeechRecognition for live Chinese STT
       if (!useMiniCpmDuplex) {
         const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (SR) {
-          const rec = new SR();
-          rec.lang = 'zh-CN';
-          rec.continuous = true;
-          rec.interimResults = false;
-          rec.onresult = (event: any) => {
-            if (!this.active || this.processing) return;
-            const last = event.results[event.results.length - 1];
-            const transcript = String(last?.[0]?.transcript || '').trim();
-            if (transcript && this.callbacks.onTranscriptTurn) {
-              this.stopSpeaking();
-              this.processing = true;
-              this.callbacks.onState('thinking');
-              void this.callbacks
-                .onTranscriptTurn(transcript)
-                .catch((err) => this.callbacks.onError((err as Error).message))
-                .finally(() => {
-                  this.processing = false;
-                  if (this.active && !this.speaking) this.callbacks.onState('listening');
-                });
-            }
-          };
-          rec.onend = () => {
-            if (this.active) {
-              try {
-                rec.start();
-              } catch {}
-            }
-          };
-          rec.start();
-          this.recognition = rec;
+        if (!SR) {
+          this.stop();
+          this.callbacks.onError('当前浏览器不支持网页语音识别，请使用 AIDT 桌面客户端、Chrome/Edge，或启动本地 MiniCPM-o 4.5 全双工服务。');
+          return;
         }
+        const rec = new SR();
+        rec.lang = 'zh-CN';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.onresult = (event: any) => {
+          if (!this.active || this.processing) return;
+          let interim = '';
+          let finalText = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            const text = String(res?.[0]?.transcript || '');
+            if (res.isFinal) finalText += text;
+            else interim += text;
+          }
+          if (interim.trim()) {
+            this.callbacks.onInterimTranscript?.(interim.trim());
+          }
+          const transcript = finalText.trim();
+          if (transcript && this.callbacks.onTranscriptTurn) {
+            this.callbacks.onInterimTranscript?.('');
+            this.stopSpeaking();
+            this.processing = true;
+            this.callbacks.onState('thinking');
+            void this.callbacks
+              .onTranscriptTurn(transcript)
+              .catch((err) => this.callbacks.onError((err as Error).message))
+              .finally(() => {
+                this.processing = false;
+                if (this.active && !this.speaking) this.callbacks.onState('listening');
+              });
+          }
+        };
+        rec.onerror = (ev: any) => {
+          const code = String(ev?.error || '');
+          if (code === 'no-speech' || code === 'aborted') return;
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            this.stop();
+            this.callbacks.onError('浏览器未授予语音识别权限，请检查麦克风权限或使用 AIDT 桌面客户端。');
+          } else if (code === 'network') {
+            this.callbacks.onError('浏览器在线语音识别网络异常，建议启动本地 MiniCPM-o 4.5 全双工语音服务或检查网络。');
+          }
+        };
+        rec.onend = () => {
+          if (this.active) {
+            try {
+              rec.start();
+            } catch {}
+          }
+        };
+        rec.start();
+        this.recognition = rec;
       }
     } catch (err) {
       this.stop();
@@ -335,6 +437,14 @@ export class FacilitatorVoiceController {
   stop() {
     this.active = false;
     this.processing = false;
+    if (this.usingNativeSpeech) {
+      this.usingNativeSpeech = false;
+      this.postNativeSpeech({ action: 'stop' });
+      try {
+        delete (window as any).__aidtNativeSpeechEvent;
+      } catch {}
+    }
+    this.callbacks.onInterimTranscript?.('');
     this.stopSpeaking();
     if (this.recognition) {
       try {

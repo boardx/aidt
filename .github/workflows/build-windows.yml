@@ -63,12 +63,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.0.0-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.0.1-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.0.0-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.0.1-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -76,24 +76,24 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.0.0-x64.exe
-            output/aidt-windows/AIDT-Setup-2.0.0-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.0.1-x64.exe
+            output/aidt-windows/AIDT-Setup-2.0.1-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.0.0
+      - name: Attach installer to GitHub Release v2.0.1
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.0.0-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.0.0-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.0.1-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.0.1-x64.exe.sha256"
           )
-          gh release view v2.0.0 *> $null
+          gh release view v2.0.1 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.0.0 @files --clobber
+            gh release upload v2.0.1 @files --clobber
           } else {
-            gh release create v2.0.0 @files --title "AIDT 七步工作坊 v2.0.0" --notes "AIDT 七步工作坊 v2.0.0 桌面安装包"
+            gh release create v2.0.1 @files --title "AIDT 七步工作坊 v2.0.1" --notes "AIDT 七步工作坊 v2.0.1 桌面安装包"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

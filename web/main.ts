@@ -88,6 +88,8 @@ interface ModelCatalogItem {
   sizeLabel?: string;
   sizeBytes?: number;
   estimatedBytes?: number;
+  recommended?: boolean;
+  hardwareRecommended?: boolean;
   installed?: boolean;
   builtin?: boolean;
   builtIn?: boolean;
@@ -108,7 +110,27 @@ interface ModelCatalogItem {
   message?: string;
 }
 
+interface HardwareRecommendation {
+  os: string;
+  arch: string;
+  isAppleSilicon: boolean;
+  cpuBrand: string;
+  cpuCores: number;
+  memoryGb: number;
+  gpuSummary: string;
+  tier: string;
+  tierLabel: string;
+  recommendedModelId: string;
+  recommendedModelName: string;
+  recommendedModelSize: string;
+  secondaryModelId?: string;
+  reason: string;
+}
+
 let modelCatalog: ModelCatalogItem[] = [];
+let hardwareInfo: HardwareRecommendation | null = null;
+let onboardingFirstLaunch = false;
+let voiceInterimText = '';
 let modelsLoading = false;
 let modelsError = '';
 let selectedMirror = 'https://hf-mirror.com';
@@ -302,12 +324,17 @@ const voiceController = new FacilitatorVoiceController({
   },
   onState: (next) => {
     voiceState = next;
+    if (next !== 'listening') voiceInterimText = '';
+    const label = document.getElementById('voice-state-text');
+    if (label) label.textContent = formatVoiceState();
+  },
+  onInterimTranscript: (text) => {
+    voiceInterimText = text;
     const label = document.getElementById('voice-state-text');
     if (label) label.textContent = formatVoiceState();
   },
   onAudioTurn: async (wavBase64) => {
     if (!workshop || page < 0 || page > 5) return;
-    if (isUserTypingInChat()) return;
     const res = await api<{
       workshop: Workshop;
       reply: string;
@@ -327,7 +354,6 @@ const voiceController = new FacilitatorVoiceController({
   },
   onTranscriptTurn: async (text) => {
     if (!workshop || page < 0 || page > 5) return;
-    if (isUserTypingInChat()) return;
     const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
       `/api/workshops/${workshop.id}/steps/${page}/message`,
       {
@@ -355,7 +381,12 @@ function formatVoiceState(): string {
     : voiceStatus.mode === 'kokoro-v1.1-zh'
       ? 'Kokoro v1.1-zh 开源语音'
       : '本机语音引导';
-  if (voiceState === 'listening') return `${modeTag} · 正在聆听小组讨论（说话即可交互）`;
+  if (voiceState === 'listening') {
+    if (voiceInterimText) {
+      return `正在听取：「${voiceInterimText}」`;
+    }
+    return `${modeTag} · 正在聆听小组讨论（说话即可交互）`;
+  }
   if (voiceState === 'thinking') return `${modeTag} · 引导师正在思考…`;
   if (voiceState === 'speaking') return `${modeTag} · 引导师播报中（开口可随时打断）`;
   return `${modeTag} · 进步自动语音引导${autoIntroVoice ? '已开启' : '已关闭'}`;
@@ -594,7 +625,7 @@ function renderTopbar() {
         <span class="brand-x-sep">×</span>
         <div class="partner-lockup">
           <img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
-          <small>Powered by WorkspaceX · 战略合作伙伴</small>
+          <small>Powered by WorkspaceX</small>
         </div>
         <span class="brand-divider"></span>
         <div class="brand-subtitle">
@@ -663,7 +694,7 @@ function renderDrawer() {
           <button id="eng-start" class="accent" ${busy ? 'disabled' : ''}>启动本地 Ollama</button>
           <button id="eng-check" ${busy ? 'disabled' : ''}>检查模型</button>
         </div>
-        <p class="drawer-note">参考 FutureLab 本地架构：强制使用 127.0.0.1 回环地址与 OLLAMA_NO_CLOUD=1，不连接远程云端模型，工作坊数据全部保存在本机。</p>
+        <p class="drawer-note">纯本地隐私架构：强制使用 127.0.0.1 回环地址与 OLLAMA_NO_CLOUD=1，不连接远程云端模型，工作坊数据全部保存在本机。</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
           <span>实时全双工语音模型 · MiniCPM-o 4.5 (4-bit)</span>
@@ -1010,7 +1041,7 @@ function renderLobby() {
   appEl.innerHTML = `
     <div class="hero lobby-hero">
       <div>
-        <span class="hero-tag">中国传媒大学 · 设计思维学院 · Powered by WorkspaceX（战略合作伙伴）</span>
+        <span class="hero-tag">中国传媒大学 · 设计思维学院 · Powered by WorkspaceX</span>
         <h1>小组与项目工作台</h1>
         <p>每个小组拥有独立的七步设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。</p>
       </div>
@@ -2812,7 +2843,7 @@ function renderReportPage() {
       `<style>@page{size:A4;margin:16mm}body{font:11.5pt/1.7 "PingFang SC",system-ui,sans-serif;color:#1b1b1b}` +
       `.pdf-header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b83a3a;padding-bottom:10px;margin-bottom:18px}` +
       `.pdf-header img{height:38px}h1{font-size:20pt;margin:12px 0}h2{font-size:14pt;margin-top:18px;border-bottom:1px solid #ddd;padding-bottom:4px;break-after:avoid}h3{font-size:12pt;margin-top:12px;break-after:avoid}</style>` +
-      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:22px"><span style="font-size:10px;color:#666">Powered by WorkspaceX · 战略合作伙伴</span></div><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
+      `<body><div class="pdf-header"><div style="display:flex;align-items:center;gap:10px"><img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span style="color:#999">×</span><img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" style="height:28px"><span style="font-size:10px;color:#666">Powered by WorkspaceX</span></div><span>AIDT 七步工作坊 · ${escapeHtml(workshop.title)}</span></div>${htmlContent}</body>`;
     const filename = `${workshop.title || 'AIDT'}-项目报告.pdf`;
     if (btn) btn.disabled = true;
     try {
@@ -2863,10 +2894,13 @@ async function refreshModelsCatalog(showSpinner = false) {
   try {
     const data = await api<
       | ModelCatalogItem[]
-      | { models?: ModelCatalogItem[]; items?: ModelCatalogItem[]; mirror?: string }
+      | { models?: ModelCatalogItem[]; items?: ModelCatalogItem[]; mirror?: string; hardware?: HardwareRecommendation }
     >(`/api/models/catalog?port=${encodeURIComponent(currentOllamaPort())}`);
     const list = Array.isArray(data) ? data : data.models || data.items || [];
     modelCatalog = list;
+    if (!Array.isArray(data) && data.hardware) {
+      hardwareInfo = data.hardware;
+    }
     modelsError = '';
 
     // If any previously downloading model just finished installing, refresh engine statuses
@@ -3072,11 +3106,14 @@ function renderModelCardHtml(m: ModelCatalogItem): string {
     `;
   }
 
+  const isHwRec = Boolean(m.hardwareRecommended || (hardwareInfo && hardwareInfo.recommendedModelId === m.id));
+
   return `
-    <article class="model-card">
+    <article class="model-card ${isHwRec ? 'is-recommended' : ''}">
       <div class="model-card-head">
         <div class="model-card-title">
           <strong>${escapeHtml(m.name)}</strong>
+          ${isHwRec ? `<span class="model-rec-badge">✨ 本机配置推荐</span>` : ''}
           ${sizeBadge ? `<span class="model-size-badge">${escapeHtml(sizeBadge)}</span>` : ''}
         </div>
         <span class="model-status-badge ${statusClass}">${escapeHtml(statusText)}</span>
@@ -3136,9 +3173,61 @@ function renderModelsCatalogBody(container: HTMLElement) {
     if (target) target.items.push(m);
   }
 
-  container.innerHTML = groups
-    .map(
-      (g) => `
+  const hwCardHtml = (() => {
+    if (!hardwareInfo) return '';
+    const recModel = modelCatalog.find((m) => m.id === hardwareInfo!.recommendedModelId);
+    const recInstalled = Boolean(
+      recModel && (recModel.installed || recModel.status === 'completed' || recModel.status === 'installed')
+    );
+    const recDownloading = Boolean(recModel && recModel.status === 'downloading');
+    const recPaused = Boolean(recModel && !recInstalled && !recDownloading && (recModel.status === 'paused' || recModel.resumable));
+    const recBusy = Boolean(recModel && modelActionBusy[recModel.id]);
+    const recMetrics = recModel ? computeModelMetrics(recModel) : null;
+
+    let ctaHtml = '';
+    if (recModel) {
+      if (recDownloading) {
+        ctaHtml = `<button type="button" class="accent" data-model-action="pause" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>⏸ 正在下载推荐模型 (${recMetrics?.pct ?? 0}%)</button>`;
+      } else if (recPaused) {
+        ctaHtml = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>▶ 继续下载推荐模型（${escapeHtml(hardwareInfo.recommendedModelName)}）</button>`;
+      } else if (recInstalled) {
+        ctaHtml = `<button type="button" class="primary" id="btn-hw-enter-workshop">✓ 推荐模型已就绪 · 进入工作坊 →</button>`;
+      } else {
+        ctaHtml = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>⬇ 一键下载推荐模型（${escapeHtml(hardwareInfo.recommendedModelName)} · ${escapeHtml(hardwareInfo.recommendedModelSize)}）</button>`;
+      }
+    }
+
+    const skipBtnHtml = onboardingFirstLaunch
+      ? `<button type="button" class="ghost" id="btn-hw-skip-onboarding">稍后配置，先进入工作坊 →</button>`
+      : '';
+
+    return `
+      <section class="hw-recommend-card">
+        <div class="hw-recommend-top">
+          <div class="hw-recommend-title">
+            <h2>${onboardingFirstLaunch ? '欢迎使用 AIDT · 初次启动硬件检测与模型推荐' : '本机硬件配置检测与模型推荐'}</h2>
+            <span class="hw-tier-badge">${escapeHtml(hardwareInfo.tierLabel)}</span>
+          </div>
+        </div>
+        <div class="hw-spec-pills">
+          <span class="hw-spec-pill">💻 ${escapeHtml(hardwareInfo.os)} · ${escapeHtml(hardwareInfo.cpuBrand)}</span>
+          <span class="hw-spec-pill">🧠 ${hardwareInfo.memoryGb} GB 内存 · ${hardwareInfo.cpuCores} 核</span>
+          <span class="hw-spec-pill">⚡ ${escapeHtml(hardwareInfo.gpuSummary)}</span>
+        </div>
+        <p class="hw-recommend-reason">${escapeHtml(hardwareInfo.reason)}</p>
+        <div class="actions">
+          ${ctaHtml}
+          ${skipBtnHtml}
+        </div>
+      </section>
+    `;
+  })();
+
+  container.innerHTML =
+    hwCardHtml +
+    groups
+      .map(
+        (g) => `
       <section class="models-section">
         <h2 class="models-section-title">${escapeHtml(g.title)}</h2>
         ${
@@ -3148,8 +3237,23 @@ function renderModelsCatalogBody(container: HTMLElement) {
         }
       </section>
     `
-    )
-    .join('');
+      )
+      .join('');
+
+  container.querySelector('#btn-hw-enter-workshop')?.addEventListener('click', () => {
+    onboardingFirstLaunch = false;
+    try {
+      localStorage.setItem('aidt_onboarding_dismissed_v1', '1');
+    } catch {}
+    void go(-2);
+  });
+  container.querySelector('#btn-hw-skip-onboarding')?.addEventListener('click', () => {
+    onboardingFirstLaunch = false;
+    try {
+      localStorage.setItem('aidt_onboarding_dismissed_v1', '1');
+    } catch {}
+    void go(-2);
+  });
 
   container.querySelectorAll<HTMLButtonElement>('[data-model-action]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3338,7 +3442,15 @@ async function init() {
   workshops = data.workshops;
   workshop = data.active;
 
-  await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine()]);
+  await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine(), refreshModelsCatalog(false)]);
+
+  const hasLocalLlm =
+    engineStatus.models.length > 0 ||
+    modelCatalog.some((m) => classifyModelGroup(m) === 'llm' && (m.installed || m.status === 'completed'));
+  let onboardingDismissed = false;
+  try {
+    onboardingDismissed = localStorage.getItem('aidt_onboarding_dismissed_v1') === '1';
+  } catch {}
 
   const hash = location.hash;
   const stepMatch = hash.match(/^#step-([1-7])$/);
@@ -3353,6 +3465,9 @@ async function init() {
     await go(-1);
   } else if (hash === '#lobby') {
     await go(-2);
+  } else if (!hasLocalLlm && !onboardingDismissed) {
+    onboardingFirstLaunch = true;
+    await go(8);
   } else {
     page = -2;
     render();

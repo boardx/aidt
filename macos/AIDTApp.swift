@@ -1,12 +1,238 @@
 import Cocoa
 import WebKit
+import Speech
+import AVFoundation
 
-final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+final class NativeSpeechController {
+    private let recognizer: SFSpeechRecognizer? =
+        SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) ?? SFSpeechRecognizer()
+    private let audioEngine = AVAudioEngine()
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var finalizeTimer: Timer?
+    private var lastTranscript: String = ""
+    private var isRunning: Bool = false
+    private var isMuted: Bool = false
+    private var lastLevelSentAt: TimeInterval = 0
+    private var restartWorkItem: DispatchWorkItem?
+
+    var onEvent: (([String: Any]) -> Void)?
+
+    func setMuted(_ muted: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.isMuted = muted
+            if muted {
+                self.finalizeTimer?.invalidate()
+                self.finalizeTimer = nil
+                self.lastTranscript = ""
+            }
+        }
+    }
+
+    func start() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.isRunning { return }
+            self.requestPermissionsAndStart()
+        }
+    }
+
+    func stop() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.isRunning = false
+            self.isMuted = false
+            self.restartWorkItem?.cancel()
+            self.restartWorkItem = nil
+            self.teardownEngine()
+            self.onEvent?(["type": "stopped"])
+        }
+    }
+
+    private func requestPermissionsAndStart() {
+        SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+            guard let self = self else { return }
+            guard authStatus == .authorized else {
+                DispatchQueue.main.async {
+                    self.onEvent?([
+                        "type": "error",
+                        "message": "请在 macOS「系统设置 → 隐私与安全性 → 语音识别」中允许 AIDT 使用语音识别。"
+                    ])
+                }
+                return
+            }
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                DispatchQueue.main.async {
+                    guard granted else {
+                        self.onEvent?([
+                            "type": "error",
+                            "message": "请在 macOS「系统设置 → 隐私与安全性 → 麦克风」中允许 AIDT 使用麦克风。"
+                        ])
+                        return
+                    }
+                    self.isRunning = true
+                    self.isMuted = false
+                    self.beginRecognitionSession()
+                }
+            }
+        }
+    }
+
+    private func teardownEngine() {
+        finalizeTimer?.invalidate()
+        finalizeTimer = nil
+        lastTranscript = ""
+
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+
+        recognitionTask?.cancel()
+        recognitionTask = nil
+    }
+
+    private func beginRecognitionSession() {
+        guard isRunning else { return }
+        teardownEngine()
+
+        guard let recognizer = recognizer, recognizer.isAvailable else {
+            onEvent?([
+                "type": "error",
+                "message": "当前系统中文语音识别引擎暂不可用，请检查 macOS 听写与语音识别设置。"
+            ])
+            isRunning = false
+            return
+        }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if #available(macOS 10.15, *), recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        self.recognitionRequest = request
+
+        let inputNode = audioEngine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.channelCount > 0 && format.sampleRate > 0 else {
+            onEvent?([
+                "type": "error",
+                "message": "未检测到可用的麦克风输入设备，请检查系统音频输入设置。"
+            ])
+            isRunning = false
+            return
+        }
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self = self, self.isRunning else { return }
+            if let ch = buffer.floatChannelData?[0] {
+                let count = Int(buffer.frameLength)
+                if count > 0 {
+                    var sum: Float = 0
+                    for i in 0..<count {
+                        let s = ch[i]
+                        sum += s * s
+                    }
+                    let rms = sqrt(sum / Float(count))
+                    let now = Date().timeIntervalSince1970
+                    if now - self.lastLevelSentAt > 0.065 {
+                        self.lastLevelSentAt = now
+                        let level = min(1.0, Double(rms) * 8.0)
+                        DispatchQueue.main.async {
+                            self.onEvent?(["type": "level", "level": level])
+                        }
+                    }
+                }
+            }
+            if !self.isMuted {
+                request.append(buffer)
+            }
+        }
+
+        audioEngine.prepare()
+        do {
+            try audioEngine.start()
+        } catch {
+            teardownEngine()
+            isRunning = false
+            onEvent?([
+                "type": "error",
+                "message": "启动麦克风录音失败：\(error.localizedDescription)"
+            ])
+            return
+        }
+
+        onEvent?(["type": "started"])
+
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self = self, self.isRunning else { return }
+
+                if let result = result, !self.isMuted {
+                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty && text != self.lastTranscript {
+                        self.lastTranscript = text
+                        self.onEvent?(["type": "interim", "text": text])
+                        self.scheduleFinalizeTimer()
+                    }
+                    if result.isFinal {
+                        self.flushCurrentTranscriptAndRestart()
+                        return
+                    }
+                }
+
+                if error != nil && self.isRunning {
+                    // Apple SFSpeechRecognizer periodically ends a session (~60s) or on silence; seamlessly restart
+                    if !self.lastTranscript.isEmpty && !self.isMuted {
+                        self.flushCurrentTranscriptAndRestart()
+                    } else {
+                        self.scheduleRestart(delay: 0.35)
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleFinalizeTimer() {
+        finalizeTimer?.invalidate()
+        finalizeTimer = Timer.scheduledTimer(withTimeInterval: 1.35, repeats: false) { [weak self] _ in
+            self?.flushCurrentTranscriptAndRestart()
+        }
+    }
+
+    private func flushCurrentTranscriptAndRestart() {
+        finalizeTimer?.invalidate()
+        finalizeTimer = nil
+        let committed = lastTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastTranscript = ""
+        if !committed.isEmpty && !isMuted {
+            onEvent?(["type": "final", "text": committed])
+        }
+        scheduleRestart(delay: 0.2)
+    }
+
+    private func scheduleRestart(delay: TimeInterval) {
+        restartWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isRunning else { return }
+            self.beginRecognitionSession()
+        }
+        restartWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+}
+
+final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var serverProcess: Process?
     private let serverPort: Int = 13456
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+    private let speechController = NativeSpeechController()
 
     private var appSupportDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -24,6 +250,7 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        speechController.stop()
         if let proc = serverProcess, proc.isRunning {
             proc.terminate()
             proc.waitUntilExit()
@@ -64,6 +291,19 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         let config = WKWebViewConfiguration()
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(self, name: "aidtSpeech")
+
+        speechController.onEvent = { [weak self] payload in
+            guard let self = self,
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            DispatchQueue.main.async {
+                self.webView?.evaluateJavaScript(
+                    "window.__aidtNativeSpeechEvent && window.__aidtNativeSpeechEvent(\(json));",
+                    completionHandler: nil
+                )
+            }
+        }
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = self
@@ -206,6 +446,24 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
 
     @objc private func reloadPage() {
         webView.reload()
+    }
+
+    // --- WKScriptMessageHandler: Native macOS SFSpeechRecognizer Bridge ---
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "aidtSpeech",
+              let dict = message.body as? [String: Any],
+              let action = dict["action"] as? String else { return }
+        switch action {
+        case "start":
+            speechController.start()
+        case "stop":
+            speechController.stop()
+        case "setMuted":
+            let muted = dict["muted"] as? Bool ?? false
+            speechController.setMuted(muted)
+        default:
+            break
+        }
     }
 
     // --- WKUIDelegate: Microphone, File Picker, JS Dialogs ---

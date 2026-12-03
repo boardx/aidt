@@ -3,7 +3,7 @@ import type { Workshop } from './types';
 export const LOGO_HORIZONTAL = '/assets/logo-horizontal.png';
 export const LOGO_WORKSPACEX = '/assets/logo-workspacex.png';
 
-const CARD_BRAND_HTML = `<div class="brand-pair"><img class="brand-logo" src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span class="brand-x">×</span><div class="partner-wrap"><img class="partner-logo" src="${LOGO_WORKSPACEX}" alt="WorkspaceX"><span class="partner-tag">Powered by WorkspaceX · 战略合作伙伴</span></div></div>`;
+const CARD_BRAND_HTML = `<div class="brand-pair"><img class="brand-logo" src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院"><span class="brand-x">×</span><div class="partner-wrap"><img class="partner-logo" src="${LOGO_WORKSPACEX}" alt="WorkspaceX"><span class="partner-tag">Powered by WorkspaceX</span></div></div>`;
 
 export const CARD_TITLES = [
   '问题方向卡',
@@ -124,7 +124,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:22px}
 .brand-logo{height:48px;width:auto;object-fit:contain;flex:none}
 .brand-x{color:#9a958d;font-size:18px;font-weight:500}
 .partner-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
-.partner-logo{height:24px;width:auto;object-fit:contain;display:block}
+.partner-logo{height:30px;width:auto;object-fit:contain;display:block}
 .partner-tag{font-size:10px;color:#7a756e;letter-spacing:.06em;line-height:1}
 h1{font:700 clamp(22px,3.2vw,36px) "Songti SC","Noto Serif SC",serif;margin:0 0 2px;color:#191919}
 header p{margin:0;color:#666;font-size:13px;letter-spacing:.04em}
@@ -198,7 +198,7 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
   .brand-logo{height:12.5mm}
   .brand-x{font-size:4.5mm}
   .partner-wrap{gap:0.6mm}
-  .partner-logo{height:6.5mm}
+  .partner-logo{height:8mm}
   .partner-tag{font-size:2.4mm;letter-spacing:.05em}
   .field{border-color:#d4cfc6}
   .field div:empty::before,.notes-grid div:empty::before,.gallery-purpose[data-placeholder]:empty::before{content:""}
@@ -207,7 +207,7 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
   #card4 .brand-logo{height:24mm}
   #card4 .brand-x{font-size:9mm}
   #card4 .partner-wrap{gap:1.5mm}
-  #card4 .partner-logo{height:13mm}
+  #card4 .partner-logo{height:15mm}
   #card4 .partner-tag{font-size:4.2mm;letter-spacing:.06em}
   #card4 h1{font-size:18mm}
   #card4 footer{font-size:5mm}

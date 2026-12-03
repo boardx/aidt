@@ -132,10 +132,12 @@ async fn api_models_catalog(
         .models
         .get_catalog_status(&state.store.root_dir, &state.store.models_dir, port)
         .await;
+    let hardware = models::detect_hardware_recommendation();
     Json(json!({
         "ok": true,
         "models": models,
-        "modelsDir": state.store.models_dir.to_string_lossy()
+        "modelsDir": state.store.models_dir.to_string_lossy(),
+        "hardware": hardware
     }))
 }
 
