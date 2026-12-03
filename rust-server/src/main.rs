@@ -358,6 +358,9 @@ async fn api_step_message(
     };
     let msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
     let (model, port) = extract_engine(&body, &ws);
+    if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        ws["engine"]["lang"] = json!(lang);
+    }
     match workflow::process_step_message(&mut ws, idx, msg, &model, port).await {
         Ok(mut extra) => {
             let _ = state.store.save_workshop(&mut ws);
@@ -438,6 +441,9 @@ async fn api_step4_generate_image(
         .unwrap_or(0);
     let steps = body.get("steps").and_then(|v| v.as_i64()).unwrap_or(6);
     let (model, port) = extract_engine(&body, &ws);
+    if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        ws["engine"]["lang"] = json!(lang);
+    }
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -485,6 +491,9 @@ async fn api_step_action(
     }
     let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
     let (model, port) = extract_engine(&body, &ws);
+    if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        ws["engine"]["lang"] = json!(lang);
+    }
 
     match (action, idx) {
         ("rechoose_topic", 0) => {
@@ -1106,6 +1115,9 @@ async fn api_report_generate(
     };
     let use_local = body.get("useLocalModel").and_then(|v| v.as_bool()).unwrap_or(true);
     let (model, port) = extract_engine(&body, &ws);
+    if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        ws["engine"]["lang"] = json!(lang);
+    }
     match workflow::generate_project_report(&ws, use_local, &model, port).await {
         Ok((md, ai)) => {
             ws["report"]["markdown"] = json!(md);

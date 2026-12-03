@@ -26,6 +26,16 @@ const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 七�
 请只使用自然、亲切、适合现场口头播报的中文回复（每次 2-4 句，简洁有力）。\
 严格区分学生提交的真实材料、推论与待核实项；不要编造未发生的访谈原话或实测结论。";
 
+pub fn system_prompt_for_lang(lang: &str) -> String {
+    if lang.eq_ignore_ascii_case("en") {
+        format!(
+            "{AIDT_SYSTEM}\nIMPORTANT: The user's interface language is English. Always write the `reply` and conversational guidance in warm, concise, natural English (2-4 sentences). Keep all JSON schema property names exact."
+        )
+    } else {
+        AIDT_SYSTEM.to_string()
+    }
+}
+
 pub fn scamper_base_prompt(method: &str) -> &'static str {
     match method {
         "S · 替换" => "可以换掉哪一个人、工具或环节？",
@@ -248,7 +258,12 @@ async fn understand_and_reply_with_llm(
 2. `reply`：以亲切专业的「现场引导师」口吻用 2–3 句自然中文回应学生——先简短肯定并复述你理解到的核心内容（若学生有提问则直接解答），再自然引导下一步缺失的字段或下一步动作。",
         all_keys.join("、")
     );
-    let parsed = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.2, 480)
+    let sys_prompt = if existing.get("__lang").and_then(|v| v.as_str()) == Some("en") {
+        system_prompt_for_lang("en")
+    } else {
+        AIDT_SYSTEM.to_string()
+    };
+    let parsed = ollama::generate_json(model, port, &sys_prompt, &prompt, schema, 0.2, 480)
         .await
         .ok()?;
 
@@ -957,10 +972,15 @@ pub async fn process_step_message(
     ];
     let step_label = step_titles.get(step_index).copied().unwrap_or("设计思维工作坊");
     let req_keys = STEP_REQUIRED[step_index];
-    let existing = ws
+    let mut existing = ws
         .pointer(&format!("/steps/{step_index}/fields"))
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if let Some(lang) = ws.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        if let Some(obj) = existing.as_object_mut() {
+            obj.insert("__lang".to_string(), json!(lang));
+        }
+    }
 
     let mut ai = false;
     let mut llm_reply = String::new();
@@ -1354,10 +1374,15 @@ pub async fn backfill_fields_from_activity_transcript(
         return Vec::new();
     }
     let req_keys = STEP_REQUIRED[step_index];
-    let existing = ws
+    let mut existing = ws
         .pointer(&format!("/steps/{step_index}/fields"))
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if let Some(lang) = ws.pointer("/engine/lang").and_then(|v| v.as_str()) {
+        if let Some(obj) = existing.as_object_mut() {
+            obj.insert("__lang".to_string(), json!(lang));
+        }
+    }
 
     let extracted = if !model.trim().is_empty() {
         if let Some((ext, _)) = understand_and_reply_with_llm(

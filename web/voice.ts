@@ -1,3 +1,5 @@
+import { getSpeechLocale } from './i18n';
+
 export interface VoiceStatus {
   ok: boolean;
   mode: string;
@@ -206,8 +208,8 @@ export class FacilitatorVoiceController {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       return new Promise<void>((resolve) => {
         const utter = new SpeechSynthesisUtterance(clean);
-        utter.lang = 'zh-CN';
-        utter.rate = 1.05;
+        utter.lang = getSpeechLocale();
+        utter.rate = 1.02;
         utter.onend = () => {
           this.speaking = false;
           this.syncNativeMute();
@@ -272,7 +274,7 @@ export class FacilitatorVoiceController {
           this.callbacks.onError(msg);
         }
       };
-      this.postNativeSpeech({ action: 'start' });
+      this.postNativeSpeech({ action: 'start', locale: getSpeechLocale() });
       this.syncNativeMute();
       return;
     }
@@ -377,7 +379,7 @@ export class FacilitatorVoiceController {
           return;
         }
         const rec = new SR();
-        rec.lang = 'zh-CN';
+        rec.lang = getSpeechLocale();
         rec.continuous = true;
         rec.interimResults = true;
         rec.onresult = (event: any) => {

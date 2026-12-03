@@ -8,6 +8,7 @@ import {
   detectTimerRequestFromText,
   openActivityTimerModal,
 } from './activity';
+import { STEP_META_EN, getLang, getSpeechLocale, isEn, setLang, t } from './i18n';
 import {
   CARD_TITLES,
   LOGO_HORIZONTAL,
@@ -324,7 +325,7 @@ async function downloadPdfFromHtml(
 function currentEnginePayload() {
   const port = workshop?.engine.port || engineStatus.port || 11434;
   if (!engineStatus.ok) {
-    return { port, model: '' };
+    return { port, model: '', lang: getLang() };
   }
   const preferred = workshop?.engine.model || '';
   const installedNames = engineStatus.models.map((m) => m.name);
@@ -332,7 +333,7 @@ function currentEnginePayload() {
     preferred && installedNames.includes(preferred)
       ? preferred
       : engineStatus.activeModel || installedNames[0] || preferred;
-  return { port, model: resolved };
+  return { port, model: resolved, lang: getLang() };
 }
 
 function isUnlocked(n: number): boolean {
@@ -767,7 +768,7 @@ function renderTopbar() {
 
   topbarEl.innerHTML = `
     <div class="topbar-left">
-      <div class="brand-lockup" id="nav-home" title="返回小组与项目大厅">
+      <div class="brand-lockup" id="nav-home" title="${t('返回小组与项目大厅', 'Back to Teams & Projects')}">
         <img src="${LOGO_HORIZONTAL}" alt="中国传媒大学 设计思维学院" />
         <span class="brand-x-sep">×</span>
         <div class="partner-lockup">
@@ -776,7 +777,7 @@ function renderTopbar() {
         </div>
         <span class="brand-divider"></span>
         <div class="brand-subtitle">
-          <strong>AIDT 七步工作坊</strong>
+          <strong>${t('AIDT 七步工作坊', 'AIDT 7-Step Workshop')}</strong>
           <small>${escapeHtml(subtitleText)}</small>
         </div>
       </div>
@@ -787,13 +788,19 @@ function renderTopbar() {
         <span class="engine-dot" data-state="${dotState}"></span>
         <span>${escapeHtml(engineLabel)}</span>
       </button>
-      <button id="btn-lobby" class="${page === -2 ? 'primary' : ''}">小组大厅</button>
-      <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">项目总览</button>
-      <button id="btn-review" class="${page === 6 ? 'primary' : ''}">成果回顾</button>
-      <button id="btn-models" class="${page === 8 ? 'primary' : ''}">${hasDownloadingModel ? '模型管理 (下载中)' : '模型管理'}</button>
+      <button id="btn-lang-toggle" type="button" title="${t('切换中/英文界面（默认跟随系统语言）', 'Switch Chinese / English (auto-detects system locale)')}">${isEn() ? '中文' : 'EN'}</button>
+      <button id="btn-lobby" class="${page === -2 ? 'primary' : ''}">${t('小组大厅', 'Teams')}</button>
+      <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">${t('项目总览', 'Overview')}</button>
+      <button id="btn-review" class="${page === 6 ? 'primary' : ''}">${t('成果回顾', 'Artifacts')}</button>
+      <button id="btn-models" class="${page === 8 ? 'primary' : ''}">${hasDownloadingModel ? t('模型管理 (下载中)', 'Models (Downloading)') : t('模型管理', 'Models')}</button>
     </div>
   `;
 
+  topbarEl.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
+    setLang(isEn() ? 'zh' : 'en');
+    renderTopbar();
+    render();
+  });
   topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#bc-lobby')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#bc-overview')?.addEventListener('click', () => go(-1));
@@ -1191,30 +1198,30 @@ function renderLobby() {
   appEl.innerHTML = `
     <div class="hero lobby-hero">
       <div>
-        <span class="hero-tag">中国传媒大学 · 设计思维学院 · Powered by WorkspaceX</span>
-        <h1>小组与项目工作台</h1>
-        <p>每个小组拥有独立的七步设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。</p>
+        <span class="hero-tag">${t('中国传媒大学 · 设计思维学院 · Powered by WorkspaceX', 'CUC School of Design Thinking · Powered by WorkspaceX')}</span>
+        <h1>${t('小组与项目工作台', 'Teams & Workshop Lobby')}</h1>
+        <p>${t('每个小组拥有独立的七步设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。', 'Each team gets a dedicated 7-step Design Thinking workspace with conversation logs, printable artifact cards, and a 6-chapter project report.')}</p>
       </div>
     </div>
 
     <section class="lobby-create-card">
       <div class="lobby-section-head">
-        <h2>创建新小组 / 项目</h2>
-        <small>创建后将自动为该小组初始化全新的七步工作坊进度</small>
+        <h2>${t('创建新小组 / 项目', 'Create New Team / Project')}</h2>
+        <small>${t('创建后将自动为该小组初始化全新的七步工作坊进度', 'Automatically initializes a fresh 7-step workshop for this team')}</small>
       </div>
       <form id="lobby-create-form">
         <div class="lobby-form-grid">
           <label>
-            <span>小组名称 *</span>
-            <input id="lobby-team-name" type="text" required placeholder="例如：第 1 组 · 创新先锋队" />
+            <span>${t('小组名称 *', 'Team Name *')}</span>
+            <input id="lobby-team-name" type="text" required placeholder="${t('例如：第 1 组 · 创新先锋队', 'e.g., Team 1 · Innovators')}" />
           </label>
           <label>
-            <span>项目主题（可选）</span>
-            <input id="lobby-project-title" type="text" placeholder="例如：校园低碳出行体验优化" />
+            <span>${t('项目主题（可选）', 'Project Topic (Optional)')}</span>
+            <input id="lobby-project-title" type="text" placeholder="${t('例如：校园低碳出行体验优化', 'e.g., Campus Low-Carbon Commute')}" />
           </label>
           <label>
-            <span>小组成员（可选）</span>
-            <input id="lobby-members" type="text" placeholder="例如：张三、李四、王五" />
+            <span>${t('小组成员（可选）', 'Team Members (Optional)')}</span>
+            <input id="lobby-members" type="text" placeholder="${t('例如：张三、李四、王五', 'e.g., Alice, Bob, Carol')}" />
           </label>
         </div>
         <div class="field-pills" style="margin-top:10px;margin-bottom:4px">
@@ -1676,6 +1683,11 @@ function renderStage() {
   if (!workshop) return;
   const idx = page;
   const meta = STEP_META[idx];
+  const metaEn = STEP_META_EN[idx];
+  const stepTitle = isEn() && metaEn ? metaEn.title : meta.title;
+  const stepSubtitle = isEn() && metaEn ? metaEn.subtitle : meta.subtitle;
+  const stepPrompt = isEn() && metaEn ? metaEn.prompt : meta.prompt;
+  const stepTableAction = isEn() && metaEn ? metaEn.tableAction : meta.tableAction;
   const st = workshop.steps[idx];
 
   // Auto-materialize live preview cards whenever step materials are ready so right panel never stays blank!
@@ -1757,19 +1769,22 @@ function renderStage() {
           </div>
         </div>
         <div class="table-action-card">
-          <div class="table-action-text">${escapeHtml(meta.tableAction)}</div>
+          <div class="table-action-text">${escapeHtml(stepTableAction)}</div>
           <div class="table-action-btns">
             <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
               ${
                 idx === 1 && !st.ready
-                  ? '⏱ 5 分钟小组讨论 · 制定访谈问题'
+                  ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
                   : idx === 1 && st.ready
-                    ? '🎙 8 分钟录音访谈（实时转录保存）'
-                    : `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`
+                    ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
+                    : t(
+                        `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
+                        `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
+                      )
               }
             </button>
             <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
-              📷 上传白板/便利贴${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
+              ${t('📷 上传白板/便利贴', '📷 Upload Whiteboard')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
             </label>
             <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
           </div>
@@ -1794,11 +1809,11 @@ function renderStage() {
           <div class="turn">
             <div class="turn-head">
               <span class="avatar">AI</span>
-              <strong>AIDT · ${meta.title}</strong>
-              <span class="ai-badge">${engineStatus.ok ? '本地模型在线' : '离线模板模式'}</span>
+              <strong>AIDT · ${escapeHtml(stepTitle)}</strong>
+              <span class="ai-badge">${engineStatus.ok ? t('本地模型在线', 'Local AI Online') : t('离线模板模式', 'Offline Template Mode')}</span>
             </div>
-            <p>${meta.subtitle}<br>最终产出：${meta.cardIndexes.map((i) => CARD_TITLES[i]).join('、')}</p>
-            <p>${meta.prompt}</p>
+            <p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => CARD_TITLES[i]).join('、')}</p>
+            <p>${escapeHtml(stepPrompt)}</p>
             <small style="color:var(--muted)">每轮只提示当前需要的一项。当前输入：<strong>${escapeHtml(nextField)}</strong>。也可发送「确认生成产物」检查材料完整性。</small>
           </div>
           ${
@@ -2328,7 +2343,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             }
           };
           try {
-            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start' });
+            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start', locale: getSpeechLocale() });
             (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
           } catch {}
           return;
@@ -2355,7 +2370,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
         const startRecognition = () => {
           const rec = new SpeechRec();
-          rec.lang = 'zh-CN';
+          rec.lang = getSpeechLocale();
           rec.continuous = true;
           rec.interimResults = true;
           rec.onresult = (event: any) => {
@@ -3823,18 +3838,18 @@ function renderModelsPage() {
   appEl.innerHTML = `
     <div class="models-head">
       <div>
-        <h1>本地模型管理</h1>
-        <p>一站式管理工作坊所需的本地大模型、全双工语音与原型图片引擎，支持暂停保留进度与断点续传。</p>
+        <h1>${t('本地模型管理', 'Local Model Manager')}</h1>
+        <p>${t('一站式管理工作坊所需的本地大模型、全双工语音与原型图片引擎，支持暂停保留进度与断点续传。', 'Manage local LLMs, voice engines, and prototype image models in one place with resumable downloads.')}</p>
       </div>
       <div class="models-toolbar">
         <label class="models-mirror-label">
-          <span>下载源</span>
+          <span>${t('下载源', 'Download Mirror')}</span>
           <select id="models-mirror-select">
-            <option value="https://hf-mirror.com" ${selectedMirror === 'https://hf-mirror.com' ? 'selected' : ''}>国内加速镜像 (hf-mirror.com)</option>
-            <option value="https://huggingface.co" ${selectedMirror === 'https://huggingface.co' ? 'selected' : ''}>HuggingFace 官方 (huggingface.co)</option>
+            <option value="https://hf-mirror.com" ${selectedMirror === 'https://hf-mirror.com' ? 'selected' : ''}>${t('国内加速镜像 (hf-mirror.com)', 'China Mirror (hf-mirror.com)')}</option>
+            <option value="https://huggingface.co" ${selectedMirror === 'https://huggingface.co' ? 'selected' : ''}>${t('HuggingFace 官方 (huggingface.co)', 'HuggingFace Official (huggingface.co)')}</option>
           </select>
         </label>
-        <button type="button" id="btn-models-refresh">刷新状态</button>
+        <button type="button" id="btn-models-refresh">${t('刷新状态', 'Refresh')}</button>
       </div>
     </div>
     <div id="models-catalog-body"></div>

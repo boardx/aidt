@@ -4,8 +4,9 @@ import Speech
 import AVFoundation
 
 final class NativeSpeechController {
-    private let recognizer: SFSpeechRecognizer? =
+    private var recognizer: SFSpeechRecognizer? =
         SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) ?? SFSpeechRecognizer()
+    private var activeLocaleId: String = "zh-CN"
     private let audioEngine = AVAudioEngine()
     private var engineRunning: Bool = false
     private let requestLock = NSLock()
@@ -34,9 +35,18 @@ final class NativeSpeechController {
         }
     }
 
-    func start() {
+    func start(localeIdentifier: String = "zh-CN") {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            let targetLocale = localeIdentifier.isEmpty ? "zh-CN" : localeIdentifier
+            if targetLocale != self.activeLocaleId {
+                self.activeLocaleId = targetLocale
+                self.recognizer = SFSpeechRecognizer(locale: Locale(identifier: targetLocale)) ?? SFSpeechRecognizer()
+                if self.isRunning {
+                    self.startRecognitionTask()
+                    return
+                }
+            }
             if self.isRunning {
                 // Already running — ensure a live recognition task exists
                 if self.recognitionTask == nil {
@@ -506,7 +516,8 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
               let action = dict["action"] as? String else { return }
         switch action {
         case "start":
-            speechController.start()
+            let loc = dict["locale"] as? String ?? "zh-CN"
+            speechController.start(localeIdentifier: loc)
         case "stop":
             speechController.stop()
         case "setMuted":

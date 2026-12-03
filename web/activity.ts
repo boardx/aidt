@@ -1,4 +1,5 @@
 import type { BoardPhoto } from './types';
+import { ACTIVITY_SPEC_EN, getSpeechLocale, isEn, t } from './i18n';
 
 export interface StepActivitySpec {
   stepIndex: number;
@@ -69,7 +70,8 @@ export function detectTimerRequestFromText(text: string): { minutes: number; dur
   const numPat = '(\\d{1,2}|三十|二十|十五|十二|十一|[一二两三四五六七八九十])';
   const m =
     clean.match(new RegExp(`(?:计时|限时|进行|做|开展|给你们|用|花)\\s*${numPat}\\s*分钟`)) ||
-    clean.match(new RegExp(`${numPat}\\s*分钟(?:的)?(?:快速)?(?:头脑风暴|小组讨论|讨论|便利贴|白板|共创|速写|绘制|复盘|测试|梳理)`));
+    clean.match(new RegExp(`${numPat}\\s*分钟(?:的)?(?:快速)?(?:头脑风暴|小组讨论|讨论|便利贴|白板|共创|速写|绘制|复盘|测试|梳理)`)) ||
+    clean.match(/(\d{1,2})\s*(?:-|\s)?(?:min|mins|minute|minutes)\b/i);
   if (!m) return null;
   const mins = parseChineseOrArabicMinutes(m[1]);
   if (!Number.isFinite(mins) || mins < 1 || mins > 30) return null;
@@ -156,7 +158,11 @@ export interface ActivityModalOptions {
 export function openActivityTimerModal(opts: ActivityModalOptions) {
   document.getElementById('activity-timer-overlay')?.remove();
 
-  const spec = STEP_ACTIVITIES[opts.stepIndex] || STEP_ACTIVITIES[0];
+  const specZh = STEP_ACTIVITIES[opts.stepIndex] || STEP_ACTIVITIES[0];
+  const specEn = ACTIVITY_SPEC_EN[opts.stepIndex] || ACTIVITY_SPEC_EN[0];
+  const spec = isEn()
+    ? { ...specZh, title: specEn.title, guideTip: specEn.guideTip, photoPrompt: specEn.photoPrompt }
+    : specZh;
   const title = opts.title || spec.title;
   let totalSeconds = Math.max(30, opts.durationSeconds || spec.defaultSeconds);
   let remainingSeconds = totalSeconds;
@@ -184,11 +190,11 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     <div class="activity-modal" role="dialog" aria-modal="true" aria-label="${title}">
       <div class="activity-modal-head">
         <div>
-          <span class="activity-step-badge">第 0${opts.stepIndex + 1} 步 · ${opts.autoTriggeredByAI ? 'AI 引导师自动启动计时' : '小组限时共创活动'}</span>
+          <span class="activity-step-badge">${t(`第 0${opts.stepIndex + 1} 步`, `Step 0${opts.stepIndex + 1}`)} · ${opts.autoTriggeredByAI ? t('AI 引导师自动启动计时', 'Auto-Started by AI Facilitator') : t('小组限时共创活动', 'Timed Team Activity')}</span>
           <h2>${title}</h2>
           <p class="activity-guide-tip">📌 ${spec.guideTip}</p>
         </div>
-        <button type="button" class="ghost" id="act-btn-close" title="关闭窗口">✕</button>
+        <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
       </div>
 
       <div class="activity-timer-banner" id="act-timer-banner">
@@ -196,13 +202,13 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
           <div class="activity-rec-status" id="act-rec-status">
             <span class="rec-dot"></span>
-            <span id="act-rec-label">正在自动开启小组讨论录音与实时转录…</span>
+            <span id="act-rec-label">${t('正在自动开启小组讨论录音与实时转录…', 'Starting automatic team recording & live transcription…')}</span>
           </div>
         </div>
         <div class="activity-timer-actions">
-          <button type="button" id="act-btn-pause">⏸ 暂停</button>
-          <button type="button" id="act-btn-add-min">+1 分钟</button>
-          <button type="button" class="accent" id="act-btn-finish">✨ 结束并 AI 总结</button>
+          <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
+          <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1 min')}</button>
+          <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并 AI 总结', '✨ Finish & Summarize')}</button>
         </div>
         <div class="activity-progress-track">
           <div class="activity-progress-fill" id="act-progress-fill" style="width:100%"></div>
@@ -212,31 +218,31 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       <div class="activity-body-grid">
         <section class="activity-card">
           <div class="activity-card-head">
-            <strong>🎙 小组讨论实时录音转录</strong>
-            <span id="act-save-status" class="activity-save-status">${committedBase ? '✓ 已载入上次实时存档' : '实时保存就绪'}</span>
+            <strong>${t('🎙 小组讨论实时录音转录', '🎙 Live Discussion Transcript')}</strong>
+            <span id="act-save-status" class="activity-save-status">${committedBase ? t('✓ 已载入上次实时存档', '✓ Restored saved transcript') : t('实时保存就绪', 'Auto-save ready')}</span>
           </div>
           <div id="act-interim-pill" class="activity-interim-live" hidden></div>
-          <textarea id="act-transcript" class="activity-transcript" placeholder="小组讨论时，语音将实时逐字转录并自动保存到本机；你也可以直接补充或修正要点…"></textarea>
+          <textarea id="act-transcript" class="activity-transcript" placeholder="${t('小组讨论时，语音将实时逐字转录并自动保存到本机；你也可以直接补充或修正要点…', 'Speech will transcribe here live and auto-save locally; you can also type or edit notes…')}"></textarea>
           <div id="act-summary-box" class="activity-summary-box" hidden></div>
         </section>
 
         <section class="activity-card activity-photo-card" id="act-photo-card">
           <div class="activity-card-head">
-            <strong>📷 线下白板 / 便利贴拍照上传</strong>
-            <span id="act-photo-count" class="activity-photo-count">已上传 ${photos.length} 张</span>
+            <strong>${t('📷 线下白板 / 便利贴拍照上传', '📷 Whiteboard / Sticky-Note Photos')}</strong>
+            <span id="act-photo-count" class="activity-photo-count">${t(`已上传 ${photos.length} 张`, `${photos.length} uploaded`)}</span>
           </div>
           <p class="activity-photo-prompt">${spec.photoPrompt}</p>
           <label class="activity-upload-btn">
             <input type="file" id="act-photo-input" accept="image/*" multiple hidden />
-            <span>📷 选择或拍摄白板 / 便利贴照片</span>
+            <span>${t('📷 选择或拍摄白板 / 便利贴照片', '📷 Upload Whiteboard / Sticky-Note Photos')}</span>
           </label>
           <div class="activity-photo-grid" id="act-photo-grid"></div>
         </section>
       </div>
 
       <div class="activity-modal-foot">
-        <span class="activity-foot-hint" id="act-foot-hint">计时结束将自动停止录音、调用本地模型总结讨论要点，并提醒上传白板照片。</span>
-        <button type="button" class="primary" id="act-btn-done" hidden>完成并返回工作坊</button>
+        <span class="activity-foot-hint" id="act-foot-hint">${t('计时结束将自动停止录音、调用本地模型总结讨论要点，并提醒上传白板照片。', 'When time ends, recording stops automatically, local AI summarizes the discussion, and reminds you to upload whiteboard photos.')}</span>
+        <button type="button" class="primary" id="act-btn-done" hidden>${t('完成并返回工作坊', 'Done & Return')}</button>
       </div>
     </div>
   `;
@@ -409,7 +415,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         }
       };
       try {
-        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start' });
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start', locale: getSpeechLocale() });
         (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
       } catch {}
       return;
@@ -422,7 +428,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
     try {
       const rec = new SR();
-      rec.lang = 'zh-CN';
+      rec.lang = getSpeechLocale();
       rec.continuous = true;
       rec.interimResults = true;
       rec.onresult = (event: any) => {
