@@ -221,8 +221,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             <strong>${t('🎙 小组讨论实时录音转录', '🎙 Live Discussion Transcript')}</strong>
             <span id="act-save-status" class="activity-save-status">${committedBase ? t('✓ 已载入上次实时存档', '✓ Restored saved transcript') : t('实时保存就绪', 'Auto-save ready')}</span>
           </div>
-          <div id="act-interim-pill" class="activity-interim-live" hidden></div>
-          <textarea id="act-transcript" class="activity-transcript" placeholder="${t('小组讨论时，语音将实时逐字转录并自动保存到本机；你也可以直接补充或修正要点…', 'Speech will transcribe here live and auto-save locally; you can also type or edit notes…')}"></textarea>
+          <textarea id="act-transcript" class="activity-transcript" placeholder="${t('小组讨论时，语音将直接在此实时逐字转录并自动保存到本机；你也可以直接补充或修正要点…', 'Speech will transcribe live right here and auto-save locally; you can also type or edit notes…')}"></textarea>
           <div id="act-summary-box" class="activity-summary-box" hidden></div>
         </section>
 
@@ -253,8 +252,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const recStatusEl = overlay.querySelector('#act-rec-status') as HTMLElement;
   const recLabelEl = overlay.querySelector('#act-rec-label') as HTMLElement;
   const saveStatusEl = overlay.querySelector('#act-save-status') as HTMLElement;
-  const interimPillEl = overlay.querySelector('#act-interim-pill') as HTMLElement;
   const transcriptEl = overlay.querySelector('#act-transcript') as HTMLTextAreaElement;
+  let lastManualEditAt = 0;
   if (committedBase) {
     transcriptEl.value = committedBase;
   }
@@ -302,16 +301,10 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
 
   const renderTranscriptBox = () => {
     const full = getFullTranscript();
-    if (document.activeElement !== transcriptEl) {
+    // Always stream live text directly inside the textarea (unless user typed manually within last 1.5s)
+    if (Date.now() - lastManualEditAt > 1500) {
       transcriptEl.value = full;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
-    }
-    if (interimLine.trim()) {
-      interimPillEl.hidden = false;
-      interimPillEl.textContent = `🎙 实时识别中：${interimLine.trim()}`;
-    } else {
-      interimPillEl.hidden = true;
-      interimPillEl.textContent = '';
     }
   };
 
@@ -342,6 +335,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   };
 
   transcriptEl.addEventListener('input', () => {
+    lastManualEditAt = Date.now();
     committedBase = transcriptEl.value;
     interimLine = '';
     schedulePersistTranscript(1000);
@@ -350,22 +344,16 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const appendCommittedText = (text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    if (document.activeElement === transcriptEl) {
-      committedBase = transcriptEl.value.trim();
-    }
     committedBase = committedBase ? `${committedBase}\n${clean}` : clean;
     interimLine = '';
     transcriptEl.value = committedBase;
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
-    interimPillEl.hidden = true;
-    interimPillEl.textContent = '';
     void persistTranscriptNow(false);
   };
 
   const stopRecording = () => {
     recording = false;
     interimLine = '';
-    interimPillEl.textContent = '';
     recStatusEl.classList.remove('is-recording');
     if (usingNativeSpeech) {
       usingNativeSpeech = false;
