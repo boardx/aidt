@@ -33,7 +33,7 @@ async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "server": "aidt-rust",
-        "version": "2.0.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "uptimeSecs": state.started_at.elapsed().as_secs()
     }))
 }
@@ -95,7 +95,7 @@ async fn api_voice_tts(
     Json(body): Json<Value>,
 ) -> Response {
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let speed = body.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let speed = body.get("speed").and_then(|v| v.as_f64()).unwrap_or(0.92) as f32;
     if text.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少朗读文本");
     }
@@ -487,6 +487,11 @@ async fn api_step_action(
     let (model, port) = extract_engine(&body, &ws);
 
     match (action, idx) {
+        ("rechoose_topic", 0) => {
+            ws["steps"][0]["ready"] = json!(false);
+            ws["steps"][0]["confirmed"] = json!(false);
+            ws["steps"][0]["chosen"] = Value::Null;
+        }
         ("choose_topic", 0) => {
             let i = body.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let chosen = ws.pointer(&format!("/steps/0/candidates/{i}")).and_then(|v| v.as_str()).map(String::from);
@@ -609,8 +614,21 @@ async fn api_step_action(
             }
         }
         ("choose_hmw", 2) => {
-            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             ws["steps"][2]["hmwChoice"] = json!(text);
+            let has_persona = ws.pointer("/steps/2/personaChosen").and_then(|v| v.as_str()).is_some();
+            if has_persona && !text.is_empty() {
+                ws["steps"][2]["ready"] = json!(true);
+                ws["steps"][2]["canConfirm"] = json!(true);
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("选定本轮 HMW：{text}"),
+                    "reply": format!("已定稿本轮 HMW：「{text}」。右侧已同步 HMW 卡（3-2），核对无误后点击「确认本步成果」解锁第 04 步创意发散！"),
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
         }
         ("ideas_phase", 3) => {
             let phase = body.get("phase").and_then(|v| v.as_str()).unwrap_or("start");
@@ -635,31 +653,90 @@ async fn api_step_action(
         }
         ("ideas_vote", 3) => {
             let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let delta = body.get("delta").and_then(|v| v.as_i64()).unwrap_or(1);
             if let Some(votes) = ws.pointer_mut("/steps/3/ideas/votes").and_then(|v| v.as_object_mut()) {
                 let cur = votes.get(&text).and_then(|v| v.as_i64()).unwrap_or(0);
-                votes.insert(text, json!(cur + 1));
+                votes.insert(text, json!((cur + delta).max(0)));
             }
         }
         ("ideas_select_winner", 3) => {
-            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             ws["steps"][3]["fields"]["一句话点子"] = json!(text);
             ws["steps"][3]["ideas"]["phase"] = json!("usage");
+            if let Some(notes) = ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("选定胜出点子：{text}"),
+                    "reply": format!("已选定「{text}」作为本轮收敛方案！接下来请直接描述用户的「使用过程」（3-4 步核心操作即可）。"),
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
         }
         ("select_prototype_type", 4) => {
             let t_idx = body.get("typeIndex").and_then(|v| v.as_i64()).unwrap_or(0);
             ws["steps"][4]["prototypeImage"] = json!(t_idx);
             ws["steps"][4]["storyApproved"] = json!(false);
+            let type_label = match t_idx {
+                0 => "界面草图原型",
+                1 => "实物/服务流程原型",
+                _ => "九宫格故事板原型",
+            };
             if t_idx == 2 {
                 let (panels, _) = workflow::generate_storyboard_panels(&ws, &model, port).await;
                 ws["steps"][4]["storyboardPanels"] = json!(panels);
+            }
+            let has_use = !ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty();
+            let has_desc = !ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty();
+            if has_use && has_desc {
+                ws["steps"][4]["canConfirm"] = json!(true);
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                let hint = if t_idx == 2 {
+                    "已生成九宫格故事板分镜草稿，请核对并点击「确认故事板」或用本地 SD 1.5 + LCM 生成分镜图。"
+                } else {
+                    "可点击「用本地 SD 1.5 + LCM 生成原型主图」或上传手绘原型照片，完成后点击确认本步。"
+                };
+                notes.push(json!({
+                    "value": format!("选定原型形式：{type_label}"),
+                    "reply": format!("已选定「{type_label}」。{hint}"),
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
             }
         }
         ("upload_prototype_image", 4) => {
             let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
             ws["steps"][4]["customPrototypeImage"] = json!(data_url);
+            if !data_url.is_empty() {
+                if ws["steps"][4].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
+                    ws["steps"][4]["boardPhotos"] = json!([]);
+                }
+                if let Some(arr) = ws["steps"][4]["boardPhotos"].as_array_mut() {
+                    arr.push(json!({
+                        "id": uuid::Uuid::new_v4().to_string(),
+                        "dataUrl": data_url,
+                        "name": "第05步-原型草图.jpg",
+                        "caption": "原型展示图",
+                        "uploadedAt": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
         }
         ("approve_storyboard", 4) => {
             ws["steps"][4]["storyApproved"] = json!(true);
+            let has_use = !ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty();
+            let has_desc = !ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty();
+            if has_use && has_desc {
+                ws["steps"][4]["canConfirm"] = json!(true);
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": "确认九宫格故事板",
+                    "reply": "九宫格故事板已定稿并同步至右侧原型说明卡（5-1），核对无误后即可点击「确认本步成果」进入第 06 步测试！",
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
         }
         ("confirm_test_materials", 5) => {
             if ws.pointer("/steps/5/fields/测试目标").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
@@ -671,6 +748,150 @@ async fn api_step_action(
                     "value": "确认并导出测试材料",
                     "reply": "右侧已生成测试问题清单（6-1）与空白四格反馈表（6-2）。完成现场测试后，请提交「现场反馈」与「本轮改进」。",
                     "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("upload_board_photo", _) => {
+            if idx >= 6 {
+                return json_err(StatusCode::BAD_REQUEST, "无效的步骤编号");
+            }
+            let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if data_url.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "缺少照片数据");
+            }
+            if data_url.len() > 8 * 1024 * 1024 {
+                return json_err(StatusCode::PAYLOAD_TOO_LARGE, "照片体积超过 8 MB，请压缩后重试");
+            }
+            let name = body
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("线下白板与便利贴照片.jpg")
+                .trim()
+                .to_string();
+            let caption = body
+                .get("caption")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let photo_id = uuid::Uuid::new_v4().to_string();
+            let photo_entry = json!({
+                "id": photo_id,
+                "dataUrl": data_url,
+                "name": name,
+                "caption": caption,
+                "uploadedAt": chrono::Utc::now().to_rfc3339()
+            });
+            if ws["steps"][idx].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][idx]["boardPhotos"] = json!([]);
+            }
+            if let Some(arr) = ws["steps"][idx]["boardPhotos"].as_array_mut() {
+                arr.push(photo_entry);
+            }
+            if idx == 1 && ws["steps"][1].get("discoveryPhoto").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                ws["steps"][1]["discoveryPhoto"] = json!(data_url);
+            }
+            if idx == 4 && ws["steps"][4].get("customPrototypeImage").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                ws["steps"][4]["customPrototypeImage"] = json!(data_url);
+            }
+            if let Some(notes) = ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("📷 已上传线下白板/便利贴照片：{name}"),
+                    "reply": "已归档小组线下白板与便利贴照片！你可以继续补充语音讨论要点，或核对后确认本步产物。",
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("delete_board_photo", _) => {
+            if idx >= 6 {
+                return json_err(StatusCode::BAD_REQUEST, "无效的步骤编号");
+            }
+            let photo_id = body.get("photoId").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(arr) = ws["steps"][idx].get_mut("boardPhotos").and_then(|v| v.as_array_mut()) {
+                arr.retain(|item| item.get("id").and_then(|v| v.as_str()) != Some(photo_id));
+            }
+        }
+        ("save_activity_transcript", _) => {
+            if idx >= 6 {
+                return json_err(StatusCode::BAD_REQUEST, "无效的步骤编号");
+            }
+            let transcript = body
+                .get("transcript")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            ws["steps"][idx]["liveTranscript"] = json!(transcript);
+            ws["steps"][idx]["liveTranscriptUpdatedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        }
+        ("summarize_activity", _) => {
+            if idx >= 6 {
+                return json_err(StatusCode::BAD_REQUEST, "无效的步骤编号");
+            }
+            let transcript = body
+                .get("transcript")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let duration_secs = body
+                .get("durationSeconds")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(300);
+            let activity_title = body
+                .get("activityTitle")
+                .and_then(|v| v.as_str())
+                .unwrap_or("小组限时讨论")
+                .trim()
+                .to_string();
+            let (mut summary, ai) = workflow::summarize_activity_discussion(
+                &ws,
+                idx,
+                &transcript,
+                duration_secs,
+                &activity_title,
+                &model,
+                port,
+            )
+            .await;
+            let filled_keys = workflow::backfill_fields_from_activity_transcript(
+                &mut ws,
+                idx,
+                &transcript,
+                &model,
+                port,
+            )
+            .await;
+            if !filled_keys.is_empty() {
+                summary.push_str(&format!("\n\n✓ 已自动从讨论中提取并回填字段：{}", filled_keys.join("、")));
+            }
+            ws["steps"][idx]["liveTranscript"] = json!(transcript);
+            if ws["steps"][idx].get("activityLogs").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][idx]["activityLogs"] = json!([]);
+            }
+            if let Some(arr) = ws["steps"][idx]["activityLogs"].as_array_mut() {
+                arr.push(json!({
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "title": activity_title,
+                    "durationSeconds": duration_secs,
+                    "transcript": transcript,
+                    "summary": summary,
+                    "aiPowered": ai,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+            if let Some(notes) = ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
+                let user_msg = if transcript.is_empty() {
+                    format!("⏱ 完成「{activity_title}」（计时结束）")
+                } else {
+                    format!("🎙 「{activity_title}」小组讨论录音转录：\n{transcript}")
+                };
+                notes.push(json!({
+                    "value": user_msg,
+                    "reply": summary,
+                    "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
             }
@@ -691,6 +912,9 @@ async fn api_step_action(
                         }
                     }
                 }
+            }
+            for next_i in (idx + 1)..6 {
+                workflow::sync_step_handoff(&mut ws, next_i);
             }
         }
         ("update_field", _) => {
@@ -811,6 +1035,9 @@ async fn api_step_action(
                     }
                 }
             }
+            for next_i in (idx + 1)..6 {
+                workflow::sync_step_handoff(&mut ws, next_i);
+            }
         }
         _ => return json_err(StatusCode::BAD_REQUEST, format!("不支持的操作：{action}")),
     }
@@ -859,7 +1086,10 @@ async fn api_report_fact(
     if !workflow::is_unlocked(&ws, 7) {
         return json_err(StatusCode::FORBIDDEN, "请先确认前六步。");
     }
-    let fid = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let fid = body.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if fid.is_empty() {
+        return json_err(StatusCode::BAD_REQUEST, "缺少报告补充项编号");
+    }
     let val = body.get("value").and_then(|v| v.as_str()).unwrap_or("待补");
     ws["report"]["facts"][fid] = json!(val);
     let _ = state.store.save_workshop(&mut ws);

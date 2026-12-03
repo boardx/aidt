@@ -20,6 +20,24 @@ export interface StoryboardPanel {
   desc: string;
 }
 
+export interface BoardPhoto {
+  id: string;
+  dataUrl: string;
+  name: string;
+  caption?: string;
+  uploadedAt?: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  title: string;
+  durationSeconds: number;
+  transcript: string;
+  summary: string;
+  aiPowered?: boolean;
+  timestamp?: string;
+}
+
 export interface StepState {
   confirmed: boolean;
   needsReview: boolean;
@@ -53,6 +71,10 @@ export interface StepState {
     newIdea: string;
   } | null;
   testChecklist: Record<string, string> | null;
+  boardPhotos?: BoardPhoto[];
+  activityLogs?: ActivityLog[];
+  liveTranscript?: string;
+  liveTranscriptUpdatedAt?: string;
 }
 
 export interface Workshop {

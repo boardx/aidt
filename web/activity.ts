@@ -1,0 +1,603 @@
+import type { BoardPhoto } from './types';
+
+export interface StepActivitySpec {
+  stepIndex: number;
+  title: string;
+  defaultSeconds: number;
+  guideTip: string;
+  photoPrompt: string;
+}
+
+export const STEP_ACTIVITIES: StepActivitySpec[] = [
+  {
+    stepIndex: 0,
+    title: '5 分钟问题聚焦与便利贴归类',
+    defaultSeconds: 300,
+    guideTip: '每人拿 3 张便利贴写下「目标用户」「具体场景」「遇到的问题」，贴到白板左侧归类讨论。',
+    photoPrompt: '请拍下小组归类后的「问题便利贴白板」上传，沉淀本步线下共创证据。',
+  },
+  {
+    stepIndex: 1,
+    title: '8 分钟实地访谈复盘与原话梳理',
+    defaultSeconds: 480,
+    guideTip: '小组围桌复盘真实访谈笔记，圈出最打动人的受访者原话与关键现场行为。',
+    photoPrompt: '请拍下「访谈现场照片」或「手写访谈便利贴墙」上传。',
+  },
+  {
+    stepIndex: 2,
+    title: '6 分钟人物画像与 HMW 提炼',
+    defaultSeconds: 360,
+    guideTip: '在白板或 A1 纸上合写受访者核心痛点与期望，共同拟定 2–3 条开放式 HMW。',
+    photoPrompt: '请拍下小组共创的「人物画像与 HMW 白板」上传。',
+  },
+  {
+    stepIndex: 3,
+    title: '8 分钟 Crazy 8s 头脑风暴与投票',
+    defaultSeconds: 480,
+    guideTip: '每人折 A4 纸 8 格限时手绘 8 个点子，贴上白板用圆点贴纸投票选出 1 个方案。',
+    photoPrompt: '请拍下小组的「Crazy 8s 手绘草图」与「白板投票结果」上传。',
+  },
+  {
+    stepIndex: 4,
+    title: '10 分钟低保真原型共创',
+    defaultSeconds: 600,
+    guideTip: '用白板、A4 纸或便签画出可测试的界面草图或九宫格故事板，标清用户操作路径。',
+    photoPrompt: '请拍下小组手绘的「原型草图 / 九宫格故事板」上传。',
+  },
+  {
+    stepIndex: 5,
+    title: '6 分钟用户测试与四格反馈整理',
+    defaultSeconds: 360,
+    guideTip: '展示原型请测试者体验，把反馈按「＋有效 / −不顺 / ？疑问 / ✦新点子」贴满四格表。',
+    photoPrompt: '请拍下「四格反馈白板 / 便利贴墙」上传，沉淀本轮迭代证据。',
+  },
+];
+
+function parseChineseOrArabicMinutes(raw: string): number {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const map: Record<string, number> = {
+    一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+    十一: 11, 十二: 12, 十五: 15, 二十: 20, 三十: 30,
+  };
+  return map[trimmed] || 0;
+}
+
+export function detectTimerRequestFromText(text: string): { minutes: number; durationSeconds: number } | null {
+  const clean = text.trim();
+  if (!clean) return null;
+  const numPat = '(\\d{1,2}|三十|二十|十五|十二|十一|[一二两三四五六七八九十])';
+  const m =
+    clean.match(new RegExp(`(?:计时|限时|进行|做|开展|给你们|用|花)\\s*${numPat}\\s*分钟`)) ||
+    clean.match(new RegExp(`${numPat}\\s*分钟(?:的)?(?:快速)?(?:头脑风暴|小组讨论|讨论|便利贴|白板|共创|速写|绘制|复盘|测试|梳理)`));
+  if (!m) return null;
+  const mins = parseChineseOrArabicMinutes(m[1]);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 30) return null;
+  return { minutes: mins, durationSeconds: mins * 60 };
+}
+
+export async function compressImageFileToDataUrl(file: File, maxDim = 1600): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('无法读取所选图片文件'));
+    reader.onload = () => {
+      const src = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(src);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.onerror = () => resolve(src);
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function playGentleChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.16;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.48);
+    });
+    setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 1200);
+  } catch {}
+}
+
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+export interface ActivityModalOptions {
+  stepIndex: number;
+  title?: string;
+  durationSeconds?: number;
+  autoTriggeredByAI?: boolean;
+  initialTranscript?: string;
+  existingPhotos: BoardPhoto[];
+  onBeforeStartRecording?: () => void;
+  onSaveTranscript?: (transcript: string) => Promise<void>;
+  onUploadPhoto: (file: File) => Promise<BoardPhoto[]>;
+  onSummarize: (transcript: string, elapsedSeconds: number, title: string) => Promise<string>;
+  onSpeakReminder?: (text: string) => void;
+  onClose?: () => void;
+}
+
+export function openActivityTimerModal(opts: ActivityModalOptions) {
+  document.getElementById('activity-timer-overlay')?.remove();
+
+  const spec = STEP_ACTIVITIES[opts.stepIndex] || STEP_ACTIVITIES[0];
+  const title = opts.title || spec.title;
+  let totalSeconds = Math.max(30, opts.durationSeconds || spec.defaultSeconds);
+  let remainingSeconds = totalSeconds;
+  let elapsedSeconds = 0;
+  let paused = false;
+  let finished = false;
+  let summarizing = false;
+  let recording = false;
+  let photos: BoardPhoto[] = [...opts.existingPhotos];
+
+  let timerId: number | null = null;
+  let saveTimerId: number | null = null;
+  let recognition: any = null;
+  let usingNativeSpeech = false;
+  let prevNativeHandler: any = null;
+  let committedBase = (opts.initialTranscript || '').trim();
+  let interimLine = '';
+  let lastSavedText = committedBase;
+  let savingNow = false;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'activity-timer-overlay';
+  overlay.className = 'activity-overlay';
+  overlay.innerHTML = `
+    <div class="activity-modal" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="activity-modal-head">
+        <div>
+          <span class="activity-step-badge">第 0${opts.stepIndex + 1} 步 · ${opts.autoTriggeredByAI ? 'AI 引导师自动启动计时' : '小组限时共创活动'}</span>
+          <h2>${title}</h2>
+          <p class="activity-guide-tip">📌 ${spec.guideTip}</p>
+        </div>
+        <button type="button" class="ghost" id="act-btn-close" title="关闭窗口">✕</button>
+      </div>
+
+      <div class="activity-timer-banner" id="act-timer-banner">
+        <div class="activity-clock-wrap">
+          <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
+          <div class="activity-rec-status" id="act-rec-status">
+            <span class="rec-dot"></span>
+            <span id="act-rec-label">正在自动开启小组讨论录音与实时转录…</span>
+          </div>
+        </div>
+        <div class="activity-timer-actions">
+          <button type="button" id="act-btn-pause">⏸ 暂停</button>
+          <button type="button" id="act-btn-add-min">+1 分钟</button>
+          <button type="button" class="accent" id="act-btn-finish">✨ 结束并 AI 总结</button>
+        </div>
+        <div class="activity-progress-track">
+          <div class="activity-progress-fill" id="act-progress-fill" style="width:100%"></div>
+        </div>
+      </div>
+
+      <div class="activity-body-grid">
+        <section class="activity-card">
+          <div class="activity-card-head">
+            <strong>🎙 小组讨论实时录音转录</strong>
+            <span id="act-save-status" class="activity-save-status">${committedBase ? '✓ 已载入上次实时存档' : '实时保存就绪'}</span>
+          </div>
+          <div id="act-interim-pill" class="activity-interim-live" hidden></div>
+          <textarea id="act-transcript" class="activity-transcript" placeholder="小组讨论时，语音将实时逐字转录并自动保存到本机；你也可以直接补充或修正要点…"></textarea>
+          <div id="act-summary-box" class="activity-summary-box" hidden></div>
+        </section>
+
+        <section class="activity-card activity-photo-card" id="act-photo-card">
+          <div class="activity-card-head">
+            <strong>📷 线下白板 / 便利贴拍照上传</strong>
+            <span id="act-photo-count" class="activity-photo-count">已上传 ${photos.length} 张</span>
+          </div>
+          <p class="activity-photo-prompt">${spec.photoPrompt}</p>
+          <label class="activity-upload-btn">
+            <input type="file" id="act-photo-input" accept="image/*" multiple hidden />
+            <span>📷 选择或拍摄白板 / 便利贴照片</span>
+          </label>
+          <div class="activity-photo-grid" id="act-photo-grid"></div>
+        </section>
+      </div>
+
+      <div class="activity-modal-foot">
+        <span class="activity-foot-hint" id="act-foot-hint">计时结束将自动停止录音、调用本地模型总结讨论要点，并提醒上传白板照片。</span>
+        <button type="button" class="primary" id="act-btn-done" hidden>完成并返回工作坊</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  const clockEl = overlay.querySelector('#act-clock') as HTMLElement;
+  const progressFillEl = overlay.querySelector('#act-progress-fill') as HTMLElement;
+  const recStatusEl = overlay.querySelector('#act-rec-status') as HTMLElement;
+  const recLabelEl = overlay.querySelector('#act-rec-label') as HTMLElement;
+  const saveStatusEl = overlay.querySelector('#act-save-status') as HTMLElement;
+  const interimPillEl = overlay.querySelector('#act-interim-pill') as HTMLElement;
+  const transcriptEl = overlay.querySelector('#act-transcript') as HTMLTextAreaElement;
+  if (committedBase) {
+    transcriptEl.value = committedBase;
+  }
+  const summaryBoxEl = overlay.querySelector('#act-summary-box') as HTMLElement;
+  const photoCardEl = overlay.querySelector('#act-photo-card') as HTMLElement;
+  const photoCountEl = overlay.querySelector('#act-photo-count') as HTMLElement;
+  const photoGridEl = overlay.querySelector('#act-photo-grid') as HTMLElement;
+  const photoInputEl = overlay.querySelector('#act-photo-input') as HTMLInputElement;
+  const pauseBtn = overlay.querySelector('#act-btn-pause') as HTMLButtonElement;
+  const addMinBtn = overlay.querySelector('#act-btn-add-min') as HTMLButtonElement;
+  const finishBtn = overlay.querySelector('#act-btn-finish') as HTMLButtonElement;
+  const doneBtn = overlay.querySelector('#act-btn-done') as HTMLButtonElement;
+  const closeBtn = overlay.querySelector('#act-btn-close') as HTMLButtonElement;
+  const footHintEl = overlay.querySelector('#act-foot-hint') as HTMLElement;
+
+  const renderPhotos = () => {
+    photoCountEl.textContent = `已上传 ${photos.length} 张`;
+    if (!photos.length) {
+      photoGridEl.innerHTML = `<div class="activity-photo-empty">暂未上传照片 · 讨论结束后记得拍下白板与便利贴哦</div>`;
+      return;
+    }
+    photoGridEl.innerHTML = photos
+      .map(
+        (p) => `
+      <figure class="activity-photo-thumb">
+        <img src="${p.dataUrl}" alt="${p.name}" />
+        <figcaption title="${p.name}">${p.name}</figcaption>
+      </figure>
+    `
+      )
+      .join('');
+  };
+  renderPhotos();
+
+  const formatNowTime = () => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  };
+
+  const getFullTranscript = () => {
+    const live = interimLine.trim();
+    if (!live) return committedBase.trim();
+    return committedBase.trim() ? `${committedBase.trim()}\n${live}` : live;
+  };
+
+  const renderTranscriptBox = () => {
+    const full = getFullTranscript();
+    if (document.activeElement !== transcriptEl) {
+      transcriptEl.value = full;
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+    if (interimLine.trim()) {
+      interimPillEl.hidden = false;
+      interimPillEl.textContent = `🎙 实时识别中：${interimLine.trim()}`;
+    } else {
+      interimPillEl.hidden = true;
+      interimPillEl.textContent = '';
+    }
+  };
+
+  const persistTranscriptNow = async (force = false) => {
+    if (!opts.onSaveTranscript) return;
+    const text = (document.activeElement === transcriptEl ? transcriptEl.value : getFullTranscript()).trim();
+    if (!force && text === lastSavedText) return;
+    if (savingNow) return;
+    savingNow = true;
+    saveStatusEl.textContent = '正在实时保存…';
+    try {
+      await opts.onSaveTranscript(text);
+      lastSavedText = text;
+      saveStatusEl.textContent = `✓ 已实时保存 ${formatNowTime()}`;
+    } catch {
+      saveStatusEl.textContent = '⚠ 实时保存暂缓';
+    } finally {
+      savingNow = false;
+    }
+  };
+
+  const schedulePersistTranscript = (delayMs = 1200) => {
+    if (saveTimerId !== null) window.clearTimeout(saveTimerId);
+    saveTimerId = window.setTimeout(() => {
+      saveTimerId = null;
+      void persistTranscriptNow(false);
+    }, delayMs);
+  };
+
+  transcriptEl.addEventListener('input', () => {
+    committedBase = transcriptEl.value;
+    interimLine = '';
+    schedulePersistTranscript(1000);
+  });
+
+  const appendCommittedText = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    if (document.activeElement === transcriptEl) {
+      committedBase = transcriptEl.value.trim();
+    }
+    committedBase = committedBase ? `${committedBase}\n${clean}` : clean;
+    interimLine = '';
+    transcriptEl.value = committedBase;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    interimPillEl.hidden = true;
+    interimPillEl.textContent = '';
+    void persistTranscriptNow(false);
+  };
+
+  const stopRecording = () => {
+    recording = false;
+    interimLine = '';
+    interimPillEl.textContent = '';
+    recStatusEl.classList.remove('is-recording');
+    if (usingNativeSpeech) {
+      usingNativeSpeech = false;
+      try {
+        (window as any).webkit?.messageHandlers?.aidtSpeech?.postMessage({ action: 'stop' });
+      } catch {}
+      if (prevNativeHandler) {
+        (window as any).__aidtNativeSpeechEvent = prevNativeHandler;
+      } else {
+        try {
+          delete (window as any).__aidtNativeSpeechEvent;
+        } catch {}
+      }
+      prevNativeHandler = null;
+    }
+    if (recognition) {
+      try {
+        recognition.onend = null;
+        recognition.stop();
+      } catch {}
+      recognition = null;
+    }
+  };
+
+  const startRecording = () => {
+    if (recording || finished) return;
+    opts.onBeforeStartRecording?.();
+
+    const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
+    if (hasNative) {
+      recording = true;
+      usingNativeSpeech = true;
+      recStatusEl.classList.add('is-recording');
+      recLabelEl.textContent = '原生中文语音识别已开启 · 自动记录小组讨论';
+      prevNativeHandler = (window as any).__aidtNativeSpeechEvent || null;
+      (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
+        if (!recording || paused) return;
+        if (ev.type === 'interim' && typeof ev.text === 'string') {
+          interimLine = ev.text.trim();
+          renderTranscriptBox();
+          schedulePersistTranscript(1500);
+        } else if (ev.type === 'final' && typeof ev.text === 'string') {
+          appendCommittedText(ev.text);
+        } else if (ev.type === 'error') {
+          recLabelEl.textContent = ev.message || '语音权限未授予，可手动输入讨论记录';
+          recStatusEl.classList.remove('is-recording');
+        }
+      };
+      try {
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start' });
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
+      } catch {}
+      return;
+    }
+
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      recLabelEl.textContent = '当前浏览器不支持自动语音转录，可直接打字补充讨论要点';
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'zh-CN';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (event: any) => {
+        if (!recording || paused) return;
+        let interim = '';
+        let finalStr = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const r = event.results[i];
+          const txt = String(r?.[0]?.transcript || '');
+          if (r.isFinal) finalStr += txt;
+          else interim += txt;
+        }
+        interimLine = interim.trim();
+        if (interimLine) {
+          renderTranscriptBox();
+          schedulePersistTranscript(1500);
+        }
+        if (finalStr.trim()) {
+          appendCommittedText(finalStr);
+        }
+      };
+      rec.onerror = () => {
+        recLabelEl.textContent = '麦克风语音识别已暂停，可手动补充记录';
+      };
+      rec.onend = () => {
+        if (recording && !finished && !paused) {
+          try {
+            rec.start();
+          } catch {}
+        }
+      };
+      rec.start();
+      recognition = rec;
+      recording = true;
+      recStatusEl.classList.add('is-recording');
+      recLabelEl.textContent = '自动录音转录中 · 小组直接口头讨论即可';
+    } catch {
+      recLabelEl.textContent = '无法开启自动录音，请检查麦克风权限';
+    }
+  };
+
+  const updateClockUI = () => {
+    clockEl.textContent = formatClock(remainingSeconds);
+    const pct = totalSeconds > 0 ? Math.max(0, Math.min(100, (remainingSeconds / totalSeconds) * 100)) : 0;
+    progressFillEl.style.width = `${pct}%`;
+    if (remainingSeconds <= 30 && remainingSeconds > 0) {
+      photoCardEl.classList.add('is-highlighted');
+      footHintEl.textContent = '⏰ 仅剩不到 30 秒！请准备收尾，并拍下白板与便利贴成果上传。';
+    }
+  };
+
+  const finishAndSummarize = async (autoEnded: boolean) => {
+    if (summarizing) return;
+    finished = true;
+    summarizing = true;
+    if (timerId !== null) {
+      window.clearInterval(timerId);
+      timerId = null;
+    }
+    if (interimLine) {
+      appendCommittedText(interimLine);
+    }
+    stopRecording();
+    if (autoEnded) {
+      playGentleChime();
+    }
+    pauseBtn.disabled = true;
+    addMinBtn.disabled = true;
+    finishBtn.disabled = true;
+    finishBtn.textContent = '⏳ AI 正在总结讨论…';
+    recLabelEl.textContent = autoEnded ? '⏰ 计时结束 · 已停止录音并开始自动总结' : '✓ 已结束计时 · 正在生成 AI 讨论总结';
+    photoCardEl.classList.add('is-highlighted');
+
+    const transcript = transcriptEl.value.trim();
+    if (autoEnded) {
+      opts.onSpeakReminder?.('时间到！请小组成员把白板和便利贴上的讨论成果拍照上传，我马上为你们总结刚才的讨论要点。');
+    }
+
+    try {
+      const summary = await opts.onSummarize(transcript, Math.max(elapsedSeconds, 1), title);
+      summaryBoxEl.hidden = false;
+      summaryBoxEl.innerHTML = `
+        <div class="activity-summary-head">✨ AI 引导师自动总结（已写入本步对话）</div>
+        <div class="activity-summary-text">${summary.replace(/\n/g, '<br>')}</div>
+      `;
+      finishBtn.textContent = '✓ 已生成总结';
+      doneBtn.hidden = false;
+      footHintEl.textContent =
+        photos.length > 0
+          ? `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击右侧「完成并返回工作坊」继续下一步。`
+          : '📸 别忘了在右侧上传小组的白板 / 便利贴照片，完成后点击「完成并返回工作坊」。';
+    } catch (err) {
+      summaryBoxEl.hidden = false;
+      summaryBoxEl.innerHTML = `<div class="activity-summary-head">⚠ 总结请求失败</div><div class="activity-summary-text">${(err as Error).message || '请稍后重试'}</div>`;
+      finishBtn.disabled = false;
+      finishBtn.textContent = '重试 AI 总结';
+      doneBtn.hidden = false;
+    } finally {
+      summarizing = false;
+    }
+  };
+
+  const cleanupAndClose = () => {
+    if (timerId !== null) {
+      window.clearInterval(timerId);
+      timerId = null;
+    }
+    if (saveTimerId !== null) {
+      window.clearTimeout(saveTimerId);
+      saveTimerId = null;
+    }
+    if (interimLine) {
+      appendCommittedText(interimLine);
+    } else {
+      void persistTranscriptNow(false);
+    }
+    stopRecording();
+    overlay.remove();
+    opts.onClose?.();
+  };
+
+  pauseBtn.addEventListener('click', () => {
+    if (finished) return;
+    paused = !paused;
+    pauseBtn.textContent = paused ? '▶ 继续计时' : '⏸ 暂停';
+    if (usingNativeSpeech) {
+      try {
+        (window as any).webkit?.messageHandlers?.aidtSpeech?.postMessage({ action: 'setMuted', muted: paused });
+      } catch {}
+    }
+    recLabelEl.textContent = paused ? '⏸ 计时与录音已暂停' : '自动录音转录中 · 小组直接口头讨论即可';
+    recStatusEl.classList.toggle('is-recording', !paused);
+  });
+
+  addMinBtn.addEventListener('click', () => {
+    if (finished) return;
+    remainingSeconds += 60;
+    totalSeconds += 60;
+    updateClockUI();
+  });
+
+  finishBtn.addEventListener('click', () => {
+    void finishAndSummarize(false);
+  });
+
+  doneBtn.addEventListener('click', cleanupAndClose);
+  closeBtn.addEventListener('click', cleanupAndClose);
+
+  photoInputEl.addEventListener('change', async () => {
+    const files = Array.from(photoInputEl.files || []);
+    if (!files.length) return;
+    for (const file of files) {
+      try {
+        photos = await opts.onUploadPhoto(file);
+        renderPhotos();
+      } catch {}
+    }
+    photoInputEl.value = '';
+    if (finished && photos.length > 0) {
+      footHintEl.textContent = `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击「完成并返回工作坊」继续。`;
+    }
+  });
+
+  // Start countdown + auto-recording immediately!
+  updateClockUI();
+  startRecording();
+  timerId = window.setInterval(() => {
+    if (paused || finished) return;
+    remainingSeconds -= 1;
+    elapsedSeconds += 1;
+    updateClockUI();
+    if (remainingSeconds <= 0) {
+      remainingSeconds = 0;
+      updateClockUI();
+      void finishAndSummarize(true);
+    }
+  }, 1000);
+}

@@ -7,9 +7,13 @@ final class NativeSpeechController {
     private let recognizer: SFSpeechRecognizer? =
         SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) ?? SFSpeechRecognizer()
     private let audioEngine = AVAudioEngine()
+    private var engineRunning: Bool = false
+    private let requestLock = NSLock()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var sessionId: Int = 0
     private var finalizeTimer: Timer?
+    private var watchdogTimer: Timer?
     private var lastTranscript: String = ""
     private var isRunning: Bool = false
     private var isMuted: Bool = false
@@ -33,7 +37,13 @@ final class NativeSpeechController {
     func start() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            if self.isRunning { return }
+            if self.isRunning {
+                // Already running — ensure a live recognition task exists
+                if self.recognitionTask == nil {
+                    self.startRecognitionTask()
+                }
+                return
+            }
             self.requestPermissionsAndStart()
         }
     }
@@ -43,9 +53,13 @@ final class NativeSpeechController {
             guard let self = self else { return }
             self.isRunning = false
             self.isMuted = false
+            self.sessionId += 1
             self.restartWorkItem?.cancel()
             self.restartWorkItem = nil
-            self.teardownEngine()
+            self.watchdogTimer?.invalidate()
+            self.watchdogTimer = nil
+            self.stopRecognitionTaskOnly()
+            self.stopAudioEngine()
             self.onEvent?(["type": "stopped"])
         }
     }
@@ -73,48 +87,23 @@ final class NativeSpeechController {
                     }
                     self.isRunning = true
                     self.isMuted = false
-                    self.beginRecognitionSession()
+                    if self.startAudioEngineIfNeeded() {
+                        self.startRecognitionTask()
+                        self.startWatchdog()
+                        self.onEvent?(["type": "started"])
+                    } else {
+                        self.isRunning = false
+                    }
                 }
             }
         }
     }
 
-    private func teardownEngine() {
-        finalizeTimer?.invalidate()
-        finalizeTimer = nil
-        lastTranscript = ""
-
-        if audioEngine.isRunning {
-            audioEngine.stop()
+    private func startAudioEngineIfNeeded() -> Bool {
+        if engineRunning && audioEngine.isRunning {
+            return true
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
-
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
-
-        recognitionTask?.cancel()
-        recognitionTask = nil
-    }
-
-    private func beginRecognitionSession() {
-        guard isRunning else { return }
-        teardownEngine()
-
-        guard let recognizer = recognizer, recognizer.isAvailable else {
-            onEvent?([
-                "type": "error",
-                "message": "当前系统中文语音识别引擎暂不可用，请检查 macOS 听写与语音识别设置。"
-            ])
-            isRunning = false
-            return
-        }
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if #available(macOS 10.15, *), recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
-        self.recognitionRequest = request
+        stopAudioEngine()
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
@@ -123,8 +112,7 @@ final class NativeSpeechController {
                 "type": "error",
                 "message": "未检测到可用的麦克风输入设备，请检查系统音频输入设置。"
             ])
-            isRunning = false
-            return
+            return false
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -149,62 +137,124 @@ final class NativeSpeechController {
                 }
             }
             if !self.isMuted {
-                request.append(buffer)
+                self.requestLock.lock()
+                let req = self.recognitionRequest
+                self.requestLock.unlock()
+                req?.append(buffer)
             }
         }
 
         audioEngine.prepare()
         do {
             try audioEngine.start()
+            engineRunning = true
+            return true
         } catch {
-            teardownEngine()
-            isRunning = false
+            stopAudioEngine()
             onEvent?([
                 "type": "error",
                 "message": "启动麦克风录音失败：\(error.localizedDescription)"
             ])
+            return false
+        }
+    }
+
+    private func stopAudioEngine() {
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        engineRunning = false
+    }
+
+    private func stopRecognitionTaskOnly() {
+        finalizeTimer?.invalidate()
+        finalizeTimer = nil
+        lastTranscript = ""
+
+        requestLock.lock()
+        let oldReq = recognitionRequest
+        recognitionRequest = nil
+        requestLock.unlock()
+        oldReq?.endAudio()
+
+        recognitionTask?.cancel()
+        recognitionTask = nil
+    }
+
+    private func startWatchdog() {
+        watchdogTimer?.invalidate()
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.isRunning else { return }
+            if !self.audioEngine.isRunning {
+                _ = self.startAudioEngineIfNeeded()
+            }
+            if self.recognitionTask == nil {
+                self.startRecognitionTask()
+            }
+        }
+    }
+
+    private func startRecognitionTask() {
+        guard isRunning else { return }
+        sessionId += 1
+        let currentSession = sessionId
+        stopRecognitionTaskOnly()
+
+        guard let recognizer = recognizer, recognizer.isAvailable else {
+            scheduleRestart(delay: 1.0)
             return
         }
 
-        onEvent?(["type": "started"])
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if #available(macOS 10.15, *), recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        requestLock.lock()
+        self.recognitionRequest = request
+        requestLock.unlock()
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
-                guard let self = self, self.isRunning else { return }
+                // Ignore any stale callback from a previously rotated/cancelled task!
+                guard let self = self, self.isRunning, self.sessionId == currentSession else { return }
 
                 if let result = result, !self.isMuted {
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty && text != self.lastTranscript {
                         self.lastTranscript = text
                         self.onEvent?(["type": "interim", "text": text])
-                        self.scheduleFinalizeTimer()
+                        self.scheduleFinalizeTimer(forSession: currentSession)
                     }
                     if result.isFinal {
-                        self.flushCurrentTranscriptAndRestart()
+                        self.flushCurrentTranscriptAndRotate(forSession: currentSession)
                         return
                     }
                 }
 
-                if error != nil && self.isRunning {
-                    // Apple SFSpeechRecognizer periodically ends a session (~60s) or on silence; seamlessly restart
+                if error != nil {
+                    // Apple SFSpeechRecognizer periodically ends a task (~60s) or after silence; seamlessly rotate without stopping AVAudioEngine
                     if !self.lastTranscript.isEmpty && !self.isMuted {
-                        self.flushCurrentTranscriptAndRestart()
+                        self.flushCurrentTranscriptAndRotate(forSession: currentSession)
                     } else {
-                        self.scheduleRestart(delay: 0.35)
+                        self.recognitionTask = nil
+                        self.scheduleRestart(delay: 0.25)
                     }
                 }
             }
         }
     }
 
-    private func scheduleFinalizeTimer() {
+    private func scheduleFinalizeTimer(forSession expectedSession: Int) {
         finalizeTimer?.invalidate()
-        finalizeTimer = Timer.scheduledTimer(withTimeInterval: 1.35, repeats: false) { [weak self] _ in
-            self?.flushCurrentTranscriptAndRestart()
+        finalizeTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            self?.flushCurrentTranscriptAndRotate(forSession: expectedSession)
         }
     }
 
-    private func flushCurrentTranscriptAndRestart() {
+    private func flushCurrentTranscriptAndRotate(forSession expectedSession: Int) {
+        guard isRunning, sessionId == expectedSession else { return }
         finalizeTimer?.invalidate()
         finalizeTimer = nil
         let committed = lastTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -212,14 +262,15 @@ final class NativeSpeechController {
         if !committed.isEmpty && !isMuted {
             onEvent?(["type": "final", "text": committed])
         }
-        scheduleRestart(delay: 0.2)
+        // Immediately rotate to a fresh recognition request while keeping AVAudioEngine continuously live!
+        scheduleRestart(delay: 0.12)
     }
 
     private func scheduleRestart(delay: TimeInterval) {
         restartWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self = self, self.isRunning else { return }
-            self.beginRecognitionSession()
+            self.startRecognitionTask()
         }
         restartWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)

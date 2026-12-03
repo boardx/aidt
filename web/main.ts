@@ -3,6 +3,12 @@ import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, StepState, Workshop, WorkshopSummary } from './types';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
+  STEP_ACTIVITIES,
+  compressImageFileToDataUrl,
+  detectTimerRequestFromText,
+  openActivityTimerModal,
+} from './activity';
+import {
   CARD_TITLES,
   LOGO_HORIZONTAL,
   LOGO_WORKSPACEX,
@@ -131,6 +137,11 @@ let modelCatalog: ModelCatalogItem[] = [];
 let hardwareInfo: HardwareRecommendation | null = null;
 let onboardingFirstLaunch = false;
 let voiceInterimText = '';
+let facilitatorSpeechSpeed = 0.92;
+try {
+  const savedSpeed = Number(localStorage.getItem('aidt_speech_speed_v1'));
+  if (savedSpeed >= 0.8 && savedSpeed <= 1.25) facilitatorSpeechSpeed = savedSpeed;
+} catch {}
 let modelsLoading = false;
 let modelsError = '';
 let selectedMirror = 'https://hf-mirror.com';
@@ -142,9 +153,12 @@ let crazySeconds = 480;
 let crazyTimerId: number | null = null;
 
 // Step 02 post-interview live recording state
+let step2SubStage: 'interview' | 'card' | null = null;
 let interviewRecording = false;
 let interviewRecSeconds = 0;
 let interviewRecTimerId: number | null = null;
+let interviewNativeSpeechActive = false;
+let interviewPrevNativeHandler: any = null;
 let interviewRecognition: any = null;
 let interviewBaseTranscript = '';
 let interviewTranscriptDraft: string | null = null;
@@ -160,6 +174,20 @@ function stopInterviewRecording(updateUi = false) {
   if (interviewRecTimerId !== null) {
     clearInterval(interviewRecTimerId);
     interviewRecTimerId = null;
+  }
+  if (interviewNativeSpeechActive) {
+    interviewNativeSpeechActive = false;
+    try {
+      (window as any).webkit?.messageHandlers?.aidtSpeech?.postMessage({ action: 'stop' });
+    } catch {}
+    if (interviewPrevNativeHandler) {
+      (window as any).__aidtNativeSpeechEvent = interviewPrevNativeHandler;
+    } else {
+      try {
+        delete (window as any).__aidtNativeSpeechEvent;
+      } catch {}
+    }
+    interviewPrevNativeHandler = null;
   }
   if (interviewRecognition) {
     const rec = interviewRecognition;
@@ -233,15 +261,29 @@ const appEl = document.getElementById('app') as HTMLElement;
 
 // --- API Helpers ---
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `请求失败 (${res.status})`);
+  const controller = new AbortController();
+  const isSlow = /\/report\/generate|\/image\/generate|\/voice-duplex/.test(url);
+  const timeoutMs = isSlow ? 150_000 : 90_000;
+  const tid = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `请求失败 (${res.status})`);
+    }
+    return data as T;
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new Error('本地模型响应超时，请稍后重试或在「模型管理」切换更轻量的模型。');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(tid);
   }
-  return data as T;
 }
 
 async function downloadPdfFromHtml(
@@ -280,10 +322,17 @@ async function downloadPdfFromHtml(
 }
 
 function currentEnginePayload() {
-  return {
-    port: workshop?.engine.port || engineStatus.port || 11434,
-    model: engineStatus.ok ? workshop?.engine.model || engineStatus.activeModel : '',
-  };
+  const port = workshop?.engine.port || engineStatus.port || 11434;
+  if (!engineStatus.ok) {
+    return { port, model: '' };
+  }
+  const preferred = workshop?.engine.model || '';
+  const installedNames = engineStatus.models.map((m) => m.name);
+  const resolved =
+    preferred && installedNames.includes(preferred)
+      ? preferred
+      : engineStatus.activeModel || installedNames[0] || preferred;
+  return { port, model: resolved };
 }
 
 function isUnlocked(n: number): boolean {
@@ -296,7 +345,7 @@ function isUnlocked(n: number): boolean {
 
 function stageCanConfirm(idx: number, st: StepState): boolean {
   if (st.confirmed) return true;
-  if (idx === 1) return Boolean(workshop?.artifacts.saved[2] || (st.ready && st.fields['一句原话'] && st.fields['当时情境']));
+  if (idx === 1) return Boolean(st.ready && st.fields['一句原话'] && st.fields['当时情境']);
   if (idx === 2) {
     return Boolean(st.personaChosen && st.hmwChoice && STEP_META[2].required.every((k) => st.fields[k]));
   }
@@ -347,10 +396,13 @@ const voiceController = new FacilitatorVoiceController({
     workshop = res.workshop;
     render();
     if (res.replyAudioBase64) {
-      await voiceController.playAudioBase64(res.replyAudioBase64, res.mimeType || 'audio/wav');
-    } else if (res.reply && autoSpeakReplies) {
-      await voiceController.speakText(res.reply);
+      if (!document.getElementById('activity-timer-overlay')) {
+        await voiceController.playAudioBase64(res.replyAudioBase64, res.mimeType || 'audio/wav');
+      }
+    } else if (res.reply && autoSpeakReplies && !document.getElementById('activity-timer-overlay')) {
+      await voiceController.speakText(res.reply, facilitatorSpeechSpeed);
     }
+    if (res.reply) maybeAutoTriggerTimerFromReply(page, res.reply);
   },
   onTranscriptTurn: async (text) => {
     if (!workshop || page < 0 || page > 5) return;
@@ -366,9 +418,10 @@ const voiceController = new FacilitatorVoiceController({
       await syncMaterializedArtifacts(1, [2]);
     }
     render();
-    if (res.reply && autoSpeakReplies) {
-      await voiceController.speakText(res.reply);
+    if (res.reply && autoSpeakReplies && !document.getElementById('activity-timer-overlay')) {
+      await voiceController.speakText(res.reply, facilitatorSpeechSpeed);
     }
+    if (res.reply) maybeAutoTriggerTimerFromReply(page, res.reply);
   },
   onError: (msg) => {
     showToast(msg, 'error');
@@ -397,6 +450,99 @@ function playStepOpeningVoice(stepTarget: number) {
   if (stepNum < 1 || stepNum > 7) return;
   const audioUrl = `/assets/audio/step-0${stepNum}.wav`;
   void voiceController.playAudioUrl(audioUrl);
+}
+
+async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
+  if (!workshop || stepIdx < 0 || stepIdx > 5) return [];
+  const dataUrl = await compressImageFileToDataUrl(file);
+  const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'upload_board_photo',
+      dataUrl,
+      name: file.name || '白板便利贴照片.jpg',
+    }),
+  });
+  workshop = res.workshop;
+  if (stepIdx === 1) {
+    await syncMaterializedArtifacts(1, [2]);
+  }
+  render();
+  showToast(`已上传线下白板/便利贴照片：${file.name || '照片'}`, 'ok');
+  return workshop.steps[stepIdx]?.boardPhotos || [];
+}
+
+function launchStepActivityTimer(stepIdx: number, customSeconds?: number, autoTriggeredByAI = false) {
+  if (!workshop || stepIdx < 0 || stepIdx > 5) return;
+  const spec = STEP_ACTIVITIES[stepIdx] || STEP_ACTIVITIES[0];
+  const st = workshop.steps[stepIdx];
+  const durationSeconds = customSeconds || spec.defaultSeconds;
+  const mins = Math.max(1, Math.round(durationSeconds / 60));
+  const title = customSeconds ? `${mins} 分钟小组限时头脑风暴与共创` : spec.title;
+
+  openActivityTimerModal({
+    stepIndex: stepIdx,
+    title,
+    durationSeconds,
+    autoTriggeredByAI,
+    initialTranscript: st.liveTranscript || '',
+    existingPhotos: st.boardPhotos || [],
+    onBeforeStartRecording: () => {
+      voiceController.stopSpeaking();
+      if (voiceController.isActive()) {
+        voiceController.stop();
+      }
+    },
+    onSaveTranscript: async (transcript) => {
+      if (!workshop) return;
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_activity_transcript',
+          transcript,
+        }),
+      });
+      workshop = res.workshop;
+    },
+    onUploadPhoto: async (file) => {
+      return await uploadBoardPhotoForStep(stepIdx, file);
+    },
+    onSummarize: async (transcript, elapsedSeconds, actTitle) => {
+      if (!workshop) return '';
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'summarize_activity',
+          transcript,
+          durationSeconds: elapsedSeconds,
+          activityTitle: actTitle,
+          engine: currentEnginePayload(),
+        }),
+      });
+      workshop = res.workshop;
+      render();
+      const logs = workshop.steps[stepIdx]?.activityLogs || [];
+      return logs[logs.length - 1]?.summary || '已将讨论记录与总结归档至本步对话中。';
+    },
+    onSpeakReminder: (reminderText) => {
+      if (autoSpeakReplies) {
+        void voiceController.speakText(reminderText);
+      }
+    },
+  });
+}
+
+function maybeAutoTriggerTimerFromReply(stepIdx: number, reply: string) {
+  if (stepIdx < 0 || stepIdx > 5) return;
+  if (document.getElementById('activity-timer-overlay')) return;
+  const detected = detectTimerRequestFromText(reply);
+  if (!detected) return;
+  showToast(`AI 引导师已为你自动启动 ${detected.minutes} 分钟小组计时与录音`, 'ok');
+  setTimeout(() => {
+    if (!document.getElementById('activity-timer-overlay') && page === stepIdx) {
+      launchStepActivityTimer(stepIdx, detected.durationSeconds, true);
+    }
+  }, 650);
 }
 
 async function refreshVoiceEngine() {
@@ -538,6 +684,7 @@ async function go(target: number) {
   if (target !== 8) {
     stopModelsPolling();
   }
+  step2SubStage = null;
   stopInterviewRecording(false);
   interviewTranscriptDraft = null;
   voiceController.stopSpeaking();
@@ -837,7 +984,8 @@ function renderDrawer() {
     });
     workshop = res.workshop;
     workshops = res.workshops;
-    stopInterviewRecording(false);
+    step2SubStage = null;
+  stopInterviewRecording(false);
     interviewTranscriptDraft = null;
     clearAllInputDrafts();
     page = -1;
@@ -852,7 +1000,8 @@ function renderDrawer() {
       if (!id) return;
       const res = await api<{ workshop: Workshop }>(`/api/workshops/${id}`);
       workshop = res.workshop;
-      stopInterviewRecording(false);
+      step2SubStage = null;
+  stopInterviewRecording(false);
       interviewTranscriptDraft = null;
       clearAllInputDrafts();
       page = -1;
@@ -985,6 +1134,7 @@ function mountArtifactIframes() {
       if (page === 6 && res.ownerStep >= 0) {
         page = res.ownerStep;
       }
+      showToast('已保存卡片修改；如涉及上游产物变更，后续步骤已自动标记「待复核」。', 'ok');
       render();
       const s = appEl.querySelector(`[data-artifact="${idx}"] .status-line`);
       if (s) s.textContent = '模板已保存。下游步骤已保留旧稿并标为「待复核」，需重新确认本步。';
@@ -1174,7 +1324,8 @@ function renderLobby() {
       });
       workshop = res.workshop;
       workshops = res.workshops;
-      stopInterviewRecording(false);
+      step2SubStage = null;
+  stopInterviewRecording(false);
       interviewTranscriptDraft = null;
       clearAllInputDrafts();
       if (drawerOpen) renderDrawer();
@@ -1194,7 +1345,8 @@ function renderLobby() {
       try {
         const res = await api<{ workshop: Workshop }>(`/api/workshops/${id}`);
         workshop = res.workshop;
-        stopInterviewRecording(false);
+        step2SubStage = null;
+  stopInterviewRecording(false);
         interviewTranscriptDraft = null;
         clearAllInputDrafts();
         if (drawerOpen) renderDrawer();
@@ -1275,7 +1427,8 @@ function renderLobby() {
         workshops = res.workshops;
         if (!workshop || workshop.id === id) {
           workshop = res.active;
-          stopInterviewRecording(false);
+          step2SubStage = null;
+  stopInterviewRecording(false);
           interviewTranscriptDraft = null;
           clearAllInputDrafts();
         }
@@ -1417,24 +1570,105 @@ function renderOverview() {
   });
 }
 
+function openImageLightbox(src: string, title: string) {
+  document.getElementById('aidt-lightbox')?.remove();
+  const box = document.createElement('div');
+  box.id = 'aidt-lightbox';
+  box.className = 'activity-overlay';
+  box.innerHTML = `
+    <div style="max-width:92vw;max-height:90vh;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);gap:12px;">
+        <strong style="font-size:14px">${escapeHtml(title)}</strong>
+        <button type="button" class="ghost" id="lb-close">✕ 关闭</button>
+      </div>
+      <div style="padding:12px;background:#18181b;display:grid;place-items:center;overflow:auto;">
+        <img src="${src}" alt="${escapeHtml(title)}" style="max-width:86vw;max-height:76vh;object-fit:contain;border-radius:6px;" />
+      </div>
+    </div>
+  `;
+  box.addEventListener('click', (e) => {
+    if (e.target === box) box.remove();
+  });
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      box.remove();
+      document.removeEventListener('keydown', onEsc);
+    }
+  };
+  document.addEventListener('keydown', onEsc);
+  box.querySelector('#lb-close')?.addEventListener('click', () => {
+    box.remove();
+    document.removeEventListener('keydown', onEsc);
+  });
+  document.body.appendChild(box);
+}
+
 // --- Review Page ---
 function renderReview() {
   if (!workshop) return;
-  const indexes = STEP_META.flatMap((m, i) => (workshop!.steps[i].confirmed ? m.cardIndexes : [])).filter(
-    (idx) => Boolean(workshop!.artifacts.saved[idx])
-  );
+  const indexes: number[] = [];
+  STEP_META.forEach((m, stepIdx) => {
+    if (!workshop!.steps[stepIdx].confirmed) return;
+    for (const ci of m.cardIndexes) {
+      if (!workshop!.artifacts.saved[ci]) {
+        const html = materializeCard(workshop!, stepIdx, ci);
+        workshop!.artifacts.saved[ci] = html;
+        workshop!.artifacts.drafts[ci] = html;
+      }
+      indexes.push(ci);
+    }
+  });
   if (indexes.length && !indexes.includes(selectedCard)) {
     selectedCard = indexes[0];
   }
+
+  const allBoardPhotos: Array<{ stepLabel: string; name: string; dataUrl: string }> = [];
+  STEP_META.forEach((m, stepIdx) => {
+    const list = workshop!.steps[stepIdx].boardPhotos || [];
+    for (const p of list) {
+      allBoardPhotos.push({ stepLabel: `第 0${stepIdx + 1} 步 · ${m.title}`, name: p.name, dataUrl: p.dataUrl });
+    }
+  });
+
+  const galleryHtml = allBoardPhotos.length
+    ? `
+      <section style="margin-top:28px;padding-top:20px;border-top:1px solid var(--border);">
+        <h2 style="margin:0 0 12px;font-size:18px;">📷 线下白板与便利贴共创照片墙（${allBoardPhotos.length} 张）</h2>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;">
+          ${allBoardPhotos
+            .map(
+              (p, i) => `
+            <figure style="margin:0;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;" data-review-photo="${i}">
+              <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" style="width:100%;height:136px;object-fit:cover;display:block;" />
+              <figcaption style="padding:8px 10px;font-size:12px;color:var(--muted);">
+                <strong style="display:block;color:var(--ink);margin-bottom:2px;">${escapeHtml(p.stepLabel)}</strong>
+                <span>${escapeHtml(p.name)}</span>
+              </figcaption>
+            </figure>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+    : '';
+
   appEl.className = 'review-wrap';
   appEl.innerHTML = `
     <div class="review-head">
       <h1>成果回顾</h1>
-      <p>查看、微调并导出本轮已确认的 AIDT 标准卡片（共 ${indexes.length} 份已确认产物）。</p>
+      <p>查看、微调并导出本轮已确认的 AIDT 标准卡片（共 ${indexes.length} 份已确认产物${allBoardPhotos.length ? ` · ${allBoardPhotos.length} 张线下白板照片` : ''}）。</p>
     </div>
     ${renderArtifactPanelHtml(indexes)}
+    ${galleryHtml}
   `;
   if (indexes.length) mountArtifactIframes();
+  appEl.querySelectorAll<HTMLElement>('[data-review-photo]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const p = allBoardPhotos[Number(el.dataset.reviewPhoto)];
+      if (p) openImageLightbox(p.dataUrl, `${p.stepLabel} · ${p.name}`);
+    });
+  });
 }
 
 // --- Step 01..06 Stage Workspace ---
@@ -1443,6 +1677,28 @@ function renderStage() {
   const idx = page;
   const meta = STEP_META[idx];
   const st = workshop.steps[idx];
+
+  // Auto-materialize live preview cards whenever step materials are ready so right panel never stays blank!
+  const shouldPreviewCards =
+    stageCanConfirm(idx, st) ||
+    (idx === 2 && Boolean(st.personaChosen)) ||
+    (idx === 4 && st.prototypeImage !== null && st.prototypeImage !== undefined) ||
+    (idx === 5 && st.ready);
+  if (shouldPreviewCards) {
+    for (const ci of meta.cardIndexes) {
+      if (idx === 1 && ci === 2 && !st.fields['一句原话'] && !st.fields['当时情境'] && !st.discoveryPhoto) {
+        continue;
+      }
+      if (idx === 2 && ci === 4 && !st.hmwChoice) {
+        continue;
+      }
+      if (!workshop.artifacts.saved[ci]) {
+        const html = materializeCard(workshop, idx, ci);
+        workshop.artifacts.saved[ci] = html;
+        workshop.artifacts.drafts[ci] = html;
+      }
+    }
+  }
   const savedIndexes = meta.cardIndexes.filter((i) => Boolean(workshop!.artifacts.saved[i]));
 
   const ideaPhaseLabels: Record<string, string> = {
@@ -1493,13 +1749,46 @@ function renderStage() {
               </button>
               <button id="btn-voice-intro" type="button">🔊 重播本步引导</button>
               <button id="btn-voice-auto-intro" type="button">自动开场：${autoIntroVoice ? '开' : '关'}</button>
+              <button id="btn-voice-speed" type="button" title="点击切换引导师播报语速">语速：${facilitatorSpeechSpeed === 0.92 ? '从容' : facilitatorSpeechSpeed === 1.0 ? '标准' : '轻快'}</button>
               <button id="btn-voice-stop-speak" type="button">静音打断</button>`
               }
               <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? '展开' : '收起'}</button>
             </div>
           </div>
         </div>
-        <div class="table-action-card">${escapeHtml(meta.tableAction)}</div>
+        <div class="table-action-card">
+          <div class="table-action-text">${escapeHtml(meta.tableAction)}</div>
+          <div class="table-action-btns">
+            <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
+              ${
+                idx === 1 && !st.ready
+                  ? '⏱ 5 分钟小组讨论 · 制定访谈问题'
+                  : idx === 1 && st.ready
+                    ? '🎙 8 分钟录音访谈（实时转录保存）'
+                    : `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`
+              }
+            </button>
+            <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
+              📷 上传白板/便利贴${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
+            </label>
+            <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
+          </div>
+          ${
+            st.boardPhotos?.length
+              ? `<div class="board-photo-strip">
+                  ${st.boardPhotos
+                    .map(
+                      (p) => `
+                    <div class="board-photo-chip" title="${escapeHtml(p.name)}">
+                      <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" />
+                      <button type="button" class="board-photo-del" data-del-board-photo="${escapeHtml(p.id)}" title="移除照片">×</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+        </div>
         ${fieldPillsHtml}
         <div class="conversation" id="conversation">
           <div class="turn">
@@ -1564,6 +1853,51 @@ function renderStage() {
     </div>
   `;
   }
+
+  // 0. Step Activity Timer + Whiteboard Photo Upload bindings
+  appEl.querySelector('#btn-step-activity-timer')?.addEventListener('click', () => {
+    if (idx === 1 && !st.ready) {
+      launchStepActivityTimer(1, 300, false);
+    } else {
+      launchStepActivityTimer(idx);
+    }
+  });
+  const boardPhotoInput = appEl.querySelector('#step-board-photo-input') as HTMLInputElement | null;
+  boardPhotoInput?.addEventListener('change', async () => {
+    const files = Array.from(boardPhotoInput.files || []);
+    if (!files.length) return;
+    for (const f of files) {
+      try {
+        await uploadBoardPhotoForStep(idx, f);
+      } catch (err) {
+        showToast((err as Error).message || '上传照片失败', 'error');
+      }
+    }
+    boardPhotoInput.value = '';
+  });
+  appEl.querySelectorAll<HTMLImageElement>('.board-photo-chip img').forEach((img) => {
+    img.style.cursor = 'zoom-in';
+    img.addEventListener('click', () => {
+      openImageLightbox(img.src, img.alt || '线下白板与便利贴照片');
+    });
+  });
+  appEl.querySelectorAll<HTMLButtonElement>('[data-del-board-photo]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!workshop) return;
+      const photoId = btn.dataset.delBoardPhoto || '';
+      if (!photoId) return;
+      try {
+        const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${idx}/action`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete_board_photo', photoId }),
+        });
+        workshop = res.workshop;
+        render();
+      } catch (err) {
+        showToast((err as Error).message || '删除照片失败', 'error');
+      }
+    });
+  });
 
   // 1. Previous-step reference handoff
   const handoffSlot = appEl.querySelector('#handoff-slot') as HTMLElement;
@@ -1646,6 +1980,15 @@ function renderStage() {
     autoIntroVoice = !autoIntroVoice;
     render();
   });
+  appEl.querySelector('#btn-voice-speed')?.addEventListener('click', () => {
+    facilitatorSpeechSpeed =
+      facilitatorSpeechSpeed === 0.92 ? 1.0 : facilitatorSpeechSpeed === 1.0 ? 1.08 : 0.92;
+    try {
+      localStorage.setItem('aidt_speech_speed_v1', String(facilitatorSpeechSpeed));
+    } catch {}
+    showToast(`已切换引导师语速为：${facilitatorSpeechSpeed === 0.92 ? '从容 (0.92x)' : facilitatorSpeechSpeed === 1.0 ? '标准 (1.0x)' : '轻快 (1.08x)'}`, 'ok');
+    render();
+  });
   appEl.querySelector('#btn-voice-stop-speak')?.addEventListener('click', () => {
     voiceController.stopSpeaking();
   });
@@ -1654,11 +1997,13 @@ function renderStage() {
   const sendBtn = appEl.querySelector('#btn-send') as HTMLButtonElement;
   const demoBtn = appEl.querySelector('#btn-fill-demo') as HTMLButtonElement;
 
-  // Disable composer in Step 04 when waiting for button clicks
-  if (idx === 3 && !['sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {
+  // Disable composer in Step 04 only during pure button-selection phases (vote/ready), NOT in 'start'!
+  if (idx === 3 && !['start', 'sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {
     input.disabled = true;
     sendBtn.disabled = true;
     demoBtn.disabled = true;
+  } else if (idx === 3 && st.ideas.phase === 'start') {
+    input.placeholder = '直接输入第 1 个创意点子即可开始 Crazy 8s，或点击上方「开始限时速写」…';
   }
 
   const send = () => submitStepMessage(idx, input);
@@ -1708,7 +2053,23 @@ function renderStage() {
 function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState) {
   if (!workshop) return;
 
-  // Step 01: Candidate propositions
+  // Step 01: Candidate propositions OR locked chosen proposition banner
+  if (idx === 0 && st.chosen && st.ready) {
+    const chosenBox = document.createElement('div');
+    chosenBox.className = 'card-box';
+    chosenBox.style.cssText = 'border-color:#b5e3d4;background:#ecf8f4';
+    chosenBox.innerHTML = `<strong style="color:#0a7a61">✓ 已选定本轮命题</strong><p style="margin:6px 0 0;font-weight:600">${escapeHtml(st.chosen)}</p>`;
+    if (!st.confirmed && st.candidates?.length) {
+      const reBtn = document.createElement('button');
+      reBtn.type = 'button';
+      reBtn.style.marginTop = '8px';
+      reBtn.textContent = '🔄 重新选择其他候选命题';
+      reBtn.disabled = busy;
+      reBtn.onclick = () => runStepAction(0, { action: 'rechoose_topic' }, []);
+      chosenBox.append(reBtn);
+    }
+    container.append(chosenBox);
+  }
   if (idx === 0 && st.candidates && !st.ready) {
     st.candidates.forEach((topic, i) => {
       const box = document.createElement('div');
@@ -1739,52 +2100,92 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     container.append(tip);
   }
 
-  // Step 02: Interview guide draft OR post-interview photo upload
+  // Step 02: Strict 3-Stage Flow — ① 制定访谈问题 → ② 执行录音访谈 → ③ 制作人物发现卡
   if (idx === 1) {
-    if (st.guideDraft && !st.ready) {
+    const hasQuotesOrCard = Boolean(
+      (st.interviewQuotes && st.interviewQuotes.length > 0) ||
+        st.fields['一句原话'] ||
+        st.fields['当时情境']
+    );
+    const activeSubStage: 'guide' | 'interview' | 'card' = !st.ready
+      ? 'guide'
+      : step2SubStage === 'interview'
+        ? 'interview'
+        : step2SubStage === 'card'
+          ? 'card'
+          : hasQuotesOrCard
+            ? 'card'
+            : 'interview';
+
+    const stepper = document.createElement('div');
+    stepper.className = 'step2-stepper';
+    stepper.innerHTML = `
+      <span class="step2-stage-pill ${activeSubStage === 'guide' ? 'is-active' : 'is-done'}">
+        ${st.ready ? '✓' : '1'} 制定访谈问题（2-1）
+      </span>
+      <span class="step2-stage-arrow">→</span>
+      <button type="button" class="step2-stage-pill ${activeSubStage === 'interview' ? 'is-active' : hasQuotesOrCard ? 'is-done' : ''}" id="btn-s2-tab-interview" ${!st.ready ? 'disabled' : ''}>
+        ${hasQuotesOrCard && activeSubStage !== 'interview' ? '✓' : '2'} 执行录音访谈
+      </button>
+      <span class="step2-stage-arrow">→</span>
+      <button type="button" class="step2-stage-pill ${activeSubStage === 'card' ? 'is-active' : st.confirmed ? 'is-done' : ''}" id="btn-s2-tab-card" ${!st.ready ? 'disabled' : ''}>
+        ${st.confirmed ? '✓' : '3'} 制作人物发现卡（2-2）
+      </button>
+    `;
+    stepper.querySelector('#btn-s2-tab-interview')?.addEventListener('click', () => {
+      step2SubStage = 'interview';
+      render();
+    });
+    stepper.querySelector('#btn-s2-tab-card')?.addEventListener('click', () => {
+      step2SubStage = 'card';
+      render();
+    });
+    container.append(stepper);
+
+    if (activeSubStage === 'guide' && st.guideDraft) {
       const box = document.createElement('div');
       box.className = 'card-box';
       box.innerHTML = `
-        <strong>访谈提纲草稿 · V${st.guideVersion || 1}</strong>
+        <strong>阶段 1/3 · 访谈提纲草稿（V${st.guideVersion || 1}）</strong>
+        <p style="margin:4px 0 8px;font-size:12.5px;color:var(--muted)">先确认你们要问受访者的问题；确认访谈提纲后，即可进入「阶段 2：执行录音访谈」。</p>
         <p style="white-space:pre-line"><strong>主要问题</strong>\n${escapeHtml(numberQuestions(st.guideDraft['主要问题']))}</p>
         <p style="white-space:pre-line"><strong>扩展问题</strong>\n${escapeHtml(numberQuestions(st.guideDraft['扩展问题']))}</p>
       `;
       const btn = document.createElement('button');
       btn.className = 'primary';
-      btn.textContent = '确认访谈提纲（输出 2-1）';
+      btn.textContent = '✓ 确认访谈提纲（输出 2-1）并进入录音访谈 →';
       btn.disabled = busy;
       btn.onclick = async () => {
+        step2SubStage = 'interview';
         await runStepAction(1, { action: 'confirm_guide' }, [1]);
       };
       box.append(btn);
       container.append(box);
-    } else if (!st.ready) {
+    } else if (activeSubStage === 'guide') {
       const tip = document.createElement('div');
       tip.className = 'card-box';
-      tip.innerHTML = `<strong>访谈前准备</strong><p>可先发送「学生拟题：……」，本地模型会将它融入主要问题草稿。提纲确认后可导出打印再去现场访谈。</p>`;
+      tip.innerHTML = `
+        <strong>阶段 1/3 · 先定访谈对象与访谈问题</strong>
+        <p>请先通过下方对话（或点击顶部「⏱ 5 分钟小组讨论 · 制定访谈问题」）与小组成员讨论并明确<strong>访谈对象</strong>和<strong>想了解什么</strong>，也可发送「学生拟题：……」补充你们最想问的问题。确认访谈提纲（2-1）后，再开始执行录音访谈。</p>
+      `;
       container.append(tip);
-    } else {
+    } else if (activeSubStage === 'interview') {
       const box = document.createElement('div');
       box.className = 'card-box';
-      box.innerHTML = `<strong>访谈后整理（人物发现卡 2-2）</strong><p>完成现场访谈后，可按以下四步整理录音原话、当时情境、观察到的行为与现场照片，右侧人物发现卡（2-2）将即时同步更新。</p>`;
+      box.innerHTML = `<strong>阶段 2/3 · 执行录音访谈（实时转录 · 实时保存）</strong><p>请带着右侧已确认的访谈提纲（2-1）采访真实用户，点击下方按钮全程持续录音并实时逐字转录；访谈结束后提交记录，AI 将自动提炼受访者关键原话并进入阶段 3 制作人物发现卡。</p>`;
 
-      // 区块 1：访谈录音与提交
       const sec1 = document.createElement('div');
       sec1.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-      sec1.innerHTML = `
-        <strong style="font-size:13px">1. 访谈录音与提交</strong>
-        <p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">点击开始录音实时转为文字，也可直接粘贴或手动编辑访谈记录，提交后由本地模型提炼候选原话。</p>
-      `;
 
       const recControls = document.createElement('div');
       recControls.className = 'actions';
-      recControls.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 8px';
+      recControls.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 8px;flex-wrap:wrap';
 
       const recBtn = document.createElement('button');
       recBtn.id = 'btn-interview-rec';
       recBtn.type = 'button';
-      recBtn.className = interviewRecording ? 'accent' : '';
-      recBtn.textContent = interviewRecording ? '⏹ 停止录音' : '🎙️ 开始访谈录音';
+      recBtn.className = interviewRecording ? 'accent' : 'primary';
+      recBtn.textContent = interviewRecording ? '⏹ 停止访谈录音' : '🎙️ 开始访谈录音（持续转录）';
       recBtn.disabled = busy;
 
       const timerSpan = document.createElement('span');
@@ -1792,29 +2193,59 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       timerSpan.style.cssText = 'font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:var(--muted)';
       timerSpan.textContent = formatDuration(interviewRecSeconds);
 
-      recControls.append(recBtn, timerSpan);
+      const saveBadge = document.createElement('span');
+      saveBadge.id = 'interview-save-badge';
+      saveBadge.style.cssText = 'font-size:12px;color:var(--ok);margin-left:auto';
+      saveBadge.textContent = st.liveTranscript ? '✓ 已载入实时存档' : '实时保存就绪';
+
+      recControls.append(recBtn, timerSpan, saveBadge);
       sec1.append(recControls);
 
       const transcriptTa = document.createElement('textarea');
       transcriptTa.id = 'interview-transcript';
-      transcriptTa.rows = 4;
-      transcriptTa.placeholder = '点击上方「开始访谈录音」实时转写，或在此直接输入/粘贴访谈记录…';
-      transcriptTa.style.cssText = 'width:100%;min-height:88px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff';
-      transcriptTa.value = fieldDrafts['interview-transcript'] ?? interviewTranscriptDraft ?? st.interviewTranscript ?? '';
+      transcriptTa.rows = 5;
+      transcriptTa.placeholder = '点击上方「开始访谈录音」持续实时逐字转写并自动保存，或直接输入/粘贴访谈记录…';
+      transcriptTa.style.cssText = 'width:100%;min-height:110px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff';
+      transcriptTa.value = fieldDrafts['interview-transcript'] ?? interviewTranscriptDraft ?? st.interviewTranscript ?? st.liveTranscript ?? '';
       transcriptTa.disabled = busy;
+
+      let interviewSaveTimer: number | null = null;
+      const persistInterviewDraft = (text: string) => {
+        if (!workshop) return;
+        const clean = text.trim();
+        if (interviewSaveTimer !== null) clearTimeout(interviewSaveTimer);
+        interviewSaveTimer = window.setTimeout(async () => {
+          interviewSaveTimer = null;
+          if (!workshop) return;
+          try {
+            const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/1/action`, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'save_activity_transcript', transcript: clean }),
+            });
+            workshop = res.workshop;
+            const badge = document.getElementById('interview-save-badge');
+            if (badge) {
+              const d = new Date();
+              badge.textContent = `✓ 已实时保存 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+            }
+          } catch {}
+        }, 1200);
+      };
+
       transcriptTa.addEventListener('input', () => {
         interviewTranscriptDraft = transcriptTa.value;
         fieldDrafts['interview-transcript'] = transcriptTa.value;
+        persistInterviewDraft(transcriptTa.value);
       });
       sec1.append(transcriptTa);
 
       const submitRecActions = document.createElement('div');
       submitRecActions.className = 'actions';
-      submitRecActions.style.marginTop = '8px';
+      submitRecActions.style.marginTop = '10px';
       const submitRecBtn = document.createElement('button');
       submitRecBtn.type = 'button';
       submitRecBtn.className = 'primary';
-      submitRecBtn.textContent = '提交访谈录音记录';
+      submitRecBtn.textContent = '✨ 提交访谈录音并提炼原话 → 进入阶段 3';
       submitRecBtn.disabled = busy;
       submitRecBtn.onclick = async () => {
         if (interviewRecording) {
@@ -1828,9 +2259,18 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
         interviewTranscriptDraft = null;
         delete fieldDrafts['interview-transcript'];
+        step2SubStage = 'card';
         await runStepAction(1, { action: 'submit_interview_recording', transcript }, []);
       };
-      submitRecActions.append(submitRecBtn);
+      const skipToCardBtn = document.createElement('button');
+      skipToCardBtn.type = 'button';
+      skipToCardBtn.textContent = '已有访谈笔记，直接去阶段 3 制作发现卡 →';
+      skipToCardBtn.onclick = () => {
+        if (interviewRecording) stopInterviewRecording(true);
+        step2SubStage = 'card';
+        render();
+      };
+      submitRecActions.append(submitRecBtn, skipToCardBtn);
       sec1.append(submitRecActions);
 
       recBtn.onclick = () => {
@@ -1838,16 +2278,72 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           stopInterviewRecording(true);
           return;
         }
+        voiceController.stopSpeaking();
+        if (voiceController.isActive()) voiceController.stop();
+
+        const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
+        if (hasNative) {
+          interviewRecording = true;
+          interviewNativeSpeechActive = true;
+          interviewRecSeconds = 0;
+          interviewBaseTranscript = transcriptTa.value.trim();
+          recBtn.textContent = '⏹ 停止访谈录音';
+          recBtn.className = 'accent';
+          timerSpan.textContent = '00:00';
+          if (interviewRecTimerId !== null) clearInterval(interviewRecTimerId);
+          interviewRecTimerId = window.setInterval(() => {
+            interviewRecSeconds += 1;
+            const el = document.getElementById('interview-rec-timer');
+            if (el) el.textContent = formatDuration(interviewRecSeconds);
+          }, 1000);
+
+          interviewPrevNativeHandler = (window as any).__aidtNativeSpeechEvent || null;
+          (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
+            if (!interviewRecording) return;
+            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            if (ev.type === 'interim' && typeof ev.text === 'string') {
+              const combined = [interviewBaseTranscript, ev.text.trim()].filter(Boolean).join('\n');
+              interviewTranscriptDraft = combined;
+              fieldDrafts['interview-transcript'] = combined;
+              if (ta && document.activeElement !== ta) {
+                ta.value = combined;
+                ta.scrollTop = ta.scrollHeight;
+              }
+              persistInterviewDraft(combined);
+            } else if (ev.type === 'final' && typeof ev.text === 'string') {
+              const clean = ev.text.trim();
+              if (clean) {
+                interviewBaseTranscript = [interviewBaseTranscript, clean].filter(Boolean).join('\n');
+                interviewTranscriptDraft = interviewBaseTranscript;
+                fieldDrafts['interview-transcript'] = interviewBaseTranscript;
+                if (ta) {
+                  ta.value = interviewBaseTranscript;
+                  ta.scrollTop = ta.scrollHeight;
+                }
+                persistInterviewDraft(interviewBaseTranscript);
+              }
+            } else if (ev.type === 'error') {
+              stopInterviewRecording(true);
+              showToast(ev.message || '原生语音识别启动失败，请检查系统麦克风权限', 'error');
+            }
+          };
+          try {
+            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start' });
+            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
+          } catch {}
+          return;
+        }
+
         const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SpeechRec) {
-          showToast('当前浏览器不支持实时语音识别（SpeechRecognition），请直接粘贴或手动输入访谈记录。', 'warn');
+          showToast('当前浏览器不支持实时语音识别，请在 AIDT 客户端中使用或直接输入访谈记录。', 'warn');
           return;
         }
         interviewRecording = true;
         interviewRecSeconds = 0;
         interviewBaseTranscript = transcriptTa.value.trim();
-        recBtn.textContent = '⏹ 停止录音';
-        recBtn.classList.add('accent');
+        recBtn.textContent = '⏹ 停止访谈录音';
+        recBtn.className = 'accent';
         timerSpan.textContent = '00:00';
 
         if (interviewRecTimerId !== null) clearInterval(interviewRecTimerId);
@@ -1865,16 +2361,15 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           rec.onresult = (event: any) => {
             let finalPart = '';
             let interimPart = '';
-            for (let i = 0; i < event.results.length; i++) {
+            for (let i = event.resultIndex; i < event.results.length; i++) {
               const seg = event.results[i][0]?.transcript || '';
-              if (event.results[i].isFinal) {
-                finalPart += seg;
-              } else {
-                interimPart += seg;
-              }
+              if (event.results[i].isFinal) finalPart += seg;
+              else interimPart += seg;
             }
-            const spoken = (finalPart + interimPart).trim();
-            const combined = [interviewBaseTranscript, spoken].filter(Boolean).join('\n');
+            if (finalPart.trim()) {
+              interviewBaseTranscript = [interviewBaseTranscript, finalPart.trim()].filter(Boolean).join('\n');
+            }
+            const combined = [interviewBaseTranscript, interimPart.trim()].filter(Boolean).join('\n');
             interviewTranscriptDraft = combined;
             fieldDrafts['interview-transcript'] = combined;
             const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
@@ -1882,6 +2377,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               ta.value = combined;
               ta.scrollTop = ta.scrollHeight;
             }
+            persistInterviewDraft(combined);
           };
           rec.onerror = (event: any) => {
             const code = event?.error;
@@ -1891,8 +2387,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           };
           rec.onend = () => {
             if (!interviewRecording) return;
-            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
-            if (ta) interviewBaseTranscript = ta.value.trim();
             try {
               startRecognition();
             } catch {
@@ -1912,12 +2406,17 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       };
 
       box.append(sec1);
+      container.append(box);
+    } else {
+      const box = document.createElement('div');
+      box.className = 'card-box';
+      box.innerHTML = `<strong>阶段 3/3 · 制作人物发现卡（2-2）</strong><p>从访谈录音中选出最打动人的一句受访者原话，补充当时情境、观察到的行为与现场照片，右侧人物发现卡（2-2）将即时同步更新。</p>`;
 
-      // 区块 2：选择一句受访者引言
+      // 区块 1：选择一句受访者引言
       if (st.interviewQuotes?.length) {
         const sec2 = document.createElement('div');
         sec2.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-        sec2.innerHTML = `<strong style="font-size:13px">2. 选择一句受访者引言</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">从访谈记录中提炼的候选原话，点击即可同步写入右侧人物发现卡（2-2）。</p>`;
+        sec2.innerHTML = `<strong style="font-size:13px">1. 选择一句受访者引言</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">从访谈录音中提炼的候选原话，点击即可同步写入右侧人物发现卡（2-2）。</p>`;
         st.interviewQuotes.forEach((q) => {
           const isSelected = st.fields['一句原话'] === q;
           const row = document.createElement('div');
@@ -1928,19 +2427,24 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           const pickBtn = document.createElement('button');
           pickBtn.type = 'button';
           pickBtn.className = isSelected ? 'primary' : '';
-          pickBtn.textContent = '选用这句引言';
+          pickBtn.textContent = isSelected ? '✓ 已选用这句引言' : '选用这句引言';
           pickBtn.disabled = busy;
           pickBtn.onclick = () => runStepAction(1, { action: 'select_interview_quote', quote: q }, [2]);
           row.append(quoteP, pickBtn);
           sec2.append(row);
         });
         box.append(sec2);
+      } else {
+        const noQuoteTip = document.createElement('div');
+        noQuoteTip.style.cssText = 'margin-top:10px;padding:10px 12px;background:var(--surface);border-radius:8px;font-size:13px';
+        noQuoteTip.innerHTML = `尚未提炼受访者原话。你可以点击上方「2 执行录音访谈」录制并提炼原话，或直接在下方输入框发送「一句原话：受访者原话内容」。`;
+        box.append(noQuoteTip);
       }
 
-      // 区块 3：输入当时情境与行为描述
+      // 区块 2：输入当时情境与行为描述
       const sec3 = document.createElement('div');
       sec3.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-      sec3.innerHTML = `<strong style="font-size:13px">3. 输入当时情境与行为描述</strong>`;
+      sec3.innerHTML = `<strong style="font-size:13px">2. 输入当时情境与行为描述</strong>`;
 
       const sceneLabel = document.createElement('label');
       sceneLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
@@ -1990,10 +2494,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       sec3.append(sceneLabel, behaviorLabel, descActions);
       box.append(sec3);
 
-      // 区块 4：上传/更换现场照片
+      // 区块 3：上传/更换现场照片
       const sec4 = document.createElement('div');
       sec4.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-      sec4.innerHTML = `<strong style="font-size:13px">4. 上传 / 更换现场照片</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">支持 JPG / PNG / WebP，选择后自动压缩并立即同步至右侧人物发现卡（2-2）。</p>`;
+      sec4.innerHTML = `<strong style="font-size:13px">3. 上传 / 更换现场照片</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">支持 JPG / PNG / WebP，选择后自动压缩并立即同步至右侧人物发现卡（2-2）。</p>`;
 
       const fileInput = document.createElement('input');
       fileInput.type = 'file';
@@ -2219,9 +2723,13 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         act.className = 'actions';
         const voteBtn = document.createElement('button');
         voteBtn.textContent = '+1 票';
-        voteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text }, []);
+        voteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: 1 }, []);
         act.append(voteBtn);
         if (votes > 0) {
+          const undoVoteBtn = document.createElement('button');
+          undoVoteBtn.textContent = '−1 票';
+          undoVoteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: -1 }, []);
+          act.append(undoVoteBtn);
           const pickBtn = document.createElement('button');
           pickBtn.className = 'primary';
           pickBtn.textContent = `选定方案 ${i + 1}`;
@@ -2510,8 +3018,11 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
     if (res.generateDiscoveryCard) {
       await syncMaterializedArtifacts(1, [2]);
     }
-    if (res.reply && autoSpeakReplies && voiceController.isActive()) {
-      void voiceController.speakText(res.reply);
+    if (res.reply && autoSpeakReplies && voiceController.isActive() && !document.getElementById('activity-timer-overlay')) {
+      void voiceController.speakText(res.reply, facilitatorSpeechSpeed);
+    }
+    if (res.reply) {
+      maybeAutoTriggerTimerFromReply(stepIndex, res.reply);
     }
   } catch (err) {
     showToast((err as Error).message, 'error');
@@ -3090,6 +3601,17 @@ function renderModelCardHtml(m: ModelCatalogItem): string {
   } else if (installed) {
     if (builtin) {
       actionsHtml = `<button type="button" disabled>已内置</button>`;
+    } else if (m.provider === 'ollama') {
+      const ollamaName = m.id.replace(/^ollama:/, '');
+      const isCurrent = currentEnginePayload().model === ollamaName;
+      actionsHtml = `
+        <button type="button" class="${isCurrent ? '' : 'primary'}" data-model-use="${escapeHtml(ollamaName)}" ${isCurrent || isBusy ? 'disabled' : ''}>
+          ${isCurrent ? '✓ 当前使用中' : '设为当前模型'}
+        </button>
+        <button type="button" data-model-action="delete" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+          删除模型
+        </button>
+      `;
     } else {
       actionsHtml = `
         <button type="button" disabled>已就绪</button>
@@ -3253,6 +3775,25 @@ function renderModelsCatalogBody(container: HTMLElement) {
       localStorage.setItem('aidt_onboarding_dismissed_v1', '1');
     } catch {}
     void go(-2);
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-model-use]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const modelName = btn.dataset.modelUse || '';
+      if (!modelName || !workshop) return;
+      workshop.engine.model = modelName;
+      try {
+        await api(`/api/workshops/${workshop.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ engine: workshop.engine }),
+        });
+        showToast(`已切换当前工作坊模型为：${modelName}`, 'ok');
+        renderTopbar();
+        updateModelsBodyOrRender();
+      } catch (err) {
+        showToast((err as Error).message || '切换模型失败', 'error');
+      }
+    });
   });
 
   container.querySelectorAll<HTMLButtonElement>('[data-model-action]').forEach((btn) => {

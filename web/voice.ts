@@ -178,8 +178,8 @@ export class FacilitatorVoiceController {
     });
   }
 
-  async speakText(text: string) {
-    const clean = text.replace(/[#*`>_~]/g, '').trim();
+  async speakText(text: string, speed = 0.92) {
+    const clean = text.replace(/[#*`>_~✓•📌🎙📷✨⚠⏱]/g, '').trim();
     if (!clean) return;
     this.stopSpeaking();
     this.speaking = true;
@@ -190,7 +190,7 @@ export class FacilitatorVoiceController {
       const res = await fetch('/api/voice/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean }),
+        body: JSON.stringify({ text: clean, speed }),
       });
       if (res.ok) {
         const data = await res.json();

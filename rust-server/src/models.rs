@@ -60,6 +60,20 @@ pub const CATALOG: &[CatalogItem] = &[
         recommended: true,
     },
     CatalogItem {
+        id: "ollama:qwen2.5:1.5b",
+        name: "Qwen2.5 1.5B · 极速轻量默认模型",
+        category: "llm",
+        category_label: "文本大模型 (Ollama)",
+        provider: "ollama",
+        ollama_model: "qwen2.5:1.5b",
+        repo: "",
+        local_subdir: "",
+        description: "最小开机默认推荐（响应 < 1 秒 · 适合快速问答与 8–12 GB 内存设备）· 约 986 MB",
+        size_label: "约 986 MB",
+        estimated_bytes: 1_033_895_936,
+        recommended: true,
+    },
+    CatalogItem {
         id: "ollama:qwen3.5:2b",
         name: "Qwen3.5 2B",
         category: "llm",
@@ -290,10 +304,10 @@ pub fn detect_hardware_recommendation() -> Value {
         (
             "light",
             "轻量节能配置",
+            "ollama:qwen2.5:1.5b",
             "ollama:qwen3.5:2b",
-            "ollama:qwen3.5:4b",
             format!(
-                "检测到本机为 {} · {} GB 内存，为保证系统流畅不卡顿，推荐优先下载轻量版 Qwen3.5 2B（约 2.7 GB）。",
+                "检测到本机为 {} · {} GB 内存，为保证系统流畅极速响应，推荐优先下载最小默认模型 Qwen2.5 1.5B（约 986 MB）。",
                 cpu_brand, memory_gb
             ),
         )
@@ -505,6 +519,7 @@ impl ModelManager {
 
         let handle = tokio::spawn(async move {
             let res = if item_clone.provider == "ollama" {
+                let _ = ollama::start_local_engine(ollama_port).await;
                 pull_ollama_model(item_clone.ollama_model, ollama_port, &id_str, tasks_arc.clone()).await
             } else {
                 download_hf_repo_resumable(&item_clone, &models_dir, &clean_mirror, tasks_arc.clone()).await

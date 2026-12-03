@@ -22,6 +22,7 @@ pub const STEP_ARTIFACT_INDEXES: [&[usize]; 6] = [
 
 const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 七步工作坊的「现场引导师」。\
 学生小组正围坐在实体工作桌旁，手边有便利贴和大白板，这台电脑放在桌面上作为你们的实时语音引导师。\
+在每个环节中，请引导小组进行限时线下白板/便利贴共创（明确给出几分钟的限时建议，如「请小组进行 5 分钟头脑风暴」），并在讨论结束后提醒大家拍照上传白板与便利贴成果。\
 请只使用自然、亲切、适合现场口头播报的中文回复（每次 2-4 句，简洁有力）。\
 严格区分学生提交的真实材料、推论与待核实项；不要编造未发生的访谈原话或实测结论。";
 
@@ -119,6 +120,27 @@ pub fn sync_step_handoff(ws: &mut Value, step_index: usize) {
             }
         }
     }
+    if step_index == 5 {
+        let s3_confirmed = ws
+            .pointer("/steps/3/confirmed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if s3_confirmed {
+            let verify_goal = ws
+                .pointer("/steps/3/fields/最想验证什么")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            if let Some(goal) = verify_goal {
+                if let Some(fields) = ws.pointer_mut("/steps/5/fields").and_then(|v| v.as_object_mut()) {
+                    if !fields.contains_key("测试目标") {
+                        fields.insert("测试目标".to_string(), json!(goal));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn get_field(st: &Value, key: &str) -> String {
@@ -147,7 +169,7 @@ fn push_note(st: &mut Value, value: &str, reply: &str, ai_powered: bool) {
 
 fn parse_explicit_fields(value: &str, allowed: &[&str]) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for line in value.split(|c| c == '\n' || c == '；' || c == ';') {
+    for line in value.split(|c| c == '\n' || c == '；' || c == ';' || c == '，' || c == ',') {
         let stmt = line.trim().trim_start_matches('-').trim_start_matches('•').trim();
         for &label in allowed {
             if let Some(rem) = stmt.strip_prefix(label) {
@@ -187,52 +209,67 @@ fn parse_explicit_fields(value: &str, allowed: &[&str]) -> Vec<(String, String)>
     out
 }
 
-async fn extract_fields_with_llm(
+async fn understand_and_reply_with_llm(
     value: &str,
-    required: &[&str],
+    all_keys: &[&str],
     existing: &Value,
     step_name: &str,
     model: &str,
     port: u16,
-) -> Vec<(String, String)> {
+) -> Option<(Vec<(String, String)>, String)> {
     if model.trim().is_empty() {
-        return Vec::new();
+        return None;
     }
-    let missing: Vec<&str> = required
-        .iter()
-        .copied()
-        .filter(|k| existing.get(*k).and_then(|v| v.as_str()).unwrap_or("").is_empty())
-        .collect();
-    if missing.is_empty() {
-        return Vec::new();
-    }
-    let mut props = Map::new();
-    for k in &missing {
-        props.insert((*k).to_string(), json!({ "type": "string" }));
+    let mut field_props = Map::new();
+    for k in all_keys {
+        field_props.insert((*k).to_string(), json!({ "type": "string" }));
     }
     let schema = json!({
         "type": "object",
-        "properties": props,
-        "required": missing,
+        "properties": {
+            "fields": {
+                "type": "object",
+                "properties": field_props,
+                "required": all_keys,
+                "additionalProperties": false
+            },
+            "reply": { "type": "string" }
+        },
+        "required": ["fields", "reply"],
         "additionalProperties": false
     });
     let prompt = format!(
-        "当前步骤：{step_name}。\n已收集信息：{existing}\n待提取字段：{}\n学生发言：「{value}」\n请只从学生发言中提取明确给出的待提取字段。如果某字段未提及或只是提问，返回空字符串 \"\"，不要编造。",
-        missing.join("、")
+        "当前环节：{step_name}。\n\
+已有收集字段：{existing}\n\
+本步所有目标字段：{}\n\
+学生刚刚说：「{value}」\n\n\
+请一次性完成两件事并以严格 JSON 返回：\n\
+1. `fields`：智能理解学生发言（支持口语化、多字段合并在一句话、同义表述如“具体的场景”“遇到的困难”等），把学生本轮明确给出的字段值精炼提取出来；未提及或只是提问的字段填 \"\"；不要把整句话原封不动塞进单个字段。\n\
+2. `reply`：以亲切专业的「现场引导师」口吻用 2–3 句自然中文回应学生——先简短肯定并复述你理解到的核心内容（若学生有提问则直接解答），再自然引导下一步缺失的字段或下一步动作。",
+        all_keys.join("、")
     );
-    if let Ok(parsed) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.1, 400).await {
-        let mut out = Vec::new();
-        for k in missing {
-            if let Some(v) = parsed.get(k).and_then(|x| x.as_str()) {
+    let parsed = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.2, 480)
+        .await
+        .ok()?;
+
+    let mut extracted = Vec::new();
+    if let Some(fobj) = parsed.get("fields").and_then(|v| v.as_object()) {
+        for &k in all_keys {
+            if let Some(v) = fobj.get(k).and_then(|x| x.as_str()) {
                 let v = v.trim();
                 if !v.is_empty() && !matches!(v, "无" | "未知" | "未提及" | "待补" | "待补充" | "暂无" | "空") {
-                    out.push((k.to_string(), v.to_string()));
+                    extracted.push((k.to_string(), v.to_string()));
                 }
             }
         }
-        return out;
     }
-    Vec::new()
+    let reply = parsed
+        .get("reply")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Some((extracted, reply))
 }
 
 pub async fn generate_step1_candidates(fields: &Value, model: &str, port: u16) -> (Vec<String>, bool) {
@@ -591,13 +628,17 @@ pub async fn process_step_message(
     // Step 04 custom Crazy 8s / SCAMPER / Usage / Test flow
     if step_index == 3 {
         let st = ws.pointer_mut("/steps/3").ok_or("步骤不存在")?;
-        let phase = st.pointer("/ideas/phase").and_then(|v| v.as_str()).unwrap_or("start").to_string();
+        let mut phase = st.pointer("/ideas/phase").and_then(|v| v.as_str()).unwrap_or("start").to_string();
+        if phase == "start" {
+            st["ideas"]["phase"] = json!("sketch");
+            phase = "sketch".to_string();
+        }
         let field = match phase.as_str() {
             "sketch" => "速写点子",
             "scamper" => "改造点子",
             "usage" => "使用过程",
             "test" => "最想验证什么",
-            _ => return Ok(json!({ "reply": "请先在卡片中选择当前阶段操作。", "aiPowered": false })),
+            _ => return Ok(json!({ "reply": "请先在下方卡片中点击选择方案或投票操作。", "aiPowered": false })),
         };
         let detail = value
             .strip_prefix(&format!("{field}："))
@@ -607,7 +648,7 @@ pub async fn process_step_message(
         if detail.is_empty() {
             return Err("请输入具体内容。".to_string());
         }
-        let reply = match phase.as_str() {
+        let fallback_reply = match phase.as_str() {
             "sketch" => {
                 if let Some(arr) = st.pointer_mut("/ideas/sketches").and_then(|v| v.as_array_mut()) {
                     arr.push(json!(detail));
@@ -633,14 +674,65 @@ pub async fn process_step_message(
                 "资料齐备。确认后，右侧会输出点子描述单（4-1），并解锁第 05 步「制作原型」。".to_string()
             }
         };
-        push_note(st, value, &reply, false);
-        return Ok(json!({ "reply": reply, "aiPowered": false }));
+        let mut reply = fallback_reply.clone();
+        let mut ai = false;
+        if !model.trim().is_empty() {
+            let prompt = format!(
+                "当前环节：第 04 步 创意发散（阶段：{field}）。\n学生刚刚提交：「{detail}」\n系统状态提示：{fallback_reply}\n请用 2 句亲切、敏锐的中文回应并点评这个点子的亮点，同时自然衔接下一步操作。"
+            );
+            if let Ok(gen) = ollama::generate_text(model, port, AIDT_SYSTEM, &prompt, None, 0.35, 160).await {
+                let trimmed = gen.trim();
+                if !trimmed.is_empty() {
+                    reply = trimmed.to_string();
+                    ai = true;
+                }
+            }
+        }
+        push_note(st, value, &reply, ai);
+        return Ok(json!({ "reply": reply, "aiPowered": ai }));
     }
+
+    // Ensure upstream handoff is synced before processing any step message
+    sync_step_handoff(ws, step_index);
 
     // Special commands
     let confirmed = ws.pointer(&format!("/steps/{step_index}/confirmed")).and_then(|v| v.as_bool()).unwrap_or(false);
     if !confirmed {
         if step_index == 0 {
+            // Support both "修改命题 1/2/3：..." and "自拟命题：..."
+            let mut modified_idx: Option<(usize, String)> = None;
+            for n in 1..=3usize {
+                for pat in [
+                    format!("修改命题 {n}："),
+                    format!("修改命题 {n}:"),
+                    format!("修改命题{n}："),
+                    format!("修改命题{n}:"),
+                    format!("修改候选命题 {n}："),
+                    format!("修改候选命题{n}："),
+                ] {
+                    if let Some(rest) = value.strip_prefix(&pat) {
+                        let cleaned = rest.trim().to_string();
+                        if !cleaned.is_empty() {
+                            modified_idx = Some((n - 1, cleaned));
+                            break;
+                        }
+                    }
+                }
+                if modified_idx.is_some() {
+                    break;
+                }
+            }
+            if let Some((ci, new_topic)) = modified_idx {
+                let st = ws.pointer_mut("/steps/0").unwrap();
+                if let Some(arr) = st.get_mut("candidates").and_then(|v| v.as_array_mut()) {
+                    if ci < arr.len() {
+                        arr[ci] = json!(new_topic);
+                        let reply = format!("已更新候选命题 {}。请比较后点击下方按钮选定本轮命题。", ci + 1);
+                        push_note(st, value, &reply, false);
+                        return Ok(json!({ "reply": reply, "aiPowered": false }));
+                    }
+                }
+            }
             if let Some(rest) = value.strip_prefix("自拟命题：").or_else(|| value.strip_prefix("自拟命题:")) {
                 let custom = rest.trim();
                 if !custom.is_empty() {
@@ -676,12 +768,19 @@ pub async fn process_step_message(
         if step_index == 2 {
             let persona_chosen = ws.pointer("/steps/2/personaChosen").and_then(|v| v.as_str()).is_some();
             if persona_chosen {
-                let hmw_rest = value
+                let explicit_hmw = value
                     .strip_prefix("HMW 原稿：")
                     .or_else(|| value.strip_prefix("HMW 原稿:"))
                     .or_else(|| value.strip_prefix("HMW原稿："))
-                    .or_else(|| value.strip_prefix("HMW原稿:"));
-                if let Some(orig) = hmw_rest.map(str::trim).filter(|s| !s.is_empty()) {
+                    .or_else(|| value.strip_prefix("HMW原稿:"))
+                    .map(str::trim);
+                let looks_like_natural_hmw = !matches!(value, "确认" | "生成" | "确认生成产物")
+                    && (value.contains("如何")
+                        || value.contains("怎样")
+                        || value.contains("怎么")
+                        || value.to_lowercase().contains("hmw"));
+                let hmw_candidate = explicit_hmw.or(if looks_like_natural_hmw { Some(value) } else { None });
+                if let Some(orig) = hmw_candidate.filter(|s| !s.is_empty()) {
                     let fields = ws.pointer("/steps/2/fields").cloned().unwrap_or_else(|| json!({}));
                     let (rewrites, ai) = generate_hmw_rewrites(&fields, orig, model, port).await;
                     let st = ws.pointer_mut("/steps/2").unwrap();
@@ -689,9 +788,9 @@ pub async fn process_step_message(
                     st["hmwChoice"] = Value::Null;
                     st["hmwRewrites"] = json!(rewrites);
                     let reply = if ai {
-                        "本地模型已基于你的原稿生成 3 个改写候选。请对比原稿与改写版本，选定本轮 HMW。"
+                        "本地模型已基于你的 HMW 原稿生成 3 个不同侧重的改写候选。请对比原稿与改写版本，点选定稿本轮 HMW。"
                     } else {
-                        "已生成 3 个 HMW 改写候选。请对比原稿与改写版本，选定本轮 HMW。"
+                        "已基于你的 HMW 原稿生成 3 个改写候选。请对比原稿与改写版本，选定本轮 HMW。"
                     };
                     push_note(st, value, reply, ai);
                     return Ok(json!({ "reply": reply, "aiPowered": ai }));
@@ -702,10 +801,10 @@ pub async fn process_step_message(
             let has_goal = !ws.pointer("/steps/5/fields/测试目标").and_then(|v| v.as_str()).unwrap_or("").is_empty();
             let ready = ws.pointer("/steps/5/ready").and_then(|v| v.as_bool()).unwrap_or(false);
             if has_goal && !ready {
-                let st = ws.pointer_mut("/steps/5").unwrap();
-                let reply = "请先点击「确认并生成测试材料」导出问题清单与空白四格反馈表，再提交现场反馈。";
-                push_note(st, value, reply, false);
-                return Ok(json!({ "reply": reply, "aiPowered": false }));
+                // If user already starts sharing feedback/improvements directly, smoothly auto-ready Step 06 instead of dead-ending!
+                if value.contains("反馈") || value.contains("改进") || value.contains("觉得") || value.contains("测试者") || value.contains("用户说") {
+                    ws["steps"][5]["ready"] = json!(true);
+                }
             }
         }
     }
@@ -734,6 +833,54 @@ pub async fn process_step_message(
                 push_note(st, value, &reply, false);
                 return Ok(json!({ "reply": reply, "aiPowered": false }));
             }
+            if !model.trim().is_empty() {
+                let cur_main = ws
+                    .pointer("/steps/1/guideDraft/主要问题")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let cur_ext = ws
+                    .pointer("/steps/1/guideDraft/扩展问题")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let schema = json!({
+                    "type": "object",
+                    "properties": {
+                        "主要问题": { "type": "string" },
+                        "扩展问题": { "type": "string" },
+                        "reply": { "type": "string" }
+                    },
+                    "required": ["主要问题", "扩展问题", "reply"],
+                    "additionalProperties": false
+                });
+                let prompt = format!(
+                    "当前是第 02 步访谈提纲修订。\n当前主要问题：\n{cur_main}\n\n当前扩展问题：\n{cur_ext}\n\n学生刚刚提出修订意见：「{value}」\n请根据学生意见智能修订「主要问题」或「扩展问题」（每行一条问题，未要求改动的一栏保持原样），并用 1-2 句友好中文回复说明改动点。"
+                );
+                if let Ok(parsed) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.25, 600).await {
+                    let new_main = parsed.get("主要问题").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let new_ext = parsed.get("扩展问题").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let rep = parsed.get("reply").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if !new_main.is_empty() || !new_ext.is_empty() {
+                        let st = ws.pointer_mut("/steps/1").unwrap();
+                        if !new_main.is_empty() {
+                            st["guideDraft"]["主要问题"] = json!(new_main);
+                        }
+                        if !new_ext.is_empty() {
+                            st["guideDraft"]["扩展问题"] = json!(new_ext);
+                        }
+                        let ver = st.get("guideVersion").and_then(|v| v.as_i64()).unwrap_or(1) + 1;
+                        st["guideVersion"] = json!(ver);
+                        let reply = if !rep.is_empty() {
+                            format!("{rep}（已更新为 V{ver}，核对满意后可点击「确认访谈提纲」）")
+                        } else {
+                            format!("已按你的意见更新访谈提纲（V{ver}）。请核对两栏问题，满意后点击「确认访谈提纲」。")
+                        };
+                        push_note(st, value, &reply, true);
+                        return Ok(json!({ "reply": reply, "aiPowered": true }));
+                    }
+                }
+            }
             let reply = "请指出要修改哪栏并提供新问题（如「修改扩展问题：……」），或直接点击「确认访谈提纲」。";
             let st = ws.pointer_mut("/steps/1").unwrap();
             push_note(st, value, reply, false);
@@ -741,16 +888,27 @@ pub async fn process_step_message(
         }
         if ready {
             let disc_keys = ["一句原话", "当时情境"];
-            let mut extracted = parse_explicit_fields(value, &disc_keys);
+            let existing = ws.pointer("/steps/1/fields").cloned().unwrap_or_else(|| json!({}));
             let mut ai = false;
-            if extracted.is_empty() && !model.trim().is_empty() && !value.contains("确认") && !value.contains("生成") {
-                let existing = ws.pointer("/steps/1/fields").cloned().unwrap_or_else(|| json!({}));
-                let llm_ext = extract_fields_with_llm(value, &disc_keys, &existing, "02 共情用户 · 人物发现卡", model, port).await;
-                if !llm_ext.is_empty() {
-                    extracted = llm_ext;
+            let mut llm_reply = String::new();
+            let extracted = if !model.trim().is_empty() && !matches!(value, "确认" | "生成" | "确认生成产物") {
+                if let Some((ext, rep)) =
+                    understand_and_reply_with_llm(value, &disc_keys, &existing, "02 共情用户 · 人物发现卡", model, port)
+                        .await
+                {
                     ai = true;
+                    llm_reply = rep;
+                    if ext.is_empty() {
+                        parse_explicit_fields(value, &disc_keys)
+                    } else {
+                        ext
+                    }
+                } else {
+                    parse_explicit_fields(value, &disc_keys)
                 }
-            }
+            } else {
+                parse_explicit_fields(value, &disc_keys)
+            };
             let st = ws.pointer_mut("/steps/1").unwrap();
             let changed = !extracted.is_empty();
             for (k, v) in extracted {
@@ -762,32 +920,67 @@ pub async fn process_step_message(
                 .filter(|k| get_field(st, k).is_empty())
                 .collect();
             let reply = if let Some(next_m) = missing.first() {
-                format!("请继续提交「{next_m}：具体内容」。")
+                if !llm_reply.is_empty() {
+                    llm_reply
+                } else {
+                    format!("请继续提交「{next_m}：具体内容」。")
+                }
             } else if changed {
                 st["confirmed"] = json!(false);
                 st["canConfirm"] = json!(true);
-                "访谈原话与情境已齐备（还可上传现场照片）。右侧已生成人物发现卡（2-2），核对后请确认本步。".to_string()
+                if !llm_reply.is_empty() {
+                    format!("{llm_reply}\n\n✓ 访谈原话与情境已齐备，右侧已生成人物发现卡（2-2），核对后请确认本步。")
+                } else {
+                    "访谈原话与情境已齐备（还可上传现场照片）。右侧已生成人物发现卡（2-2），核对后请确认本步。".to_string()
+                }
             } else {
                 st["canConfirm"] = json!(true);
-                "访谈材料已齐，可核对右侧人物发现卡并确认本步。".to_string()
+                if !llm_reply.is_empty() {
+                    llm_reply
+                } else {
+                    "访谈材料已齐，可核对右侧人物发现卡并确认本步。".to_string()
+                }
             };
             push_note(st, value, &reply, ai);
             return Ok(json!({ "reply": reply, "aiPowered": ai, "generateDiscoveryCard": missing.is_empty() }));
         }
     }
 
-    // Standard field extraction
+    // Standard field extraction — ALWAYS engage local LLM first for intelligent understanding & conversational reply!
+    let step_titles = [
+        "第 01 步 · 理解与提出问题",
+        "第 02 步 · 共情用户",
+        "第 03 步 · 综合与定义",
+        "第 04 步 · 创意发散",
+        "第 05 步 · 制作原型",
+        "第 06 步 · 测试与迭代",
+    ];
+    let step_label = step_titles.get(step_index).copied().unwrap_or("设计思维工作坊");
     let req_keys = STEP_REQUIRED[step_index];
-    let mut extracted = parse_explicit_fields(value, req_keys);
+    let existing = ws
+        .pointer(&format!("/steps/{step_index}/fields"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
     let mut ai = false;
-    if extracted.is_empty() && !model.trim().is_empty() && !matches!(value, "确认" | "生成" | "确认生成产物") {
-        let existing = ws.pointer(&format!("/steps/{step_index}/fields")).cloned().unwrap_or_else(|| json!({}));
-        let llm_ext = extract_fields_with_llm(value, req_keys, &existing, &format!("第 0{} 步", step_index + 1), model, port).await;
-        if !llm_ext.is_empty() {
-            extracted = llm_ext;
+    let mut llm_reply = String::new();
+    let extracted = if !model.trim().is_empty() && !matches!(value, "确认" | "生成" | "确认生成产物") {
+        if let Some((ext, rep)) =
+            understand_and_reply_with_llm(value, req_keys, &existing, step_label, model, port).await
+        {
             ai = true;
+            llm_reply = rep;
+            if ext.is_empty() {
+                parse_explicit_fields(value, req_keys)
+            } else {
+                ext
+            }
+        } else {
+            parse_explicit_fields(value, req_keys)
         }
-    }
+    } else {
+        parse_explicit_fields(value, req_keys)
+    };
 
     let changed = !extracted.is_empty();
     {
@@ -804,14 +997,20 @@ pub async fn process_step_message(
 
     let reply = if step_index == 0 {
         if !missing.is_empty() {
-            format!("还需要补充：{}。请先告诉我「{}」。", missing.join("、"), missing[0])
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n（还需补充：{}）", missing.join("、"))
+            } else {
+                format!("还需要补充：{}。请先告诉我「{}」。", missing.join("、"), missing[0])
+            }
         } else {
             let fields = ws.pointer("/steps/0/fields").cloned().unwrap_or_else(|| json!({}));
             let (cands, gen_ai) = generate_step1_candidates(&fields, model, port).await;
             ai = ai || gen_ai;
             let st = ws.pointer_mut("/steps/0").unwrap();
             st["candidates"] = json!(cands);
-            if gen_ai {
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n✓ 三项核心信息已齐备，我已为你们生成 3 个不同研究角度的候选命题，请比较后点选一个作为本轮命题。")
+            } else if gen_ai {
                 "本地模型已结合小组材料给出 3 个不同研究角度的候选命题。请比较后点选一个作为本轮命题。".to_string()
             } else {
                 "可以从三个角度研究。请比较后点选一个作为本轮命题。".to_string()
@@ -822,7 +1021,11 @@ pub async fn process_step_message(
         if topic.is_empty() {
             "请先返回总览进入第 01 步，选择并确认本轮命题。".to_string()
         } else if !missing.is_empty() {
-            format!("还需要补充：{}。例如「{}：具体内容」。", missing.join("、"), missing[0])
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n（还需补充：{}）", missing.join("、"))
+            } else {
+                format!("还需要补充：{}。例如「{}：具体内容」。", missing.join("、"), missing[0])
+            }
         } else {
             let interviewee = ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let goal = ws.pointer("/steps/1/fields/想了解什么").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -832,10 +1035,18 @@ pub async fn process_step_message(
             let st = ws.pointer_mut("/steps/1").unwrap();
             st["guideDraft"] = draft;
             st["guideVersion"] = json!(1);
-            format!("已为「{interviewee}」拟好两栏访谈提纲草稿。核对满意后点击「确认访谈提纲」。")
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n✓ 已为「{interviewee}」拟好两栏访谈提纲草稿，核对满意后点击「确认访谈提纲」。")
+            } else {
+                format!("已为「{interviewee}」拟好两栏访谈提纲草稿。核对满意后点击「确认访谈提纲」。")
+            }
         }
     } else if !missing.is_empty() {
-        format!("已检查本轮材料。还需要补充：{}。请先提交「{}：具体内容」。", missing.join("、"), missing[0])
+        if !llm_reply.is_empty() {
+            format!("{llm_reply}\n\n（还需补充：{}）", missing.join("、"))
+        } else {
+            format!("已检查本轮材料。还需要补充：{}。请先提交「{}：具体内容」。", missing.join("、"), missing[0])
+        }
     } else {
         if changed {
             if confirmed {
@@ -854,11 +1065,25 @@ pub async fn process_step_message(
             let (grid, gen_ai) = generate_feedback_synthesis(ws, model, port).await;
             ai = ai || gen_ai;
             ws["steps"][5]["feedbackGrid"] = grid;
-            "已汇总现场反馈并整理四格表与迭代记录卡。核对无误后请点击「确认本步成果」，解锁第 07 步生成项目报告。".to_string()
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n✓ 已汇总现场反馈并整理四格表与迭代记录卡，核对后请点击「确认本步成果」。")
+            } else {
+                "已汇总现场反馈并整理四格表与迭代记录卡。核对无误后请点击「确认本步成果」，解锁第 07 步生成项目报告。".to_string()
+            }
         } else if step_index == 2 {
-            "核心字段已齐备。请先选择用户画像侧重点，再发送「HMW 原稿：……」。".to_string()
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n✓ 核心字段已齐备，请先选择用户画像侧重点，再发送「HMW 原稿：……」。")
+            } else {
+                "核心字段已齐备。请先选择用户画像侧重点，再发送「HMW 原稿：……」。".to_string()
+            }
         } else if step_index == 4 {
-            "原型用途与展示图说明已齐备。请在下方选择原型类型，或点击用本地 SD 1.5 + LCM 生成原型主图。".to_string()
+            if !llm_reply.is_empty() {
+                format!("{llm_reply}\n\n✓ 原型用途与展示图说明已齐备，请在下方选择原型类型，或点击用本地 SD 1.5 + LCM 生成原型主图。")
+            } else {
+                "原型用途与展示图说明已齐备。请在下方选择原型类型，或点击用本地 SD 1.5 + LCM 生成原型主图。".to_string()
+            }
+        } else if !llm_reply.is_empty() {
+            llm_reply
         } else {
             "所需信息已齐。请核对对话中的内容，确认后会在右侧生成模板。".to_string()
         }
@@ -891,6 +1116,22 @@ pub async fn generate_project_report(ws: &Value, use_local_model: bool, model: &
     let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("");
     let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
 
+    let mut total_board_photos = 0usize;
+    let mut activity_highlights: Vec<String> = Vec::new();
+    for si in 0..6 {
+        if let Some(arr) = ws.pointer(&format!("/steps/{si}/boardPhotos")).and_then(|v| v.as_array()) {
+            total_board_photos += arr.len();
+        }
+        if let Some(logs) = ws.pointer(&format!("/steps/{si}/activityLogs")).and_then(|v| v.as_array()) {
+            for log in logs {
+                if let Some(s) = log.get("summary").and_then(|v| v.as_str()) {
+                    let short: String = s.chars().take(120).collect();
+                    activity_highlights.push(format!("第0{}步：{}", si + 1, short));
+                }
+            }
+        }
+    }
+
     let summary_json = json!({
         "项目名称": title,
         "小组名称": team,
@@ -916,7 +1157,9 @@ pub async fn generate_project_report(ws: &Value, use_local_model: bool, model: &
         "本轮改进": get(5, "本轮改进"),
         "团队分工": fact("2.1"),
         "实施进展": fact("4.6"),
-        "成效证据": fact("5.2")
+        "成效证据": fact("5.2"),
+        "线下白板与便利贴照片数": total_board_photos,
+        "线下小组讨论录音摘要": activity_highlights
     });
 
     if use_local_model && !model.trim().is_empty() {
@@ -1021,4 +1264,166 @@ pub async fn generate_project_report(ws: &Value, use_local_model: bool, model: &
         get(5, "本轮改进")
     );
     Ok((md, false))
+}
+
+pub async fn summarize_activity_discussion(
+    ws: &Value,
+    step_index: usize,
+    transcript: &str,
+    duration_seconds: u64,
+    activity_title: &str,
+    model: &str,
+    port: u16,
+) -> (String, bool) {
+    let step_names = [
+        "第 01 步 · 理解与提出问题",
+        "第 02 步 · 共情用户",
+        "第 03 步 · 综合与定义",
+        "第 04 步 · 创意发散",
+        "第 05 步 · 制作原型",
+        "第 06 步 · 测试与迭代",
+    ];
+    let step_label = step_names.get(step_index).copied().unwrap_or("设计思维工作坊");
+    let required = STEP_REQUIRED
+        .get(step_index)
+        .map(|arr| arr.join("、"))
+        .unwrap_or_default();
+    let photo_count = ws
+        .pointer(&format!("/steps/{step_index}/boardPhotos"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let clean_transcript = transcript.trim();
+    let mins = (duration_seconds / 60).max(1);
+
+    let prompt = format!(
+        "当前环节：{step_label}（{activity_title}，限时约 {mins} 分钟）。\n\
+本步核心产物关注点：{required}。\n\
+以下是小组讨论的语音转录原文：\n\
+「{clean_transcript}」\n\n\
+请作为现场引导师输出一段简洁清晰的结构化总结（150-260 字，使用中文要点列表）：\n\
+1. 提炼出 3-4 条小组讨论核心共识或关键发现（贴合本步关注点：{required}）；\n\
+2. 指出 1 条下一步可以直接填入本步卡片的建议内容；\n\
+3. 最后用一句话提醒小组成员把线下白板/便利贴拍照上传（当前已上传 {photo_count} 张）。\n\
+严格基于转录原文，不要编造原文中未提及的事实。"
+    );
+
+    if !clean_transcript.is_empty() {
+        if let Ok(reply) = ollama::generate_text(model, port, AIDT_SYSTEM, &prompt, None, 0.35, 512).await {
+            let trimmed = reply.trim().to_string();
+            if !trimmed.is_empty() {
+                return (trimmed, true);
+            }
+        }
+    }
+
+    let photo_hint = if photo_count > 0 {
+        format!("已收到 {photo_count} 张线下白板/便利贴照片，欢迎继续补充或直接确认本步产物。")
+    } else {
+        "📸 提醒：别忘了拍下小组白板和便利贴上的讨论成果并点击上传，方便后续沉淀到项目报告中。".to_string()
+    };
+
+    if clean_transcript.is_empty() {
+        return (
+            format!(
+                "【{activity_title} 计时结束】本次计时未捕获到语音转录内容。你可以直接在下方输入框补充小组讨论要点，或重新开启录音。\n\n{photo_hint}"
+            ),
+            false,
+        );
+    }
+
+    let snippet: String = clean_transcript.chars().take(180).collect();
+    let summary = format!(
+        "【{activity_title} 讨论自动总结】\n\
+• 讨论记录要点：{snippet}{}\n\
+• 本步聚焦建议：请对照「{required}」核对以上要点，确认无误后即可生成并确认本步卡片。\n\
+• {photo_hint}",
+        if clean_transcript.chars().count() > 180 { "…" } else { "" }
+    );
+    (summary, false)
+}
+
+pub async fn backfill_fields_from_activity_transcript(
+    ws: &mut Value,
+    step_index: usize,
+    transcript: &str,
+    model: &str,
+    port: u16,
+) -> Vec<String> {
+    if step_index >= 6 || transcript.trim().is_empty() {
+        return Vec::new();
+    }
+    let req_keys = STEP_REQUIRED[step_index];
+    let existing = ws
+        .pointer(&format!("/steps/{step_index}/fields"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
+    let extracted = if !model.trim().is_empty() {
+        if let Some((ext, _)) = understand_and_reply_with_llm(
+            transcript,
+            req_keys,
+            &existing,
+            &format!("第 0{} 步小组讨论转录抽取", step_index + 1),
+            model,
+            port,
+        )
+        .await
+        {
+            if ext.is_empty() {
+                parse_explicit_fields(transcript, req_keys)
+            } else {
+                ext
+            }
+        } else {
+            parse_explicit_fields(transcript, req_keys)
+        }
+    } else {
+        parse_explicit_fields(transcript, req_keys)
+    };
+
+    let mut newly_filled = Vec::new();
+    if let Some(st) = ws.pointer_mut(&format!("/steps/{step_index}")) {
+        for (k, v) in extracted {
+            if get_field(st, &k).is_empty() && !v.trim().is_empty() {
+                set_field(st, &k, v.trim());
+                newly_filled.push(k);
+            }
+        }
+    }
+
+    // If all required fields for Step 01 or Step 02 (Stage 1) are now present, auto-generate candidates / guide draft!
+    let all_present = ws
+        .pointer(&format!("/steps/{step_index}"))
+        .map(|st| req_keys.iter().all(|k| !get_field(st, k).is_empty()))
+        .unwrap_or(false);
+
+    if all_present {
+        if step_index == 0 {
+            let has_cands = ws
+                .pointer("/steps/0/candidates")
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if !has_cands {
+                let fields = ws.pointer("/steps/0/fields").cloned().unwrap_or_else(|| json!({}));
+                let (cands, _) = generate_step1_candidates(&fields, model, port).await;
+                ws["steps"][0]["candidates"] = json!(cands);
+            }
+        } else if step_index == 1 {
+            let ready = ws.pointer("/steps/1/ready").and_then(|v| v.as_bool()).unwrap_or(false);
+            let has_draft = ws.pointer("/steps/1/guideDraft").map(|v| !v.is_null()).unwrap_or(false);
+            let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !ready && !has_draft && !topic.is_empty() {
+                let interviewee = ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let goal = ws.pointer("/steps/1/fields/想了解什么").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let student_q = ws.pointer("/steps/1/studentQuestion").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let (draft, _) = generate_step2_guide(&topic, &interviewee, &goal, &student_q, model, port).await;
+                ws["steps"][1]["guideDraft"] = draft;
+                ws["steps"][1]["guideVersion"] = json!(1);
+            }
+        }
+    }
+
+    newly_filled
 }

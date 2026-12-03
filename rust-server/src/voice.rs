@@ -155,22 +155,46 @@ pub async fn duplex_turn_minicpm(
 }
 
 pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Result<String, String> {
-    let clean: String = text
+    let stripped: String = text
+        .replace("（2-1）", "")
+        .replace("（2-2）", "")
+        .replace("（3-1）", "")
+        .replace("（3-2）", "")
+        .replace("（4-1）", "")
+        .replace("（5-1）", "")
+        .replace("（6-1）", "")
+        .replace("（6-2）", "")
+        .replace('\n', "，")
         .chars()
-        .filter(|c| !matches!(c, '#' | '*' | '`' | '>' | '_' | '~'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '#' | '*' | '`' | '>' | '_' | '~' | '✓' | '•' | '·' | '📌' | '🎙' | '📷' | '✨' | '⚠' | '⏱' | '🔄' | '⬇' | '⏸' | '▶' | '⏹'
+            )
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(600)
-        .collect();
-    if clean.is_empty() {
+        .join(" ");
+
+    // Truncate cleanly at a natural Chinese sentence boundary within 280 chars
+    let clean: String = if stripped.chars().count() > 280 {
+        let prefix: String = stripped.chars().take(280).collect();
+        if let Some(pos) = prefix.rfind(|c| matches!(c, '。' | '！' | '？' | '!' | '?')) {
+            prefix[..=pos + prefix[pos..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1) - 1].to_string()
+        } else {
+            prefix
+        }
+    } else {
+        stripped
+    };
+    if clean.trim().is_empty() {
         return Err("朗读文本为空".to_string());
     }
 
     let tmp_wav = std::env::temp_dir().join(format!("aidt-tts-{}.wav", Uuid::new_v4().simple()));
-    let speed_str = format!("{:.2}", speed.clamp(0.75, 1.4));
+    let effective_speed = if speed <= 0.0 { 0.92 } else { speed };
+    let speed_str = format!("{:.2}", effective_speed.clamp(0.75, 1.35));
 
     if let Some((dir, bin)) = find_kokoro_runtime(root_dir) {
         if let Ok(mut child) = Command::new(&bin)
