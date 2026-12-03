@@ -76,6 +76,14 @@ if [ -f "$ollama_res/ollama" ]; then
   cp -a "$ollama_res"/libllama*.dylib "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
   cp -a "$ollama_res"/libmtmd*.dylib "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
   cp -a "$ollama_res"/libggml-blas.so "$app/Contents/Resources/ollama-runtime/" 2>/dev/null || true
+  if [ -d "$ollama_res/mlx_metal_v3" ]; then
+    echo "    内置 Apple Silicon MLX Metal v3 运行时..."
+    cp -R "$ollama_res/mlx_metal_v3" "$app/Contents/Resources/ollama-runtime/mlx_metal_v3"
+  fi
+  if [ -d "$ollama_res/mlx_metal_v4" ]; then
+    echo "    内置 Apple Silicon MLX Metal v4 运行时..."
+    cp -R "$ollama_res/mlx_metal_v4" "$app/Contents/Resources/ollama-runtime/mlx_metal_v4"
+  fi
 fi
 
 echo "4/6 编译原生 macOS 应用壳与 PDF 导出器 (arm64)..."
