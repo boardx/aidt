@@ -2792,10 +2792,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
   // Step 05: Guided 4-Step SD Prototype Studio (Scenario -> Style -> SD Generate -> Chat Iterate & Gallery Pick)
   if (idx === 4) {
     const SCENARIOS = [
+      { id: 'storyboard', label: t('🎞️ Storyboard 故事板', '🎞️ Storyboard') },
       { id: 'app', label: t('📱 移动应用 / App', '📱 Mobile App') },
       { id: 'web', label: t('💻 网页 / 桌面软件', '💻 Web / Desktop App') },
       { id: 'service', label: t('🤝 线下服务与空间', '🤝 Service & Space') },
-      { id: 'video', label: t('🎬 视频 / 分镜脚本', '🎬 Video Storyboard') },
+      { id: 'video', label: t('🎬 视频 / 分镜脚本', '🎬 Video Script') },
       { id: 'product', label: t('📦 硬件 / 产品设计', '📦 Product Design') },
       { id: 'event', label: t('🧩 社区活动 / 装置', '🧩 Interactive Event') },
     ];
@@ -2837,7 +2838,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       b.className = curScenario === sc.id ? 'primary' : '';
       b.textContent = sc.label;
       b.disabled = busy;
-      b.onclick = () => runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: curStyle }, []);
+      b.onclick = () => {
+        const nextStyle = sc.id === 'storyboard' ? 'storyboard' : curStyle;
+        void runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: nextStyle }, []);
+      };
       scChips.append(b);
     });
     secSc.append(scChips);
@@ -3082,7 +3086,12 @@ async function triggerStep5SdGenerate(iterationNote = '') {
   const st = workshop.steps[4];
   const scenario = st.prototypeScenario || 'app';
   const style = st.prototypeStyle || 'modern-ui';
-  const pType = style === 'storyboard' ? 2 : scenario === 'product' || scenario === 'service' ? 1 : 0;
+  const pType =
+    scenario === 'storyboard' || style === 'storyboard'
+      ? 2
+      : scenario === 'product' || scenario === 'service'
+        ? 1
+        : 0;
 
   busy = true;
   if (iterationNote) {

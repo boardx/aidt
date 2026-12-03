@@ -147,6 +147,7 @@ pub async fn generate_prototype_image(
 ) -> Result<Value, String> {
     let _ = prototype_type;
     let scenario_subject = match scenario {
+        "storyboard" => "4-panel 2x2 grid user journey storyboard comic panels on bright white page, sequential scenes showing user pain point, discovering the solution, using the product happily, positive outcome",
         "app" => "mobile app screens showing cards, map pin, profile avatars, action buttons",
         "web" => "web dashboard interface with sidebar navigation, clean data cards, matching list, colorful status tags",
         "service" => "welcoming community service space with interactive kiosk, wayfinding board, people collaborating",
