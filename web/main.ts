@@ -2789,105 +2789,159 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     container.append(box);
   }
 
-  // Step 05: Prototype type + custom upload + 9-panel storyboard approval
-  if (idx === 4 && !st.confirmed && STEP_META[4].required.every((k) => st.fields[k])) {
+  // Step 05: Guided 4-Step SD Prototype Studio (Scenario -> Style -> SD Generate -> Chat Iterate & Gallery Pick)
+  if (idx === 4) {
+    const SCENARIOS = [
+      { id: 'app', label: t('📱 移动应用 / App', '📱 Mobile App') },
+      { id: 'web', label: t('💻 网页 / 桌面软件', '💻 Web / Desktop App') },
+      { id: 'service', label: t('🤝 线下服务与空间', '🤝 Service & Space') },
+      { id: 'video', label: t('🎬 视频 / 分镜脚本', '🎬 Video Storyboard') },
+      { id: 'product', label: t('📦 硬件 / 产品设计', '📦 Product Design') },
+      { id: 'event', label: t('🧩 社区活动 / 装置', '🧩 Interactive Event') },
+    ];
+    const STYLES = [
+      { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
+      { id: 'modern-ui', label: t('🎨 现代极简 UI', '🎨 Modern Minimal UI') },
+      { id: 'industrial', label: t('📐 工业设计渲染', '📐 Industrial Render') },
+      { id: 'storyboard', label: t('🎞️ 电影感故事板', '🎞️ Cinematic Storyboard') },
+      { id: 'illustration', label: t('🖍️ 温暖手绘插画', '🖍️ Warm Illustration') },
+      { id: 'photorealistic', label: t('📸 真实摄影场景', '📸 Documentary Photo') },
+    ];
+    const curScenario = st.prototypeScenario || 'app';
+    const curStyle = st.prototypeStyle || 'modern-ui';
+    const gallery = st.prototypeGallery || [];
+
     const box = document.createElement('div');
     box.className = 'card-box';
-    box.innerHTML = `<strong>选择原型类型与展示图</strong><p>选择原型表现形式；选择「九宫格故事板」时本地模型将先撰写九格分镜供核对。也可上传小组手绘或工具导出的原型图。</p>`;
-    const act = document.createElement('div');
-    act.className = 'actions';
-    ['UI 界面示意', '设施概念示意', '九宫格故事板'].forEach((name, i) => {
-      const b = document.createElement('button');
-      b.className = st.prototypeImage === i ? 'primary' : '';
-      b.textContent = name;
-      b.disabled = busy;
-      b.onclick = () => runStepAction(4, { action: 'select_prototype_type', typeIndex: i }, []);
-      act.append(b);
-    });
-    box.append(act);
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>${t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
+        <span style="font-size:12px;font-weight:600;color:${imageStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
+          ${imageStatus.ok ? `● SD 1.5 + LCM ${t('已就绪', 'Ready')}` : `○ SD 1.5 + LCM ${t('生成时将自动启动', 'Auto-starts on generate')}`}
+        </span>
+      </div>
+      <p style="margin:6px 0 10px;font-size:13px;color:var(--muted)">
+        ${t('依次选择原型场景与视觉风格，直接调用本机 SD 1.5 + LCM 模型生成原型图；生成后可在下方聊天框继续描述修改意见（如“改成浅绿色”“加上地图卡片”）多轮迭代，最后挑选最满意的一版输出到右侧原型卡（5-1）。', 'Choose a scenario and visual style to generate prototypes with local SD 1.5 + LCM. Iterate freely via chat below, then pick the best version for Card 5-1.')}
+      </p>
+    `;
 
-    const genWrap = document.createElement('div');
-    genWrap.style.cssText = 'margin-top:10px;padding-top:10px;border-top:1px solid var(--border)';
+    // ① Scenario picker
+    const secSc = document.createElement('div');
+    secSc.style.marginBottom = '10px';
+    secSc.innerHTML = `<div class="proto-step-label">${t('① 选择原型场景', '① Prototype Scenario')}</div>`;
+    const scChips = document.createElement('div');
+    scChips.className = 'proto-studio-chips';
+    SCENARIOS.forEach((sc) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = curScenario === sc.id ? 'primary' : '';
+      b.textContent = sc.label;
+      b.disabled = busy;
+      b.onclick = () => runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: curStyle }, []);
+      scChips.append(b);
+    });
+    secSc.append(scChips);
+    box.append(secSc);
+
+    // ② Style picker
+    const secSt = document.createElement('div');
+    secSt.style.marginBottom = '12px';
+    secSt.innerHTML = `<div class="proto-step-label">${t('② 选择视觉风格', '② Visual Style')}</div>`;
+    const stChips = document.createElement('div');
+    stChips.className = 'proto-studio-chips';
+    STYLES.forEach((item) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = curStyle === item.id ? 'primary' : '';
+      b.textContent = item.label;
+      b.disabled = busy;
+      b.onclick = () => runStepAction(4, { action: 'set_prototype_config', scenario: curScenario, style: item.id }, []);
+      stChips.append(b);
+    });
+    secSt.append(stChips);
+    box.append(secSt);
+
+    // ③ Generate button + upload fallback
+    const secGen = document.createElement('div');
+    secGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
     const genBtn = document.createElement('button');
     genBtn.type = 'button';
     genBtn.className = 'accent';
-    genBtn.textContent = st.customPrototypeImage ? '🎨 重新生成原型主图' : '🎨 用本地 SD 1.5 + LCM 生成原型主图';
+    genBtn.textContent = gallery.length
+      ? t(`🎨 再生成一版原型图（V${gallery.length + 1}）`, `🎨 Generate Next Version (V${gallery.length + 1})`)
+      : t('🎨 立即用本地 SD 模型生成原型图（V1）', '🎨 Generate Prototype with Local SD (V1)');
     genBtn.disabled = busy;
-    genBtn.onclick = async () => {
-      if (!workshop || busy) return;
-      if (!imageStatus.ok) {
-        const proceed = await showConfirmDialog(
-          '本地图片引擎未启动',
-          `未检测到本地 SD 1.5 + LCM 图片引擎（127.0.0.1:${imagePort}）。请先点击右上角「本地引擎」抽屉启动 SD 1.5 + LCM，或参考 image-engine/README.md 完成安装。是否仍尝试直接请求生成？`,
-          '仍尝试生成'
-        );
-        if (!proceed) return;
-      }
-      busy = true;
-      renderTopbar();
-      render();
-      try {
-        const res = await api<{ workshop: Workshop; prompt?: string }>(
-          `/api/workshops/${workshop.id}/steps/4/generate-image`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              prototypeType: st.prototypeImage ?? 0,
-              imagePort,
-              steps: 6,
-              engine: currentEnginePayload(),
-            }),
-          }
-        );
-        workshop = res.workshop;
-        await syncMaterializedArtifacts(4, [6]);
-      } catch (err) {
-        showToast(
-          `${(err as Error).message}。请点击右上角「本地引擎」抽屉启动 SD 1.5 + LCM 图片引擎，详见 image-engine/README.md。`,
-          'error',
-          5000
-        );
-      } finally {
-        busy = false;
-        renderTopbar();
-        render();
-      }
-    };
-    genWrap.append(genBtn);
-    if (!imageStatus.ok) {
-      const hint = document.createElement('small');
-      hint.style.cssText = 'display:block;margin-top:6px;color:var(--muted)';
-      hint.innerHTML =
-        '提示：本地 SD 1.5 + LCM 图片引擎尚未启动，请点击右上角「本地引擎」抽屉启动（配置见 <code>image-engine/README.md</code>）。';
-      genWrap.append(hint);
-    }
-    if (st.generatedPrompt) {
-      const promptNote = document.createElement('small');
-      promptNote.style.cssText = 'display:block;margin-top:6px;color:var(--muted);word-break:break-word';
-      promptNote.textContent = `最近生成提示词：${st.generatedPrompt}`;
-      genWrap.append(promptNote);
-    }
-    box.append(genWrap);
+    genBtn.onclick = () => void triggerStep5SdGenerate('');
+    secGen.append(genBtn);
 
-    const uploadWrap = document.createElement('div');
-    uploadWrap.style.marginTop = '10px';
-    uploadWrap.innerHTML = `<small style="color:var(--muted);display:block;margin-bottom:4px">可选：上传自定义原型主图（JPG/PNG/WebP）</small>`;
+    const uploadLabel = document.createElement('label');
+    uploadLabel.className = 'table-act-btn';
+    uploadLabel.style.cursor = 'pointer';
+    uploadLabel.textContent = t('📷 上传手绘草图', '📷 Upload Sketch');
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = 'image/png,image/jpeg,image/webp';
+    fileInput.hidden = true;
     fileInput.onchange = () => {
       const file = fileInput.files?.[0];
       if (!file || file.size > 10 * 1024 * 1024) return;
       const reader = new FileReader();
       reader.onload = () => {
-        runStepAction(4, { action: 'upload_prototype_image', dataUrl: String(reader.result || '') }, []);
+        runStepAction(4, { action: 'upload_prototype_image', dataUrl: String(reader.result || '') }, [6]);
       };
       reader.readAsDataURL(file);
     };
-    uploadWrap.append(fileInput);
-    box.append(uploadWrap);
+    uploadLabel.append(fileInput);
+    secGen.append(uploadLabel);
+    box.append(secGen);
 
-    if (st.prototypeImage === 2 && st.storyboardPanels?.length === 9) {
+    // ④ Prototype Version Gallery
+    if (gallery.length > 0) {
+      const secGal = document.createElement('div');
+      secGal.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      secGal.innerHTML = `<div class="proto-step-label">${t(`④ 原型迭代版本画廊（共 ${gallery.length} 版 · 可继续在下方聊天框输入修改意见迭代）`, `④ Prototype Versions (${gallery.length} · iterate further in chat below)`)}</div>`;
+      const grid = document.createElement('div');
+      grid.className = 'proto-gallery-grid';
+      gallery.forEach((ver) => {
+        const isSelected = st.selectedPrototypeId === ver.id || (!st.selectedPrototypeId && ver.version === gallery.length);
+        const card = document.createElement('article');
+        card.className = `proto-ver-card ${isSelected ? 'is-selected' : ''}`;
+        card.innerHTML = `
+          <div class="proto-ver-img-wrap">
+            <img src="${ver.dataUrl}" alt="原型 V${ver.version}" />
+            <span class="proto-ver-badge">V${ver.version}</span>
+          </div>
+          <div class="proto-ver-meta">
+            <small>${escapeHtml(ver.note || `${ver.scenario || curScenario} · ${ver.style || curStyle}`)}</small>
+          </div>
+        `;
+        card.querySelector('img')?.addEventListener('click', () => {
+          openImageLightbox(ver.dataUrl, `原型版本 V${ver.version}${ver.note ? ` · ${ver.note}` : ''}`);
+        });
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = isSelected ? 'primary' : '';
+        pickBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
+        pickBtn.textContent = isSelected
+          ? t('✓ 已选为最终输出产物（5-1）', '✓ Selected for Card 5-1')
+          : t(`选用 V${ver.version} 到产物卡片`, `Use V${ver.version} for Card 5-1`);
+        pickBtn.disabled = busy || isSelected;
+        pickBtn.onclick = () => runStepAction(4, { action: 'select_prototype_version', versionId: ver.id }, [6]);
+        card.append(pickBtn);
+        grid.append(card);
+      });
+      secGal.append(grid);
+      box.append(secGal);
+    }
+
+    container.append(box);
+  }
+
+  // Legacy storyboard panel editor if storyboard mode is active
+  if (idx === 4 && !st.confirmed && st.prototypeImage === 2 && st.storyboardPanels?.length === 9) {
+    const box = document.createElement('div');
+    box.className = 'card-box';
+    {
       const sb = document.createElement('div');
       sb.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
       if (!st.storyApproved) {
@@ -3023,6 +3077,53 @@ async function runStepAction(stepIndex: number, body: Record<string, unknown>, m
   }
 }
 
+async function triggerStep5SdGenerate(iterationNote = '') {
+  if (!workshop || busy) return;
+  const st = workshop.steps[4];
+  const scenario = st.prototypeScenario || 'app';
+  const style = st.prototypeStyle || 'modern-ui';
+  const pType = style === 'storyboard' ? 2 : scenario === 'product' || scenario === 'service' ? 1 : 0;
+
+  busy = true;
+  if (iterationNote) {
+    pendingUserMessage = { stepIndex: 4, text: iterationNote };
+  }
+  renderTopbar();
+  render();
+  try {
+    const res = await api<{ workshop: Workshop; version?: number }>(
+      `/api/workshops/${workshop.id}/steps/4/generate-image`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          prototypeType: pType,
+          scenario,
+          style,
+          iterationNote,
+          imagePort,
+          steps: 6,
+          engine: currentEnginePayload(),
+        }),
+      }
+    );
+    workshop = res.workshop;
+    await refreshImageEngine();
+    await syncMaterializedArtifacts(4, [6]);
+    showToast(t(`已由本地 SD 模型生成原型 V${res.version || 1}！`, `Generated Prototype V${res.version || 1} with local SD!`), 'ok');
+  } catch (err) {
+    showToast(
+      `${(err as Error).message}。请确认已在「模型管理」下载 SD 1.5 + LCM 模型。`,
+      'error',
+      5000
+    );
+  } finally {
+    pendingUserMessage = null;
+    busy = false;
+    renderTopbar();
+    render();
+  }
+}
+
 async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) {
   if (!workshop || busy) return;
   if (dirtyCard) {
@@ -3032,6 +3133,18 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
   const msg = input.value.trim();
   if (!msg) {
     input.focus();
+    return;
+  }
+  // In Step 05, if user asks to generate or iterate prototype visuals via chat, directly invoke local SD 1.5 + LCM!
+  if (
+    stepIndex === 4 &&
+    /(sd|生成|画|原型图|界面|风格|配色|再来一版|重新|改成|换成|加上|修改|优化|分镜|故事板|generate|redraw|style|sketch|mockup)/i.test(msg)
+  ) {
+    input.value = '';
+    composerDrafts[stepIndex] = '';
+    await triggerStep5SdGenerate(msg);
+    const nextInput = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+    nextInput?.focus();
     return;
   }
   // Optimistic UI: clear composer immediately and render the sent user bubble + AI loading indicator
@@ -4028,6 +4141,18 @@ async function init() {
   workshop = data.active;
 
   await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine(), refreshModelsCatalog(false)]);
+
+  // Auto-start local SD 1.5 + LCM image engine in background if already downloaded
+  if (!imageStatus.ok && modelCatalog.some((m) => m.id === 'sd15-lcm' && (m.installed || m.status === 'completed'))) {
+    void api<ImageStatus>('/api/image/start', {
+      method: 'POST',
+      body: JSON.stringify({ port: imagePort }),
+    })
+      .then((st) => {
+        imageStatus = st;
+      })
+      .catch(() => {});
+  }
 
   const hasLocalLlm =
     engineStatus.models.length > 0 ||

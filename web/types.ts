@@ -38,6 +38,18 @@ export interface ActivityLog {
   timestamp?: string;
 }
 
+export interface PrototypeVersion {
+  id: string;
+  version: number;
+  dataUrl: string;
+  englishPrompt?: string;
+  scenario?: string;
+  style?: string;
+  note?: string;
+  elapsedMs?: number;
+  createdAt?: string;
+}
+
 export interface StepState {
   confirmed: boolean;
   needsReview: boolean;
@@ -61,6 +73,10 @@ export interface StepState {
   ideas: IdeasFlow;
   prototypeImage: number | null;
   customPrototypeImage: string | null;
+  prototypeScenario?: string;
+  prototypeStyle?: string;
+  prototypeGallery?: PrototypeVersion[];
+  selectedPrototypeId?: string;
   generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
   storyApproved: boolean;

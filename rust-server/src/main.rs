@@ -344,6 +344,13 @@ async fn api_step_enter(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "前序步骤尚未确认，当前步骤已锁定。", "unlocked": false }))).into_response();
     }
     workflow::sync_step_handoff(&mut ws, idx);
+    // If entering Step 05 and local SD 1.5 + LCM model is already downloaded, auto-start image engine in background!
+    if idx == 4 && state.store.models_dir.join("sd15-lcm").join(".complete.json").is_file() {
+        let root_clone = state.store.root_dir.clone();
+        tokio::spawn(async move {
+            let _ = image::start_image_engine(&root_clone, 8090).await;
+        });
+    }
     let _ = state.store.save_workshop(&mut ws);
     Json(json!({ "workshop": ws, "unlocked": true })).into_response()
 }
@@ -439,27 +446,102 @@ async fn api_step4_generate_image(
         .and_then(|v| v.as_i64())
         .or_else(|| ws.pointer("/steps/4/prototypeImage").and_then(|v| v.as_i64()))
         .unwrap_or(0);
+    let scenario = body
+        .get("scenario")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/prototypeScenario").and_then(|v| v.as_str()))
+        .unwrap_or("app")
+        .to_string();
+    let style = body
+        .get("style")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()))
+        .unwrap_or("modern-ui")
+        .to_string();
+    let iteration_note = body
+        .get("iterationNote")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let steps = body.get("steps").and_then(|v| v.as_i64()).unwrap_or(6);
     let (model, port) = extract_engine(&body, &ws);
     if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
         ws["engine"]["lang"] = json!(lang);
     }
+    let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
+
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-    match image::generate_prototype_image(img_port, p_type, &purpose, &desc, &idea, steps, &model, port).await {
+    match image::generate_prototype_image(
+        img_port,
+        p_type,
+        &purpose,
+        &desc,
+        &idea,
+        &scenario,
+        &style,
+        &iteration_note,
+        steps,
+        &model,
+        port,
+    )
+    .await
+    {
         Ok(res) => {
             let data_url = res.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let prompt = res.get("englishPrompt").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let elapsed = res.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0);
+            let ver_id = uuid::Uuid::new_v4().to_string();
+            if ws["steps"][4].get("prototypeGallery").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][4]["prototypeGallery"] = json!([]);
+            }
+            let next_ver = ws["steps"][4]["prototypeGallery"]
+                .as_array()
+                .map(|a| a.len() + 1)
+                .unwrap_or(1);
+            if let Some(arr) = ws["steps"][4]["prototypeGallery"].as_array_mut() {
+                arr.push(json!({
+                    "id": ver_id,
+                    "version": next_ver,
+                    "dataUrl": data_url,
+                    "englishPrompt": prompt,
+                    "scenario": scenario,
+                    "style": style,
+                    "note": iteration_note,
+                    "elapsedMs": elapsed,
+                    "createdAt": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+            ws["steps"][4]["prototypeScenario"] = json!(scenario);
+            ws["steps"][4]["prototypeStyle"] = json!(style);
             ws["steps"][4]["prototypeImage"] = json!(p_type);
             ws["steps"][4]["customPrototypeImage"] = json!(data_url);
+            ws["steps"][4]["selectedPrototypeId"] = json!(ver_id);
             ws["steps"][4]["generatedPrompt"] = json!(prompt);
+            if ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !idea.is_empty() {
+                ws["steps"][4]["fields"]["原型用途"] = json!(format!("验证「{idea}」核心交互与体验"));
+            }
+            if ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                let desc_auto = if !iteration_note.is_empty() {
+                    format!("SD 1.5 + LCM 生成原型 V{next_ver}（{scenario} / {style}）：{iteration_note}")
+                } else {
+                    format!("SD 1.5 + LCM 生成原型 V{next_ver}（场景：{scenario} · 风格：{style}）")
+                };
+                ws["steps"][4]["fields"]["展示图说明"] = json!(desc_auto);
+            }
+            ws["steps"][4]["canConfirm"] = json!(true);
             if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                let user_label = if !iteration_note.is_empty() {
+                    format!("🎨 SD 迭代原型 V{next_ver}：{iteration_note}")
+                } else {
+                    format!("🎨 使用本地 SD 1.5 + LCM 生成原型 V{next_ver}（{scenario} · {style}）")
+                };
                 notes.push(json!({
-                    "value": "🎨 使用本地 SD 1.5 + LCM 生成原型主图",
-                    "reply": format!("已由本机 SD 1.5 + LCM 极速生成原型主图（耗时 {:.1} 秒），右侧原型展示板已自动更新。", elapsed as f64 / 1000.0),
+                    "value": user_label,
+                    "reply": format!("已由本机 SD 1.5 + LCM 生成原型 V{next_ver}（耗时 {:.1} 秒），右侧原型展示板（5-1）已自动更新！你可以在下方继续发消息微调画面（如改风格、加模块），或在版本画廊中选择最满意的一版作为最终产物。", elapsed as f64 / 1000.0),
                     "aiPowered": true,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -470,6 +552,7 @@ async fn api_step4_generate_image(
                 "dataUrl": res.get("dataUrl"),
                 "englishPrompt": res.get("englishPrompt"),
                 "elapsedMs": elapsed,
+                "version": next_ver,
                 "model": res.get("model")
             }))
             .into_response()
@@ -679,6 +762,40 @@ async fn api_step_action(
                     "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
+            }
+        }
+        ("set_prototype_config", 4) => {
+            if let Some(sc) = body.get("scenario").and_then(|v| v.as_str()) {
+                ws["steps"][4]["prototypeScenario"] = json!(sc);
+            }
+            if let Some(st_val) = body.get("style").and_then(|v| v.as_str()) {
+                ws["steps"][4]["prototypeStyle"] = json!(st_val);
+            }
+        }
+        ("select_prototype_version", 4) => {
+            let ver_id = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("");
+            let found = ws["steps"][4]
+                .get("prototypeGallery")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|it| it.get("id").and_then(|v| v.as_str()) == Some(ver_id)))
+                .cloned();
+            if let Some(item) = found {
+                let data_url = item.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let ver_num = item.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+                let prompt = item.get("englishPrompt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                ws["steps"][4]["customPrototypeImage"] = json!(data_url);
+                ws["steps"][4]["selectedPrototypeId"] = json!(ver_id);
+                ws["steps"][4]["generatedPrompt"] = json!(prompt);
+                ws["steps"][4]["prototypeImage"] = json!(0);
+                ws["steps"][4]["canConfirm"] = json!(true);
+                if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("选定原型版本 V{ver_num} 作为最终输出产物"),
+                        "reply": format!("已将原型 V{ver_num} 锁定至右侧原型说明卡（5-1）！核对无误后即可点击「确认本步成果」进入第 06 步测试。"),
+                        "aiPowered": false,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
             }
         }
         ("select_prototype_type", 4) => {

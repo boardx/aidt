@@ -104,44 +104,93 @@ pub async fn generate_prototype_image(
     purpose: &str,
     description: &str,
     idea: &str,
+    scenario: &str,
+    style: &str,
+    iteration_note: &str,
     steps: i64,
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
-    let (style_cue, width, height) = match prototype_type {
-        1 => (
-            "isometric architectural and industrial product concept illustration, bright studio lighting, clean diagram, no text",
+    let scenario_cue = match scenario {
+        "app" => "mobile smartphone app UI screens, clean modern mobile interface mockup",
+        "web" => "desktop web application dashboard UI interface mockup, crisp layout",
+        "service" => "offline service experience blueprint and physical space scene, people interacting warmly",
+        "video" => "cinematic short film storyboard frames, expressive camera angles and lighting",
+        "product" => "industrial physical product hardware design prototype on clean studio table",
+        "event" => "interactive community workshop installation and participatory pop-up space",
+        _ => match prototype_type {
+            1 => "industrial product and service concept prototype",
+            2 => "3x3 grid comic storyboard illustration, 9 square panels",
+            _ => "clean modern UI interface mockup",
+        },
+    };
+
+    let (style_cue, width, height) = match style {
+        "wireframe" => (
+            "hand-drawn marker and pencil UI wireframe sketch on crisp white design paper, clean lines, minimal shading, no readable text",
             768,
             512,
         ),
-        2 => (
-            "3x3 grid comic storyboard illustration, 9 square panels, warm modern animation illustration style, NO text, NO subtitles, NO speech bubbles",
-            768,
-            768,
-        ),
-        _ => (
-            "clean modern UI dashboard wireframe mockup, flat vector interface design, crisp minimal layout, soft neutral background, high readability",
+        "modern-ui" => (
+            "ultra-clean modern minimalist product UI high-fidelity mockup, soft neutral background, refined typography shapes, Apple and Linear design aesthetic, no garbled text",
             768,
             512,
         ),
+        "industrial" => (
+            "studio industrial product design 3D render, matte materials, soft global illumination, clean minimal backdrop, architectural quality",
+            768,
+            512,
+        ),
+        "storyboard" => (
+            "warm cinematic storyboard illustration, sequential visual storytelling frames, expressive lighting, clean composition, NO text, NO subtitles",
+            768,
+            768,
+        ),
+        "illustration" => (
+            "warm editorial hand-drawn concept illustration, gouache and ink accents, inviting human-centered design mood, clean background",
+            768,
+            512,
+        ),
+        "photorealistic" => (
+            "authentic documentary lifestyle photography, natural daylight, real people interacting naturally in a bright contemporary space, shallow depth of field",
+            768,
+            512,
+        ),
+        _ => match prototype_type {
+            1 => (
+                "isometric architectural and industrial product concept illustration, bright studio lighting, clean diagram, no text",
+                768,
+                512,
+            ),
+            2 => (
+                "3x3 grid comic storyboard illustration, 9 square panels, warm modern animation illustration style, NO text, NO subtitles, NO speech bubbles",
+                768,
+                768,
+            ),
+            _ => (
+                "clean modern UI dashboard wireframe mockup, flat vector interface design, crisp minimal layout, soft neutral background, high readability",
+                768,
+                512,
+            ),
+        },
     };
 
     let fallback_prompt = format!(
-        "{style_cue}, design thinking prototype concept for modern smart campus and collaborative service"
+        "{scenario_cue}, {style_cue}, human-centered design thinking prototype concept"
     );
 
     let english_prompt = if !ollama_model.trim().is_empty() {
         let user_msg = format!(
-            "Convert this Chinese design-thinking prototype brief into ONE concise English Stable Diffusion 1.5 prompt (max 50 words, comma-separated visual tags, no Chinese, no markdown):\nIdea: {idea}\nPurpose: {purpose}\nVisual description: {description}\nRequired style: {style_cue}"
+            "Convert this design-thinking prototype brief into ONE concise English Stable Diffusion 1.5 prompt (max 55 words, comma-separated visual tags, no Chinese, no markdown):\nScenario: {scenario_cue}\nVisual style: {style_cue}\nCore idea: {idea}\nPrototype purpose: {purpose}\nVisual details: {description}\nLatest user iteration request: {iteration_note}"
         );
         ollama::generate_text(
             ollama_model,
             ollama_port,
-            "You output only a single concise English Stable Diffusion prompt with no explanations.",
+            "You output only a single concise English Stable Diffusion 1.5 prompt with rich visual details and no explanations.",
             &user_msg,
             None,
-            0.3,
-            120,
+            0.35,
+            130,
         )
         .await
         .ok()
