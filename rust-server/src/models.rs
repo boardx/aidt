@@ -189,6 +189,13 @@ pub const CATALOG: &[CatalogItem] = &[
 ];
 
 pub fn detect_hardware_recommendation() -> Value {
+    static HW_CACHE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    HW_CACHE
+        .get_or_init(detect_hardware_recommendation_uncached)
+        .clone()
+}
+
+fn detect_hardware_recommendation_uncached() -> Value {
     let os_name = if cfg!(target_os = "macos") {
         "macOS"
     } else if cfg!(target_os = "windows") {

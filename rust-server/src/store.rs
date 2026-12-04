@@ -1,7 +1,10 @@
 use chrono::Utc;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 use uuid::Uuid;
 
 pub struct Store {
@@ -9,6 +12,7 @@ pub struct Store {
     pub data_dir: PathBuf,
     pub output_dir: PathBuf,
     pub models_dir: PathBuf,
+    summary_cache: Mutex<HashMap<PathBuf, (SystemTime, Value)>>,
 }
 
 impl Store {
@@ -38,11 +42,17 @@ impl Store {
             data_dir,
             output_dir,
             models_dir,
+            summary_cache: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn create_empty_workshop(&self, title: &str, team_name: &str, members: &str) -> Value {
         let short_id = Uuid::new_v4().simple().to_string();
+        let clean_title = if title.trim().is_empty() {
+            "设计思维工作坊"
+        } else {
+            title.trim()
+        };
         let id = format!("ws-{}", &short_id[..8]);
         let now = Utc::now().to_rfc3339();
         let steps: Vec<Value> = (0..6)
@@ -89,7 +99,7 @@ impl Store {
 
         json!({
             "id": id,
-            "title": title.trim(),
+            "title": clean_title,
             "teamName": team_name.trim(),
             "members": members.trim(),
             "createdAt": now,
@@ -124,11 +134,25 @@ impl Store {
 
     pub fn list_workshops(&self) -> Vec<Value> {
         let mut items: Vec<Value> = Vec::new();
+        let mut cache = self.summary_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live_paths = std::collections::HashSet::new();
         if let Ok(entries) = fs::read_dir(&self.data_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.extension().and_then(|e| e.to_str()) != Some("json") {
                     continue;
+                }
+                live_paths.insert(path.clone());
+                let mtime = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                if let Some((cached_mtime, cached_val)) = cache.get(&path) {
+                    if *cached_mtime == mtime {
+                        items.push(cached_val.clone());
+                        continue;
+                    }
                 }
                 if let Ok(raw) = fs::read_to_string(&path) {
                     if let Ok(data) = serde_json::from_str::<Value>(&raw) {
@@ -141,7 +165,7 @@ impl Store {
                                     .count()
                             })
                             .unwrap_or(0);
-                        items.push(json!({
+                        let summary = json!({
                             "id": data.get("id").and_then(|v| v.as_str()).unwrap_or(""),
                             "title": data.get("title").and_then(|v| v.as_str()).unwrap_or("未命名工作坊"),
                             "teamName": data.get("teamName").and_then(|v| v.as_str()).unwrap_or(""),
@@ -149,11 +173,14 @@ impl Store {
                             "updatedAt": data.get("updatedAt").or_else(|| data.get("createdAt")).and_then(|v| v.as_str()).unwrap_or(""),
                             "confirmedCount": confirmed_count,
                             "reportConfirmed": data.pointer("/report/confirmed").and_then(|v| v.as_bool()).unwrap_or(false),
-                        }));
+                        });
+                        cache.insert(path, (mtime, summary.clone()));
+                        items.push(summary);
                     }
                 }
             }
         }
+        cache.retain(|k, _| live_paths.contains(k));
         items.sort_by(|a, b| {
             let ta = a.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
             let tb = b.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
@@ -204,7 +231,20 @@ impl Store {
 
     pub fn delete_workshop(&self, id: &str) {
         if let Ok(path) = self.ws_path(id) {
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(&path);
+            if let Ok(mut cache) = self.summary_cache.lock() {
+                cache.remove(&path);
+            }
+        }
+        let safe: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        if !safe.is_empty() {
+            let asset_dir = self.data_dir.join(&safe);
+            if asset_dir.is_dir() {
+                let _ = fs::remove_dir_all(&asset_dir);
+            }
         }
     }
 

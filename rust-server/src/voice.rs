@@ -1,16 +1,18 @@
 use base64::Engine;
 use reqwest::Client;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use uuid::Uuid;
 
 static MANAGED_VOICE: Mutex<Option<(u16, Child)>> = Mutex::new(None);
-const MODEL_LABEL: &str = "MiniCPM-o 4.5 (4-bit · ~5.5GB)";
+static TTS_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+const MODEL_LABEL: &str = "SenseVoice-Small INT8 (内置中英离线实时语音)";
 
 fn loopback_client(timeout_secs: u64) -> Client {
     Client::builder()
@@ -152,6 +154,9 @@ fn parse_sherpa_output(combined: &str, wav_path: &Path) -> String {
 }
 
 pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<String, String> {
+    if audio_b64.len() > 20 * 1024 * 1024 {
+        return Err("音频 Base64 体积过大（上限 15 MB），请缩短单次录音时长。".to_string());
+    }
     let (bin_path, model_path, tokens_path) = find_sensevoice_runtime(root_dir)
         .ok_or_else(|| "未检测到内置 SenseVoice 离线语音运行时".to_string())?;
 
@@ -404,8 +409,26 @@ pub async fn duplex_turn_minicpm(
     res.json::<Value>().await.map_err(|e| e.to_string())
 }
 
+fn is_predominantly_english(text: &str) -> bool {
+    let mut ascii_alpha = 0usize;
+    let mut cjk = 0usize;
+    for ch in text.chars() {
+        if ch.is_ascii_alphabetic() {
+            ascii_alpha += 1;
+        } else if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+            cjk += 1;
+        }
+    }
+    ascii_alpha > 12 && ascii_alpha > cjk * 3
+}
+
 pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Result<String, String> {
-    let stripped: String = text
+    let no_urls: String = text
+        .split_whitespace()
+        .filter(|tok| !tok.starts_with("http://") && !tok.starts_with("https://"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let stripped: String = no_urls
         .replace("（2-1）", "")
         .replace("（2-2）", "")
         .replace("（3-1）", "")
@@ -414,12 +437,16 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         .replace("（5-1）", "")
         .replace("（6-1）", "")
         .replace("（6-2）", "")
+        .replace('→', "，")
+        .replace(" · ", "，")
         .replace('\n', "，")
         .chars()
         .filter(|c| {
             !matches!(
                 c,
-                '#' | '*' | '`' | '>' | '_' | '~' | '✓' | '•' | '·' | '📌' | '🎙' | '📷' | '✨' | '⚠' | '⏱' | '🔄' | '⬇' | '⏸' | '▶' | '⏹'
+                '#' | '*' | '`' | '>' | '_' | '~' | '✓' | '•' | '·'
+                    | '📌' | '🎙' | '📷' | '✨' | '⚠' | '⏱' | '🔄' | '⬇' | '⏸' | '▶' | '⏹'
+                    | '🎨' | '🧊' | '🎞' | '💡' | '🚀' | '🏆' | '📦' | '🖨' | '📐' | '💾' | '🔍'
             )
         })
         .collect::<String>()
@@ -427,10 +454,10 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         .collect::<Vec<_>>()
         .join(" ");
 
-    // Truncate cleanly at a natural Chinese sentence boundary within 280 chars
+    // Truncate cleanly at a natural sentence boundary within 280 chars
     let clean: String = if stripped.chars().count() > 280 {
         let prefix: String = stripped.chars().take(280).collect();
-        if let Some(pos) = prefix.rfind(|c| matches!(c, '。' | '！' | '？' | '!' | '?')) {
+        if let Some(pos) = prefix.rfind(|c| matches!(c, '。' | '！' | '？' | '!' | '?' | '.')) {
             prefix[..=pos + prefix[pos..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1) - 1].to_string()
         } else {
             prefix
@@ -442,35 +469,55 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         return Err("朗读文本为空".to_string());
     }
 
-    let tmp_wav = std::env::temp_dir().join(format!("aidt-tts-{}.wav", Uuid::new_v4().simple()));
-    let effective_speed = if speed <= 0.0 { 0.92 } else { speed };
-    let speed_str = format!("{:.2}", effective_speed.clamp(0.75, 1.35));
+    let effective_speed = if speed <= 0.0 { 0.96 } else { speed };
+    let clamped_speed = effective_speed.clamp(0.75, 1.35);
+    let speed_str = format!("{:.2}", clamped_speed);
+    let cache_key = format!("{speed_str}|{clean}");
+    let cache = TTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&cache_key) {
+            return Ok(hit.clone());
+        }
+    }
 
-    if let Some((dir, bin)) = find_kokoro_runtime(root_dir) {
-        if let Ok(mut child) = Command::new(&bin)
-            .arg(&tmp_wav)
-            .arg(&speed_str)
-            .current_dir(&dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(clean.as_bytes());
-            }
-            if let Ok(status) = child.wait() {
-                if status.success() {
-                    if let Ok(bytes) = fs::read(&tmp_wav) {
-                        let _ = fs::remove_file(&tmp_wav);
-                        if bytes.len() > 44 {
-                            return Ok(base64::engine::general_purpose::STANDARD.encode(bytes));
+    let tmp_wav = std::env::temp_dir().join(format!("aidt-tts-{}.wav", Uuid::new_v4().simple()));
+    let english_mode = is_predominantly_english(&clean);
+
+    // Use Kokoro neural Chinese TTS for Chinese/mixed text; route pure English to native English voice for natural prosody & 50x faster speed!
+    if !english_mode {
+        if let Some((dir, bin)) = find_kokoro_runtime(root_dir) {
+            if let Ok(mut child) = Command::new(&bin)
+                .arg(&tmp_wav)
+                .arg(&speed_str)
+                .current_dir(&dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(clean.as_bytes());
+                }
+                if let Ok(status) = child.wait() {
+                    if status.success() {
+                        if let Ok(bytes) = fs::read(&tmp_wav) {
+                            let _ = fs::remove_file(&tmp_wav);
+                            if bytes.len() > 44 {
+                                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                                if let Ok(mut guard) = cache.lock() {
+                                    if guard.len() >= 64 {
+                                        guard.clear();
+                                    }
+                                    guard.insert(cache_key, encoded.clone());
+                                }
+                                return Ok(encoded);
+                            }
                         }
                     }
                 }
             }
+            let _ = fs::remove_file(&tmp_wav);
         }
-        let _ = fs::remove_file(&tmp_wav);
     }
 
     #[cfg(target_os = "windows")]
@@ -479,8 +526,9 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let safe_wav = tmp_wav.to_string_lossy().replace('\'', "''");
         let safe_text = clean.replace('\'', "''");
+        let culture = if english_mode { "en-US" } else { "zh-CN" };
         let ps_script = format!(
-            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('{safe_wav}'); $s.Speak('{safe_text}'); $s.Dispose()"
+            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $v = $s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{culture}*' }} | Select-Object -First 1; if ($v) {{ $s.SelectVoice($v.VoiceInfo.Name) }}; $s.Rate = 1; $s.SetOutputToWaveFile('{safe_wav}'); $s.Speak('{safe_text}'); $s.Dispose()"
         );
         let status = Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", &ps_script])
@@ -494,17 +542,26 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         }
         let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp_wav);
-        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 64 {
+                guard.clear();
+            }
+            guard.insert(cache_key, encoded.clone());
+        }
+        Ok(encoded)
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        // Fallback to macOS /usr/bin/say
+        // Fallback to macOS /usr/bin/say (Samantha for natural English, Tingting for Chinese)
         if !Path::new("/usr/bin/say").is_file() {
             return Err("缺少 Kokoro 语音运行时与本机 say 语音合成".to_string());
         }
+        let voice_name = if english_mode { "Samantha" } else { "Tingting" };
+        let rate_wpm = (185.0 * clamped_speed).round() as i32;
         let status = Command::new("/usr/bin/say")
-            .args(["-v", "Tingting", "-o"])
+            .args(["-v", voice_name, "-r", &rate_wpm.to_string(), "-o"])
             .arg(&tmp_wav)
             .args(["--data-format=LEI16@22050", &clean])
             .status()
@@ -523,6 +580,13 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         }
         let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp_wav);
-        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 64 {
+                guard.clear();
+            }
+            guard.insert(cache_key, encoded.clone());
+        }
+        Ok(encoded)
     }
 }

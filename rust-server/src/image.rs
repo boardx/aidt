@@ -389,10 +389,12 @@ pub async fn generate_storyboard_frame_image(
     let step_num = frame_index + 1;
 
     let camera_shot = match frame_index {
-        0 => "wide establishing shot of a single user facing the problem in an expressive everyday environment",
-        1 => "medium shot of the user noticing and discovering the helpful new solution",
-        2 => "close-up over-the-shoulder shot focusing on the user actively using the key feature",
-        _ => "warm medium shot of the user smiling happily with a positive outcome",
+        0 => "wide establishing shot of a single user facing the problem in an expressive everyday environment, consistent main character and warm color palette",
+        1 => "medium shot of the same user noticing and discovering the helpful new solution, consistent character and lighting",
+        2 => "close-up over-the-shoulder shot focusing on the user actively using the key feature, consistent character and warm palette",
+        3 => "warm medium shot of the user smiling happily with a positive outcome, consistent character and cohesive lighting",
+        4 => "medium-wide sunlit shot showing the user integrating the solution effortlessly into daily life, consistent character",
+        _ => "uplifting warm portrait shot of the user sharing the positive experience with a companion, consistent character and palette",
     };
 
     let style_suffix = match style {
@@ -423,7 +425,7 @@ pub async fn generate_storyboard_frame_image(
             &user_msg,
             None,
             0.25,
-            72,
+            48,
         )
         .await
         .ok()
@@ -454,7 +456,7 @@ pub async fn generate_storyboard_frame_image(
     let eff_height = clamp_dim(sd_params.height.unwrap_or(448));
     let eff_steps = sd_params.steps.clamp(4, 12);
     let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
-    let eff_seed = sd_params.seed.filter(|&s| s >= 0);
+    let eff_seed = sd_params.seed.filter(|&s| s >= 0).map(|s| s + frame_index as i64);
 
     let mut payload = json!({
         "prompt": english_prompt,

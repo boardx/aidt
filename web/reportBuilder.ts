@@ -728,6 +728,22 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
             : ''
         }
         ${
+          s5?.forma3dGallery?.length
+            ? `<div style="font-size:9pt;font-weight:600;color:#64615b;margin:10px 0 4px">${t(`🧊 3D 实体建模原型记录（Forma + Sand3D · 共 ${s5.forma3dGallery.length} 版 · 含 GLB / 3D 打印 STL）`, `🧊 3D Modeling Prototypes (Forma + Sand3D · ${s5.forma3dGallery.length} versions · GLB / STL ready)`)}</div>
+              <div class="rep-gallery-grid">
+                ${s5.forma3dGallery
+                  .map((v) => {
+                    const isSel = s5.selectedForma3dId === v.id;
+                    return `<figure class="rep-gallery-item ${isSel ? 'selected' : ''}">
+                      <img src="${v.previewDataUrl}" alt="3D V${v.version}" />
+                      <figcaption><strong>3D V${v.version}${isSel ? t(' · 最终选用', ' · Final') : ''}</strong><br/>${esc(v.note || v.templateId || 'Forma + Sand3D')}</figcaption>
+                    </figure>`;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${
           hasIllustratedStoryboard
             ? `<div class="rep-sb-section">
                 <div class="rep-sb-head">

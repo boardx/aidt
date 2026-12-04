@@ -35,7 +35,10 @@ async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "ok": true,
         "server": "aidt-rust",
         "version": env!("CARGO_PKG_VERSION"),
-        "uptimeSecs": state.started_at.elapsed().as_secs()
+        "uptimeSecs": state.started_at.elapsed().as_secs(),
+        "sttReady": voice::find_sensevoice_runtime(&state.store.root_dir).is_some(),
+        "kokoroReady": voice::find_kokoro_runtime(&state.store.root_dir).is_some(),
+        "formaReady": forma::find_forma_binary(&state.store.root_dir).is_some()
     }))
 }
 
@@ -122,6 +125,7 @@ async fn api_voice_stt(
     }
     match voice::transcribe_local_audio(&state.store.root_dir, audio_b64).await {
         Ok(text) => Json(json!({ "ok": true, "text": text })).into_response(),
+        Err(e) if e.contains("Base64") || e.contains("解码失败") => json_err(StatusCode::BAD_REQUEST, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -691,6 +695,9 @@ async fn api_step4_generate_storyboard_frame(
         return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
     };
     let frame_index = body.get("frameIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    if frame_index >= 9 {
+        return json_err(StatusCode::BAD_REQUEST, "分镜序号超出范围（0-8）");
+    }
     let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(4).clamp(1, 9) as usize;
     let style = body
         .get("style")
@@ -820,6 +827,16 @@ async fn api_step4_generate_storyboard_frame(
                 ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {total_frames} 步 · 每步独立 SD 1.5 + LCM 单场景渲染）"));
             }
             ws["steps"][4]["canConfirm"] = json!(true);
+            if frame_index + 1 >= total_frames {
+                if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("🎞️ 逐格生成分镜故事板（共 {total_frames} 步单场景图）"),
+                        "reply": format!("已完成全部 {total_frames} 格高清单场景故事板并同步至右侧原型卡（5-1）！可对任意单格微调文案并单独重绘。"),
+                        "aiPowered": true,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
             let _ = state.store.save_workshop(&mut ws);
             Json(json!({ "workshop": ws, "frame": frame })).into_response()
         }
@@ -876,6 +893,7 @@ async fn api_step4_generate_3d(
             let script = res.get("script").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let glb_file = res.get("glbFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let stl_file = res.get("stlFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let blueprint_file = res.get("blueprintFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let elapsed = res.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0);
             let repaired = res.get("repaired").and_then(|v| v.as_bool()).unwrap_or(false);
             let used_tpl = res.get("templateId").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -897,6 +915,7 @@ async fn api_step4_generate_3d(
                 "previewDataUrl": preview,
                 "glbFile": glb_file,
                 "stlFile": stl_file,
+                "blueprintFile": blueprint_file,
                 "elapsedMs": elapsed,
                 "repaired": repaired,
                 "createdAt": chrono::Utc::now().to_rfc3339()
@@ -926,6 +945,7 @@ async fn api_step4_generate_3d(
             let _ = state.store.save_workshop(&mut ws);
             Json(json!({ "workshop": ws, "model": entry })).into_response()
         }
+        Err(e) if e.contains("语法错误") => json_err(StatusCode::BAD_REQUEST, e),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
     }
 }
@@ -945,6 +965,8 @@ async fn api_step4_get_3d_asset(
         "model/gltf-binary"
     } else if filename.ends_with(".stl") {
         "model/stl"
+    } else if filename.ends_with(".svg") {
+        "image/svg+xml; charset=utf-8"
     } else if filename.ends_with(".png") {
         "image/png"
     } else {
@@ -952,8 +974,12 @@ async fn api_step4_get_3d_asset(
     };
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
-        headers.insert(header::CONTENT_DISPOSITION, disp);
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
+    if !filename.ends_with(".svg") {
+        if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+            headers.insert(header::CONTENT_DISPOSITION, disp);
+        }
     }
     (StatusCode::OK, headers, bytes).into_response()
 }
@@ -1181,7 +1207,9 @@ async fn api_step_action(
         }
         ("update_storyboard_frames", 4) => {
             if let Some(frames) = body.get("frames").and_then(|v| v.as_array()) {
-                ws["steps"][4]["storyboardFrames"] = json!(frames);
+                if !frames.is_empty() && frames.len() <= 9 {
+                    ws["steps"][4]["storyboardFrames"] = json!(frames);
+                }
             }
         }
         ("select_forma_version", 4) => {
@@ -1765,9 +1793,29 @@ async fn static_handler(State(state): State<Arc<AppState>>, uri: Uri) -> Respons
             if let Ok(bytes) = fs::read(&p) {
                 let mut headers = HeaderMap::new();
                 headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime_for(&p)));
+                let cache_val = if rel.starts_with("assets/index-") {
+                    "public, max-age=31536000, immutable"
+                } else if rel.starts_with("academy-audio/") || rel.starts_with("assets/") {
+                    "public, max-age=86400"
+                } else {
+                    "no-cache"
+                };
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_val));
+                headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
                 return (StatusCode::OK, headers, bytes).into_response();
             }
         }
+    }
+    // Do not serve SPA index.html for missing binary/media/static asset files!
+    let lower_rel = rel.to_ascii_lowercase();
+    if [
+        ".m4a", ".mp3", ".wav", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".js", ".css",
+        ".glb", ".stl", ".pdf", ".json", ".woff2",
+    ]
+    .iter()
+    .any(|ext| lower_rel.ends_with(ext))
+    {
+        return (StatusCode::NOT_FOUND, "Asset Not Found").into_response();
     }
     let index_html = state.store.root_dir.join("dist").join("index.html");
     if let Ok(bytes) = fs::read(&index_html) {

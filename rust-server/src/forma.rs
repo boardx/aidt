@@ -339,6 +339,13 @@ fn build_forma_command(bin: &Path) -> Command {
 }
 
 pub fn check_forma_engine(root_dir: &Path) -> Value {
+    static FORMA_CACHE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    FORMA_CACHE
+        .get_or_init(|| check_forma_engine_uncached(root_dir))
+        .clone()
+}
+
+fn check_forma_engine_uncached(root_dir: &Path) -> Value {
     match find_forma_binary(root_dir) {
         Some(bin) => {
             let out = build_forma_command(&bin).arg("--version").output();
@@ -399,53 +406,59 @@ fn execute_forma_sync(
     glb_path: &Path,
     stl_path: &Path,
     png_path: &Path,
+    svg_path: &Path,
 ) -> Result<(), String> {
     let tmp_script = std::env::temp_dir().join(format!("aidt_forma_{}.forma", uuid::Uuid::new_v4().simple()));
     std::fs::write(&tmp_script, script).map_err(|e| format!("写入临时 Forma 脚本失败：{e}"))?;
 
-    // 1) Evaluate scene -> multi-part PBR .glb + 4-view CPU .png preview
-    let out_glb = build_forma_command(bin)
-        .args(["eval", "--no-strict", "--scene", "--out"])
-        .arg(glb_path)
-        .arg("--render")
-        .arg(png_path)
-        .args(["--size", "640", "--view", "quad"])
-        .arg(&tmp_script)
-        .output();
-
-    let glb_res = match out_glb {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let detail = if !stderr.is_empty() { stderr } else { stdout };
-            Err(format!("Forma GLB/PNG 导出失败（exit {:?}）：{detail}", o.status.code()))
-        }
-        Err(e) => Err(format!("执行 Forma CLI 失败：{e}")),
-    };
-
-    if let Err(err) = glb_res {
-        let _ = std::fs::remove_file(&tmp_script);
-        return Err(err);
-    }
-
-    // 2) Export primary solid to .stl (Forma v0.4.4 --scene only supports .glb/.blend, so omit --scene for .stl)
-    let out_stl = build_forma_command(bin)
-        .args(["eval", "--no-strict", "--out"])
-        .arg(stl_path)
-        .arg(&tmp_script)
-        .output();
+    // Run multi-part GLB + 4-view PNG + vector SVG blueprint AND primary-solid STL in parallel!
+    let (glb_res, stl_res) = std::thread::scope(|s| {
+        let h_glb = s.spawn(|| {
+            let out_glb = build_forma_command(bin)
+                .args(["eval", "--no-strict", "--scene", "--out"])
+                .arg(glb_path)
+                .arg("--render")
+                .arg(png_path)
+                .args(["--size", "640", "--view", "quad"])
+                .arg("--draw")
+                .arg(svg_path)
+                .arg(&tmp_script)
+                .output();
+            match out_glb {
+                Ok(o) if o.status.success() => Ok(()),
+                Ok(o) => {
+                    let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                    Err(format!("Forma 脚本语法错误（exit {:?}）：{detail}", o.status.code()))
+                }
+                Err(e) => Err(format!("执行 Forma CLI 失败：{e}")),
+            }
+        });
+        let h_stl = s.spawn(|| {
+            let out_stl = build_forma_command(bin)
+                .args(["eval", "--no-strict", "--out"])
+                .arg(stl_path)
+                .arg(&tmp_script)
+                .output();
+            match out_stl {
+                Ok(o) if o.status.success() => Ok(()),
+                Ok(o) => {
+                    let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    Err(format!("Forma STL 导出失败（exit {:?}）：{stderr}", o.status.code()))
+                }
+                Err(e) => Err(format!("执行 Forma STL 导出失败：{e}")),
+            }
+        });
+        (
+            h_glb.join().unwrap_or_else(|_| Err("Forma GLB 线程异常".to_string())),
+            h_stl.join().unwrap_or_else(|_| Err("Forma STL 线程异常".to_string())),
+        )
+    });
 
     let _ = std::fs::remove_file(&tmp_script);
-
-    match out_stl {
-        Ok(o) if o.status.success() => {}
-        Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            return Err(format!("Forma STL 导出失败（exit {:?}）：{stderr}", o.status.code()));
-        }
-        Err(e) => return Err(format!("执行 Forma STL 导出失败：{e}")),
-    }
+    glb_res?;
+    stl_res?;
 
     if !glb_path.is_file() || !png_path.is_file() || !stl_path.is_file() {
         return Err("Forma 执行成功但未生成完整的 GLB/STL/PNG 输出文件".to_string());
@@ -460,9 +473,10 @@ async fn run_forma(
     glb_path: PathBuf,
     stl_path: PathBuf,
     png_path: PathBuf,
+    svg_path: PathBuf,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        execute_forma_sync(&bin, &script, &glb_path, &stl_path, &png_path)
+        execute_forma_sync(&bin, &script, &glb_path, &stl_path, &png_path, &svg_path)
     })
     .await
     .map_err(|e| format!("Forma 后台线程异常：{e}"))?
@@ -572,9 +586,11 @@ pub async fn generate_3d_prototype(
     let glb_filename = format!("proto_{short_id}.glb");
     let stl_filename = format!("proto_{short_id}.stl");
     let png_filename = format!("proto_{short_id}.png");
+    let svg_filename = format!("proto_{short_id}.svg");
     let glb_path = out_dir.join(&glb_filename);
     let stl_path = out_dir.join(&stl_filename);
     let png_path = out_dir.join(&png_filename);
+    let svg_path = out_dir.join(&svg_filename);
 
     let first_run = run_forma(
         forma_bin.clone(),
@@ -582,6 +598,7 @@ pub async fn generate_3d_prototype(
         glb_path.clone(),
         stl_path.clone(),
         png_path.clone(),
+        svg_path.clone(),
     )
     .await;
 
@@ -617,6 +634,7 @@ pub async fn generate_3d_prototype(
                 glb_path.clone(),
                 stl_path.clone(),
                 png_path.clone(),
+                svg_path.clone(),
             )
             .await
             .is_ok()
@@ -638,6 +656,7 @@ pub async fn generate_3d_prototype(
                 glb_path.clone(),
                 stl_path.clone(),
                 png_path.clone(),
+                svg_path.clone(),
             )
             .await?;
         }
@@ -646,6 +665,7 @@ pub async fn generate_3d_prototype(
     let png_bytes = std::fs::read(&png_path).map_err(|e| format!("读取 Forma 预览图失败：{e}"))?;
     let _ = std::fs::remove_file(&png_path);
     let preview_data_url = format!("data:image/png;base64,{}", BASE64.encode(&png_bytes));
+    let has_svg = svg_path.is_file();
 
     Ok(json!({
         "ok": true,
@@ -653,6 +673,7 @@ pub async fn generate_3d_prototype(
         "previewDataUrl": preview_data_url,
         "glbFile": glb_filename,
         "stlFile": stl_filename,
+        "blueprintFile": if has_svg { svg_filename } else { String::new() },
         "elapsedMs": started.elapsed().as_millis() as u64,
         "repaired": repaired,
         "fallback": used_fallback,

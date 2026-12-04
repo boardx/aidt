@@ -38,6 +38,7 @@ export interface FormaModel3D {
   previewDataUrl: string;
   glbFile?: string;
   stlFile?: string;
+  blueprintFile?: string;
   elapsedMs?: number;
   repaired?: boolean;
   createdAt?: string;

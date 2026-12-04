@@ -66,6 +66,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 export class FacilitatorVoiceController {
   private active = false;
   private currentAudio: HTMLAudioElement | null = null;
+  private ttsAbort: AbortController | null = null;
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
@@ -99,6 +100,10 @@ export class FacilitatorVoiceController {
   }
 
   stopSpeaking() {
+    if (this.ttsAbort) {
+      this.ttsAbort.abort();
+      this.ttsAbort = null;
+    }
     if (this.currentAudio) {
       this.currentAudio.pause();
       this.currentAudio.src = '';
@@ -191,11 +196,16 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('speaking');
 
     try {
+      const ctrl = new AbortController();
+      this.ttsAbort = ctrl;
       const res = await fetch('/api/voice/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: clean, speed }),
+        signal: ctrl.signal,
       });
+      if (ctrl.signal.aborted) return;
+      if (this.ttsAbort === ctrl) this.ttsAbort = null;
       if (res.ok) {
         const data = await res.json();
         if (data?.audioBase64) {

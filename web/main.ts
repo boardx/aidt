@@ -50,7 +50,7 @@ let voiceStatus: VoiceStatus = {
   port: 8088,
   model: 'MiniCPM-o 4.5 (4-bit · ~5.5GB)',
   duplex: false,
-  message: t('正在检查 MiniCPM-o 4.5 本地全双工语音服务…', 'Checking local MiniCPM-o 4.5 duplex voice service…'),
+  message: t('正在检查内置 SenseVoice 离线语音服务…', 'Checking built-in SenseVoice offline voice service…'),
 };
 let voiceState: 'idle' | 'listening' | 'thinking' | 'speaking' = 'idle';
 let voicePort = 8088;
@@ -68,7 +68,10 @@ let formaStatus: { ok: boolean; version?: string; message: string; templates: Fo
   templates: [],
 };
 let selectedSand3dTemplateId = 'smart-campus-kiosk';
+let formaTweakDraft = '';
 let storyboardGenStatus = '';
+let storyboardGenProgress = { current: 0, total: 0 };
+let storyboardCancelRequested = false;
 let imageStatus: ImageEngineStatus = {
   ok: false,
   port: 8090,
@@ -3394,13 +3397,17 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const sizeSummary = sdParams.sizePreset === 'auto' ? t('自动尺寸', 'Auto Size') : sdParams.sizePreset;
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong>${t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
+        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（Forma + Sand3D）', '🧊 3D Prototype Studio (Forma + Sand3D)') : t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · CFG ${sdParams.guidanceScale} · ${escapeHtml(sizeSummary)}${sdParams.seed !== null ? ` · Seed ${sdParams.seed}` : ''}</span>
+          ${
+            curScenario === '3d-forma'
+              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaStatus.version || '0.4.4')} · ${t('零 GPU 纯 Rust · 20ms', 'CPU Pure Rust · 20ms')}</span>`
+              : `<span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · CFG ${sdParams.guidanceScale} · ${escapeHtml(sizeSummary)}${sdParams.seed !== null ? ` · Seed ${sdParams.seed}` : ''}</span>
           <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune SD')}</button>
           <span style="font-size:12px;font-weight:600;color:${imageStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
             ${imageStatus.ok ? `● SD 1.5 + LCM ${t('已就绪', 'Ready')}` : `○ SD 1.5 + LCM ${t('生成时将自动启动', 'Auto-starts on generate')}`}
-          </span>
+          </span>`
+          }
         </div>
       </div>
       <p style="margin:6px 0 10px;font-size:13px;color:var(--muted)">
@@ -3463,17 +3470,35 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       });
       sec3d.append(tplChips);
 
+      const activeTpl = (formaStatus.templates || []).find((x) => x.id === selectedSand3dTemplateId);
+      if (activeTpl) {
+        const tplInfo = document.createElement('div');
+        tplInfo.style.cssText = 'font-size:12px;color:var(--muted);margin:-4px 0 10px;padding:6px 10px;background:#f7f5f0;border-radius:8px';
+        tplInfo.innerHTML = `<strong style="color:var(--ink)">${escapeHtml(t(activeTpl.name, activeTpl.nameEn))}</strong> · <span>${escapeHtml(activeTpl.category)}</span> — ${escapeHtml(activeTpl.description)}`;
+        sec3d.append(tplInfo);
+      }
+
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
       const tweakInput = document.createElement('input');
       tweakInput.type = 'text';
-      tweakInput.placeholder = t('可选：输入 AI 改装要求（如“加宽底座、顶部增加圆形指示灯、改为暖白色”）', 'Optional: AI modification note (e.g. "wider base, add top LED indicator, warm white")');
+      tweakInput.value = formaTweakDraft;
+      tweakInput.placeholder = t('可选：输入 AI 改装要求（如“加宽底座、顶部增加圆形指示灯、改为暖白色”，回车即可生成）', 'Optional: AI tweak (e.g. "wider base, add top LED indicator", press Enter to generate)');
       tweakInput.style.cssText = 'flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px';
+      tweakInput.addEventListener('input', () => {
+        formaTweakDraft = tweakInput.value;
+      });
+      tweakInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !busy) {
+          ev.preventDefault();
+          void triggerStep5FormaGenerate(tweakInput.value.trim(), selectedSand3dTemplateId, '');
+        }
+      });
       const gen3dBtn = document.createElement('button');
       gen3dBtn.type = 'button';
       gen3dBtn.className = 'accent';
       gen3dBtn.disabled = busy;
-      gen3dBtn.textContent = t('🧊 生成 3D 实体原型（四视图 + GLB + STL）', '🧊 Generate 3D Prototype (4-View + GLB + STL)');
+      gen3dBtn.textContent = t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 工程蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
       gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), selectedSand3dTemplateId, '');
       tweakRow.append(tweakInput, gen3dBtn);
       sec3d.append(tweakRow);
@@ -3493,6 +3518,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           card.className = `proto-ver-card ${isSelected ? 'is-selected' : ''}`;
           const glbUrl = ver.glbFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.glbFile)}` : '';
           const stlUrl = ver.stlFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.stlFile)}` : '';
+          const svgUrl = ver.blueprintFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.blueprintFile)}` : '';
           card.innerHTML = `
             <div class="proto-ver-img-wrap">
               <img src="${ver.previewDataUrl}" alt="3D V${ver.version}" />
@@ -3503,7 +3529,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               <small>${escapeHtml(ver.note || ver.templateId || 'Forma + Sand3D')} · <span class="tabular-nums">${ver.elapsedMs || 20}ms</span></small>
               <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
                 ${glbUrl ? `<a class="ghost" href="${glbUrl}" download="${escapeHtml(ver.glbFile || 'model.glb')}" style="font-size:11px;padding:3px 7px;text-decoration:none">📦 .GLB</a>` : ''}
-                ${stlUrl ? `<a class="ghost" href="${stlUrl}" download="${escapeHtml(ver.stlFile || 'model.stl')}" style="font-size:11px;padding:3px 7px;text-decoration:none">🖨️ .STL (3D打印)</a>` : ''}
+                ${stlUrl ? `<a class="ghost" href="${stlUrl}" download="${escapeHtml(ver.stlFile || 'model.stl')}" style="font-size:11px;padding:3px 7px;text-decoration:none">🖨️ .STL</a>` : ''}
+                ${svgUrl ? `<a class="ghost" href="${svgUrl}" target="_blank" style="font-size:11px;padding:3px 7px;text-decoration:none">📐 ${t('蓝图 SVG', 'Blueprint')}</a>` : ''}
               </div>
               <details class="proto-prompt-details" style="margin-top:6px">
                 <summary>${t('查看/微调 Forma 脚本', 'Edit Forma DSL')}</summary>
@@ -3566,6 +3593,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const secGen = document.createElement('div');
       secGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
+      const collectLiveFrames = () => {
+        const cards = Array.from(box.querySelectorAll('.sb-frame-card'));
+        if (!cards.length) return frames.map((f, i) => ({ ...f, index: i }));
+        return cards.map((c, i) => ({
+          ...frames[i],
+          index: i,
+          title: (c.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frames[i]?.title || `0${i + 1}`,
+          desc: (c.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frames[i]?.desc || '',
+        }));
+      };
       const genAllBtn = document.createElement('button');
       genAllBtn.type = 'button';
       genAllBtn.className = 'accent';
@@ -3573,16 +3610,62 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       genAllBtn.textContent = storyboardGenStatus
         ? storyboardGenStatus
         : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图（每步 1 张单场景图）`, `🎞️ Generate All ${frames.length} Storyboard Frames (1 Image per Step)`);
-      genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(frames);
+      genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames());
       secGen.append(genAllBtn);
+
+      if (storyboardGenProgress.total > 0) {
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'ghost';
+        stopBtn.style.fontSize = '12px';
+        stopBtn.textContent = t('⏹ 停止批量生成', '⏹ Stop');
+        stopBtn.onclick = () => {
+          storyboardCancelRequested = true;
+        };
+        secGen.append(stopBtn);
+      }
+
+      if (frames.length < 6) {
+        const addFrameBtn = document.createElement('button');
+        addFrameBtn.type = 'button';
+        addFrameBtn.className = 'ghost';
+        addFrameBtn.style.fontSize = '12px';
+        addFrameBtn.disabled = busy;
+        addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Frame');
+        addFrameBtn.onclick = () => {
+          const live = collectLiveFrames();
+          const n = live.length + 1;
+          live.push({ index: n - 1, title: `0${n} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
+          void runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
+        };
+        secGen.append(addFrameBtn);
+      }
+
+      const saveSbBtn = document.createElement('button');
+      saveSbBtn.type = 'button';
+      saveSbBtn.className = 'ghost';
+      saveSbBtn.style.fontSize = '12px';
+      saveSbBtn.disabled = busy;
+      saveSbBtn.textContent = t('💾 保存分镜文案', '💾 Save Captions');
+      saveSbBtn.onclick = () => void runStepAction(4, { action: 'update_storyboard_frames', frames: collectLiveFrames() }, [6]);
+      secGen.append(saveSbBtn);
+
       box.append(secGen);
+
+      if (storyboardGenProgress.total > 0) {
+        const pct = Math.round((storyboardGenProgress.current / storyboardGenProgress.total) * 100);
+        const progWrap = document.createElement('div');
+        progWrap.style.cssText = 'margin-top:8px;background:#ece8df;height:6px;border-radius:999px;overflow:hidden';
+        progWrap.innerHTML = `<div style="width:${pct}%;height:100%;background:var(--accent);transition:width .25s ease"></div>`;
+        box.append(progWrap);
+      }
 
       const framesGrid = document.createElement('div');
       framesGrid.className = 'proto-gallery-grid';
       framesGrid.style.marginTop = '12px';
       frames.forEach((frame, fIdx) => {
         const card = document.createElement('article');
-        card.className = `proto-ver-card ${frame.dataUrl ? 'is-selected' : ''}`;
+        card.className = `proto-ver-card sb-frame-card ${frame.dataUrl ? 'is-selected' : ''}`;
         const numLabel = String(fIdx + 1).padStart(2, '0');
         card.innerHTML = `
           <div class="proto-ver-img-wrap" style="min-height:110px;background:#f5f2eb;display:flex;align-items:center;justify-content:center">
@@ -3993,12 +4076,19 @@ async function triggerStep5StoryboardGenerateAll(
   const st = workshop.steps[4];
   const style = st.prototypeStyle || 'storyboard';
   busy = true;
+  storyboardCancelRequested = false;
+  storyboardGenProgress = { current: 0, total: frames.length };
   renderTopbar();
   render();
   let successCount = 0;
   try {
     for (let i = 0; i < frames.length; i++) {
+      if (storyboardCancelRequested) {
+        showToast(t(`已停止生成（已完成 ${successCount}/${frames.length} 格）`, `Stopped (${successCount}/${frames.length} done)`), 'warn');
+        break;
+      }
       const f = frames[i];
+      storyboardGenProgress = { current: i + 1, total: frames.length };
       storyboardGenStatus = t(
         `🎞️ 正在逐格生成第 ${i + 1} / ${frames.length} 张分镜图…`,
         `🎞️ Generating frame ${i + 1} / ${frames.length}…`
@@ -4028,10 +4118,12 @@ async function triggerStep5StoryboardGenerateAll(
     }
     await refreshImageEngine();
     await syncMaterializedArtifacts(4, [6]);
-    showToast(
-      t(`已逐格生成全部 ${successCount} 张高清分镜图并同步至产物卡（5-1）！`, `Generated all ${successCount} storyboard frames for Card 5-1!`),
-      'ok'
-    );
+    if (!storyboardCancelRequested) {
+      showToast(
+        t(`已逐格生成全部 ${successCount} 张高清分镜图并同步至产物卡（5-1）！`, `Generated all ${successCount} storyboard frames for Card 5-1!`),
+        'ok'
+      );
+    }
   } catch (err) {
     showToast(
       t(
@@ -4043,6 +4135,8 @@ async function triggerStep5StoryboardGenerateAll(
     );
   } finally {
     storyboardGenStatus = '';
+    storyboardGenProgress = { current: 0, total: 0 };
+    storyboardCancelRequested = false;
     busy = false;
     renderTopbar();
     render();
@@ -4071,6 +4165,7 @@ async function triggerStep5FormaGenerate(iterationNote = '', templateId = '', cu
       }
     );
     workshop = res.workshop;
+    formaTweakDraft = '';
     await syncMaterializedArtifacts(4, [6]);
     const ver = res.model?.version || 1;
     const ms = res.model?.elapsedMs || 20;
@@ -4097,6 +4192,32 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
   const msg = input.value.trim();
   if (!msg) {
     input.focus();
+    return;
+  }
+  // In Step 05, if Storyboard mode is active and user asks to tweak a specific frame (e.g. "第2格改成暖光"), regenerate that frame!
+  if (
+    stepIndex === 4 &&
+    workshop.steps[4]?.prototypeScenario === 'storyboard' &&
+    !/^(原型用途|展示图说明)[:：]/.test(msg)
+  ) {
+    const match = msg.match(/(?:第|frame\s*)([1-6])/i);
+    if (match) {
+      const fIdx = Math.max(0, Number(match[1]) - 1);
+      const frames = workshop.steps[4].storyboardFrames || [];
+      const target = frames[fIdx] || { index: fIdx, title: `0${fIdx + 1}`, desc: msg };
+      input.value = '';
+      await triggerStep5StoryboardFrame(fIdx, Math.max(4, frames.length), target.title, target.desc, msg);
+      return;
+    }
+  }
+  // In Step 05, if 3D Forma mode is active and user asks to iterate 3D visuals via chat, directly invoke Forma 3D!
+  if (
+    stepIndex === 4 &&
+    workshop.steps[4]?.prototypeScenario === '3d-forma' &&
+    !/^(原型用途|展示图说明)[:：]/.test(msg)
+  ) {
+    input.value = '';
+    await triggerStep5FormaGenerate(msg, selectedSand3dTemplateId, '');
     return;
   }
   // In Step 05, if user asks to generate or iterate prototype visuals via chat, directly invoke local SD 1.5 + LCM!
