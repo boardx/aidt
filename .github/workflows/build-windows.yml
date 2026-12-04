@@ -137,12 +137,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.1-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.2-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.1-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.2-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -150,24 +150,24 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.1-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.1-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.2-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.2-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.1
+      - name: Attach installer to GitHub Release v2.2.2
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.1-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.1-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.2-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.2-x64.exe.sha256"
           )
-          gh release view v2.2.1 *> $null
+          gh release view v2.2.2 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.1 @files --clobber
+            gh release upload v2.2.2 @files --clobber
           } else {
-            gh release create v2.2.1 @files --title "AIDT 七步工作坊 v2.2.1" --notes "AIDT 七步工作坊 v2.2.1：5 轮端到端测试与 50 项可用性/性能优化（列表 92.6× 提速、Forma 3D 9.3× 提速+矢量工程蓝图 SVG、TTS 缓存 4,498× 提速+英文原生语音路由、Storyboard 批量进度/取消与 6 格扩展）。"
+            gh release create v2.2.2 @files --title "AIDT 七步工作坊 v2.2.2" --notes "AIDT 七步工作坊 v2.2.2：第 05 步 3D 建模按当前场景动态生成选项、白板/便利贴照片本地多模态视觉自动识图回填与总结、输入框多图附件暂存（按模型能力自动限定上限）与图文同发。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
