@@ -550,7 +550,7 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
           </div>
 
           <div class="rep-kpi-grid">
-            <div class="rep-kpi"><strong>${stats.confirmedSteps}/6</strong><span>${t('已确认核心步骤', 'Steps Confirmed')}</span></div>
+            <div class="rep-kpi"><strong>${stats.confirmedSteps + (ws.report?.confirmed || ws.report?.markdown ? 1 : 0)}/7</strong><span>${t('已完成工作坊步骤', 'Steps Completed')}</span></div>
             <div class="rep-kpi"><strong>${Math.max(stats.savedCards, stats.confirmedSteps)}</strong><span>${t('整合标准产物', 'Artifacts Integrated')}</span></div>
             <div class="rep-kpi"><strong>${stats.prototypeCount || (heroProtoImg ? 1 : 0)}</strong><span>${t('原型可视化版本', 'Prototype Versions')}</span></div>
             <div class="rep-kpi"><strong>${stats.photoCount}</strong><span>${t('线下白板档案图', 'Whiteboard Photos')}</span></div>

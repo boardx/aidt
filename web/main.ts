@@ -1300,15 +1300,16 @@ function renderDrawer() {
         </div>
         <div class="ws-list">
           ${workshops
-            .map(
-              (w) => `
+            .map((w) => {
+              const completed = w.confirmedCount + (w.reportConfirmed ? 1 : 0);
+              return `
             <div class="ws-item ${w.id === workshop?.id ? 'active' : ''}">
-              <span><strong>${escapeHtml(w.title)}</strong> · ${t(`${w.confirmedCount}/6 步`, `${w.confirmedCount}/6 steps`)}${w.reportConfirmed ? t(' · 已成稿', ' · Report Done') : ''}</span>
+              <span><strong>${escapeHtml(w.title)}</strong> · ${t(`${completed}/7 步`, `${completed}/7 steps`)}${w.reportConfirmed ? t(' · 已成稿', ' · Report Done') : ''}</span>
               <div>
                 ${w.id !== workshop?.id ? `<button data-load-ws="${w.id}" style="padding:3px 8px;font-size:12px">${t('切换', 'Switch')}</button>` : `<small style="color:var(--ok)">${t('当前', 'Active')}</small>`}
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join('')}
         </div>
       </div>
@@ -1622,7 +1623,8 @@ function renderLobbyTeamGridHtml(list: WorkshopSummary[], query: string): string
         const isActive = w.id === workshop?.id;
         const displayName = w.teamName?.trim() || w.title;
         const showProjectTitle = Boolean(w.teamName?.trim() && w.title && w.title !== w.teamName.trim());
-        const pct = Math.round(((w.confirmedCount + (w.reportConfirmed ? 1 : 0)) / 7) * 100);
+        const completedSteps = w.confirmedCount + (w.reportConfirmed ? 1 : 0);
+        const pct = Math.round((completedSteps / 7) * 100);
         const memberChips = (w.members || '')
           .split(/[,，、\s]+/)
           .map((s) => s.trim())
@@ -1647,7 +1649,7 @@ function renderLobbyTeamGridHtml(list: WorkshopSummary[], query: string): string
               <span class="team-progress-pct tabular-nums">${pct}%</span>
             </div>
             <div class="team-meta">
-              <span class="${w.confirmedCount >= 6 ? 'badge-ok' : 'badge-muted'}">${t(`已完成 ${w.confirmedCount} / 6 步`, `${w.confirmedCount} / 6 steps done`)}</span>
+              <span class="${completedSteps >= 7 ? 'badge-ok' : 'badge-muted'}">${t(`已完成 ${completedSteps} / 7 步`, `${completedSteps} / 7 steps done`)}</span>
               ${w.reportConfirmed ? `<span class="badge-ok">${t('✓ 报告已确认', '✓ Report Done')}</span>` : ''}
               <span class="team-updated">${t('更新于 ', 'Updated ')}${escapeHtml(formatUpdatedDate(w.updatedAt))}</span>
             </div>
@@ -1665,12 +1667,13 @@ function renderLobbyTeamGridHtml(list: WorkshopSummary[], query: string): string
 
 function renderLobby() {
   const query = lobbySearch.trim().toLowerCase();
-  const doneCount = workshops.filter((w) => w.confirmedCount >= 6).length;
+  const isWorkshopDone = (w: WorkshopSummary) => w.confirmedCount >= 6 && Boolean(w.reportConfirmed);
+  const doneCount = workshops.filter(isWorkshopDone).length;
   const activeCount = workshops.length - doneCount;
   const filterList = (q: string) =>
     workshops.filter((w) => {
-      if (lobbyFilter === 'done' && w.confirmedCount < 6) return false;
-      if (lobbyFilter === 'active' && w.confirmedCount >= 6) return false;
+      if (lobbyFilter === 'done' && !isWorkshopDone(w)) return false;
+      if (lobbyFilter === 'active' && isWorkshopDone(w)) return false;
       if (!q) return true;
       return `${w.teamName || ''} ${w.title || ''} ${w.members || ''}`.toLowerCase().includes(q);
     });
@@ -1691,7 +1694,7 @@ function renderLobby() {
       <div class="lobby-stats-strip">
         <div class="lobby-stat"><strong class="tabular-nums">${workshops.length}</strong><span>${t('全部小组', 'Total Teams')}</span></div>
         <div class="lobby-stat"><strong class="tabular-nums">${activeCount}</strong><span>${t('进行中', 'In Progress')}</span></div>
-        <div class="lobby-stat"><strong class="tabular-nums" style="color:var(--ok)">${doneCount}</strong><span>${t('已完成 6 步', '6/6 Done')}</span></div>
+        <div class="lobby-stat"><strong class="tabular-nums" style="color:var(--ok)">${doneCount}</strong><span>${t('已完成 7 步', '7/7 Done')}</span></div>
       </div>
     </div>
 
@@ -1970,13 +1973,19 @@ function renderOverview() {
   ];
 
   const confirmedCount = workshop.steps.filter((s) => s.confirmed).length;
+  const completedTotalSteps = confirmedCount + (workshop.report.confirmed ? 1 : 0);
   const teamLabel = workshop.teamName?.trim() || workshop.title;
   const showProjectSub = Boolean(workshop.teamName?.trim() && workshop.title && workshop.title !== workshop.teamName.trim());
 
   const firstUnconfirmed = workshop.steps.findIndex((s, i) => !s.confirmed && isUnlocked(i));
   const nextStepTarget = firstUnconfirmed !== -1 ? firstUnconfirmed : 7;
   const nextStepNum = firstUnconfirmed !== -1 ? firstUnconfirmed + 1 : 7;
-  const nextStepLabel = t(`继续第 0${nextStepNum} 步 →`, `Continue Step 0${nextStepNum} →`);
+  const nextStepLabel =
+    firstUnconfirmed !== -1
+      ? t(`继续第 0${nextStepNum} 步 →`, `Continue Step 0${nextStepNum} →`)
+      : workshop.report.confirmed
+        ? t('查看第 07 步报告 →', 'View Step 07 Report →')
+        : t('继续第 07 步 →', 'Continue Step 07 →');
 
   const stepperNodes = STEP_META.map((_meta, i) => {
     const st = workshop!.steps[i];
@@ -2002,7 +2011,7 @@ function renderOverview() {
     `<button type="button" class="stepper-node ${step7Cls}" data-step="7" ${!step7Open ? 'disabled' : ''}><span>07</span><span>${t('生成项目报告', 'Project Report')}</span></button>`
   );
 
-  const overallPct = Math.round(((confirmedCount + (workshop.report.confirmed ? 1 : 0)) / 7) * 100);
+  const overallPct = Math.round((completedTotalSteps / 7) * 100);
   appEl.className = 'overview';
   appEl.innerHTML = `
     <div class="hero overview-hero-card">
@@ -2014,7 +2023,7 @@ function renderOverview() {
           ${showProjectSub ? `<span class="overview-team-sep">·</span><span>${t('项目主题：', 'Topic: ')}${escapeHtml(workshop.title)}</span>` : ''}
           ${workshop.members ? `<span class="overview-team-sep">·</span><span>${t('成员：', 'Members: ')}${escapeHtml(workshop.members)}</span>` : ''}
         </div>
-        <p>${t(`由本机 Ollama 模型全程辅助，逐项收集材料、确认标准卡片产物，直至生成六章项目报告（已完成 ${confirmedCount} / 6 步）。`, `Guided end-to-end by your local Ollama model to collect inputs, confirm standard artifact cards, and generate a 6-chapter project report (${confirmedCount} / 6 steps confirmed).`)}</p>
+        <p>${t(`由本机 Ollama 模型全程辅助，逐项收集材料、确认标准卡片产物，直至生成完整项目报告（已完成 ${completedTotalSteps} / 7 步）。`, `Guided end-to-end by your local Ollama model to collect inputs, confirm standard artifact cards, and generate a complete project report (${completedTotalSteps} / 7 steps completed).`)}</p>
         <div class="overview-progress-wrap">
           <div class="team-progress-bar"><div class="team-progress-fill" style="width:${overallPct}%"></div></div>
           <span class="team-progress-pct tabular-nums">${overallPct}%</span>
@@ -4612,7 +4621,7 @@ function renderReportPage() {
               <strong>${t('AIDT · 生成项目报告', 'AIDT · Project Report')}</strong>
               <span class="ai-badge">${engineStatus.ok ? t('本地模型在线', 'Local AI Online') : t('离线模式', 'Offline Mode')}</span>
             </div>
-            <p>${t(`已核验前六步成果（已确认 ${count} / 6 步）。系统会将各步已确认卡片映射到六章标准大纲，并引导补充缺失事实。`, `Verified outputs from Steps 01–06 (${count} / 6 confirmed). Confirmed cards will be mapped to the 6-chapter outline, with prompts for any missing facts.`)}</p>
+            <p>${t(`已核验第 01–06 步成果（前 6 步已确认 ${count} / 6），当前为第 07 步。系统会将各步已确认卡片映射到项目报告大纲，并引导补充缺失事实。`, `Verified outputs from Steps 01–06 (${count} / 6 prerequisites confirmed) for Step 07. Confirmed cards will be mapped to the project report outline, with prompts for any missing facts.`)}</p>
           </div>
           ${
             nextFact && !rep.markdown
@@ -4647,9 +4656,10 @@ function renderReportPage() {
           <span>${t('◇ 项目图文总结报告（默认 PDF 格式）', '◇ Illustrated Project Report (PDF Default)')}</span>
           ${(() => {
             const st = computeReportStats(workshop!);
+            const completedTotal = st.confirmedSteps + (rep.confirmed ? 1 : 0);
             return `<span id="report-word-count" class="badge-muted">${t(
-              `整合 ${st.confirmedSteps}/6 步 · ${st.imageCount} 张图${rep.markdown ? ` · ${reportWordCount} 字` : ''}`,
-              `${st.confirmedSteps}/6 steps · ${st.imageCount} visuals${rep.markdown ? ` · ${reportWordCount} chars` : ''}`
+              `已完成 ${completedTotal}/7 步 · ${st.imageCount} 张图${rep.markdown ? ` · ${reportWordCount} 字` : ''}`,
+              `${completedTotal}/7 steps · ${st.imageCount} visuals${rep.markdown ? ` · ${reportWordCount} chars` : ''}`
             )}</span>`;
           })()}
         </div>
@@ -4752,8 +4762,8 @@ function renderReportPage() {
       )
     : rep.markdown
       ? t(
-          '✨ 已整合全流程 6 步产物、原型图、白板照片与六章正文，下方为 PDF 实时排版预览。',
-          '✨ Integrated all 6 steps, prototypes, whiteboard photos & narrative. Live WYSIWYG PDF preview below.'
+          '✨ 已整合第 01–06 步产物、原型图、白板照片与完整项目正文，下方为 PDF 实时排版预览。',
+          '✨ Integrated Steps 01–06 artifacts, prototypes, whiteboard photos & narrative. Live WYSIWYG PDF preview below.'
         )
       : t(
           '💡 下方已自动汇总第 01–06 步全部图文产物，可直接下载 PDF，或点击左侧「本地模型生成图文报告」补充六章综合正文。',
@@ -4772,9 +4782,10 @@ function renderReportPage() {
       if (wcEl && workshop) {
         const len = rep.markdown.replace(/\s+/g, '').length;
         const st = computeReportStats(workshop);
+        const completedTotal = st.confirmedSteps + (rep.confirmed ? 1 : 0);
         wcEl.textContent = t(
-          `整合 ${st.confirmedSteps}/6 步 · ${st.imageCount} 张图 · ${len} 字`,
-          `${st.confirmedSteps}/6 steps · ${st.imageCount} visuals · ${len} chars`
+          `已完成 ${completedTotal}/7 步 · ${st.imageCount} 张图 · ${len} 字`,
+          `${completedTotal}/7 steps · ${st.imageCount} visuals · ${len} chars`
         );
       }
     };
