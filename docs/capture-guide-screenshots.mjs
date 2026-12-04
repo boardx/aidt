@@ -7,8 +7,8 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT_DIR = path.resolve('docs/guide-assets');
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-const PORT = 9333;
-const userDataDir = `/tmp/aidt-cdp-${Date.now()}`;
+const PORT = 9335;
+const userDataDir = `/tmp/aidt-cdp-v223-${Date.now()}`;
 const chrome = spawn(CHROME, [
   '--headless=new',
   `--remote-debugging-port=${PORT}`,
@@ -29,7 +29,7 @@ chrome.stderr.on('data', (d) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getWsUrl() {
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 40; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
       const list = await res.json();
@@ -76,69 +76,116 @@ async function run() {
       mobile: false,
     });
 
-    // Ensure Chinese UI for Chinese User Guide
-    await send('Page.navigate', { url: 'http://127.0.0.1:13456/' });
-    await sleep(1600);
-    await send('Runtime.evaluate', {
-      expression: `localStorage.setItem('aidt_lang_v1', 'zh'); localStorage.setItem('aidt_onboarding_dismissed_v1', '1'); location.reload();`,
-    });
-    await sleep(1800);
-
-    const shot = async (name) => {
-      await sleep(700);
+    const shot = async (name, waitMs = 800) => {
+      await sleep(waitMs);
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       const file = path.join(OUT_DIR, name);
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
-      console.log(`Captured ${name}`);
+      console.log(`Captured ${name} (${Math.round(Buffer.from(data, 'base64').length / 1024)} KB)`);
     };
 
-    const click = async (sel) => {
-      await send('Runtime.evaluate', {
+    const click = async (sel, waitMs = 900) => {
+      const res = await send('Runtime.evaluate', {
         expression: `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (el) { el.scrollIntoView({block:'center'}); el.click(); return true; } return false; })()`,
+        returnByValue: true,
       });
-      await sleep(900);
+      await sleep(waitMs);
+      return res?.result?.value;
     };
 
-    // 1. Lobby
-    await click('#btn-lobby');
+    // 0. Live Download Page
+    await send('Page.navigate', { url: 'https://workspacex.cn/zh/aidt/' });
+    for (let i = 0; i < 20; i++) {
+      await sleep(500);
+      const ready = await send('Runtime.evaluate', {
+        expression: `document.readyState === 'complete' && document.body && document.body.innerText.includes('AIDT')`,
+        returnByValue: true,
+      });
+      if (ready?.result?.value) break;
+    }
+    await shot('00-download.png', 1000);
+
+    // Navigate to local v2.2.3 app
+    await send('Page.navigate', { url: 'http://127.0.0.1:13456/' });
+    await sleep(1500);
+    await send('Runtime.evaluate', {
+      expression: `localStorage.setItem('aidt_lang_v1', 'zh'); localStorage.setItem('aidt_onboarding_dismissed_v1', '1'); location.reload();`,
+    });
+    await sleep(2000);
+
+    // 1. Lobby (v2.2.3 unified 7-step)
+    await click('#btn-lobby', 1000);
     await shot('01-lobby.png');
 
-    // 2. Models + SD Params (scroll to show both hardware & SD params)
-    await click('#btn-models');
-    await sleep(500);
+    // 2. Models Center (bundled Ollama + SenseVoice + Qwen3.5 + SD1.5)
+    await click('#btn-models', 1000);
     await shot('02-models.png');
-    await send('Runtime.evaluate', {
-      expression: `(() => { const el = document.querySelector('#models-sd-panel'); if (el) el.scrollIntoView({block:'center'}); })()`,
-    });
-    await shot('02b-sd-params.png');
 
-    // 3. Enter a completed workshop -> Overview
-    await click('#btn-lobby');
-    await click('[data-enter-ws]');
-    await sleep(600);
+    // 3. Learning Hub (Design Thinking Academy)
+    await click('#btn-learn', 1200);
+    await shot('08-academy.png');
+
+    // 4. Enter a completed 7/7 workshop (R09 畅行城市组) -> 7-Step Overview
+    await click('#btn-lobby', 900);
+    await click('[data-enter-ws="ws-3b491a69"]', 1000);
+    await send('Runtime.evaluate', { expression: 'window.scrollTo(0, 0);' });
     await shot('03-overview.png');
 
-    // 4. Step 01 workspace
-    await click('[data-step="0"]');
-    await sleep(600);
+    // 5. Step 01 workspace (Voice Facilitator + Whiteboard OCR + Composer Multi-Image)
+    await click('[data-step="0"]', 1000);
     await shot('04-step1.png');
 
-    // 5. Step 05 SD Prototype Studio
-    await click('#btn-overview');
-    await click('[data-step="4"]');
-    await sleep(700);
-    await shot('05-step5-sd.png');
+    // 6. Step 05 Prototyping Studio -> Storyboard & Dynamic 3D Modeling
+    await click('#btn-overview', 800);
+    await click('[data-step="4"]', 1200);
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const btns = Array.from(document.querySelectorAll('.proto-studio-chips button'));
+        const sb = btns.find(b => b.textContent && b.textContent.includes('Storyboard'));
+        if (sb) sb.click();
+      })()`,
+    });
+    await sleep(1400);
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const el = document.querySelector('.proto-studio') || document.querySelector('.proto-studio-chips');
+        if (el) el.scrollIntoView({block:'center'});
+      })()`,
+    });
+    await shot('05-step5-storyboard.png', 900);
 
-    // 6. Artifacts Review
-    await click('#btn-review');
-    await sleep(700);
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const btns = Array.from(document.querySelectorAll('.proto-studio-chips button'));
+        const b3d = btns.find(b => b.textContent && b.textContent.includes('3D'));
+        if (b3d) b3d.click();
+      })()`,
+    });
+    // Wait for dynamic 3D options to finish loading
+    for (let i = 0; i < 40; i++) {
+      await sleep(1000);
+      const loaded = await send('Runtime.evaluate', {
+        expression: `!document.body.innerText.includes('正在根据当前工作坊场景') && document.querySelectorAll('.proto-studio-chips').length >= 2`,
+        returnByValue: true,
+      });
+      if (loaded?.result?.value) break;
+    }
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const el = document.querySelector('.proto-studio') || document.querySelector('.proto-studio-chips');
+        if (el) el.scrollIntoView({block:'center'});
+      })()`,
+    });
+    await shot('05b-step5-3d.png', 1000);
+
+    // 7. Artifacts Review
+    await click('#btn-review', 1000);
     await shot('06-review.png');
 
-    // 7. Step 07 Report
-    await click('#btn-overview');
-    await click('[data-step="7"]');
-    await sleep(700);
-    await shot('07-report.png');
+    // 8. Step 07 Illustrated Project Report
+    await click('#btn-overview', 800);
+    await click('[data-step="7"]', 1400);
+    await shot('07-report.png', 1200);
 
     ws.close();
   } finally {
