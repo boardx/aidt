@@ -208,6 +208,15 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
 .clean-grid figcaption{position:absolute;inset:0 0 auto;padding:6px 6px 12px;background:linear-gradient(to bottom,rgba(0,0,0,0.72) 0%,rgba(0,0,0,0.35) 68%,transparent 100%);color:#fff;text-align:center;font:500 clamp(8px,1.9cqw,14px)/1.25 "PingFang SC",sans-serif;text-shadow:0 1px 3px rgba(0,0,0,0.85);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .clean-grid figcaption b{display:block;font-weight:700}
 .clean-grid figcaption span{display:block;font:inherit;opacity:.94}
+.storyboard-frames-grid{width:min(100%,860px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.storyboard-frame-card{margin:0;border:1px solid #dfd9cf;border-radius:10px;overflow:hidden;background:#faf9f6;display:flex;flex-direction:column;break-inside:avoid;page-break-inside:avoid}
+.storyboard-frame-media{position:relative;width:100%;aspect-ratio:3/2;background:#f1eee8;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.storyboard-frame-media img{width:100%;height:100%;object-fit:cover;display:block}
+.storyboard-frame-placeholder{font-size:12px;color:#8a847b;padding:12px;text-align:center}
+.storyboard-frame-badge{position:absolute;top:6px;left:6px;background:rgba(24,24,27,0.82);color:#fff;font:700 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:999px;letter-spacing:.04em;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.storyboard-frame-cap{padding:7px 10px;border-top:1px solid #ece7df;background:#fff;display:flex;flex-direction:column;gap:2px}
+.storyboard-frame-cap b{font-size:12.5px;color:#1b1d1f;line-height:1.3}
+.storyboard-frame-cap span{font-size:11.5px;color:#5a5550;line-height:1.35}
 @page{size:A4 landscape;margin:0}
 @page persona-sheet{size:841mm 594mm;margin:0}
 @media print{
@@ -232,6 +241,7 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
   #card4 h1{font-size:18mm}
   #card4 footer{font-size:5mm}
   .clean-grid{width:min(100%,135mm)}
+  .storyboard-frames-grid{width:min(100%,220mm);gap:3mm}
 }
 `;
 
@@ -445,7 +455,32 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
         '/assets/samples/proto-facility.jpg',
         '/assets/samples/proto-storyboard.jpg',
       ];
-      if (typeIdx === 2) {
+      const sbFrames: Array<{
+        index: number;
+        title: string;
+        desc: string;
+        dataUrl?: string;
+        englishPrompt?: string;
+        elapsedMs?: number;
+      }> = Array.isArray((st as any).storyboardFrames) ? (st as any).storyboardFrames : [];
+
+      if (sbFrames.length > 0) {
+        const grid = doc.createElement('div');
+        grid.className = 'storyboard-frames-grid';
+        sbFrames.forEach((frame, idx) => {
+          const frameNum = String((typeof frame.index === 'number' ? frame.index : idx) + 1).padStart(2, '0');
+          const titleText = frame.title?.trim() || `${t('场景', 'Frame')} ${frameNum}`;
+          const descText = frame.desc?.trim() || '';
+          const fig = doc.createElement('figure');
+          fig.className = 'storyboard-frame-card';
+          const mediaHtml = frame.dataUrl
+            ? `<img src="${escapeHtml(frame.dataUrl)}" alt="${escapeHtml(titleText)}" />`
+            : `<div class="storyboard-frame-placeholder">${t('分镜场景待生成', 'Storyboard scene pending')}</div>`;
+          fig.innerHTML = `<div class="storyboard-frame-media"><span class="storyboard-frame-badge">${frameNum}</span>${mediaHtml}</div><figcaption class="storyboard-frame-cap"><b>${escapeHtml(titleText)}</b><span>${escapeHtml(descText)}</span></figcaption>`;
+          grid.append(fig);
+        });
+        gallery.append(grid);
+      } else if (typeIdx === 2) {
         const defaultPanels = isEn()
           ? [
               { title: '01 · Scene Opens', desc: 'Task is about to start' },

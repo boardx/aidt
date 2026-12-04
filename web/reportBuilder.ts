@@ -46,9 +46,14 @@ export function computeReportStats(ws: Workshop) {
   const confirmedSteps = ws.steps.filter((s) => s.confirmed).length;
   const savedCards = ws.artifacts.saved.filter(Boolean).length;
   const gallery = ws.steps[4]?.prototypeGallery || [];
+  const sbFrames = Array.isArray((ws.steps[4] as any)?.storyboardFrames)
+    ? ((ws.steps[4] as any).storyboardFrames as Array<{ dataUrl?: string }>)
+    : [];
+  const sbFrameImageCount = sbFrames.filter((f) => Boolean(f?.dataUrl)).length;
   const boardPhotos = collectAllBoardPhotos(ws);
   const imageCount =
     gallery.length +
+    sbFrameImageCount +
     (ws.steps[1]?.discoveryPhoto ? 1 : 0) +
     (ws.steps[4]?.customPrototypeImage && !gallery.length ? 1 : 0) +
     boardPhotos.length;
@@ -334,6 +339,79 @@ export const REPORT_PDF_CSS = `
   .rep-gallery-item img { width: 100%; height: 112px; object-fit: cover; display: block; }
   .rep-gallery-item figcaption { padding: 7px 9px; font-size: 8.2pt; color: #52504b; line-height: 1.5; }
 
+  /* Sequential Illustrated Storyboard Frames */
+  .rep-sb-section { margin: 16px 0 20px; }
+  .rep-sb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.4pt;
+    font-weight: 700;
+    color: #18181b;
+    margin: 0 0 10px;
+  }
+  .rep-sb-head span { font-size: 8.4pt; font-weight: 500; color: #64615b; }
+  .rep-sb-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .rep-sb-card {
+    margin: 0;
+    border: 1px solid #e5e2dc;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .rep-sb-media {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    background: #f4f2ed;
+    overflow: hidden;
+  }
+  .rep-sb-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rep-sb-empty {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8.5pt;
+    color: #7a756e;
+  }
+  .rep-sb-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    background: rgba(24, 24, 27, 0.86);
+    color: #ffffff;
+    font-size: 8.2pt;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+  }
+  .rep-sb-body {
+    padding: 10px 12px;
+    border-top: 1px solid #ebe8e1;
+  }
+  .rep-sb-body strong {
+    display: block;
+    font-size: 9.4pt;
+    color: #18181b;
+    margin-bottom: 4px;
+    line-height: 1.4;
+  }
+  .rep-sb-body p {
+    margin: 0;
+    font-size: 8.7pt;
+    color: #52504b;
+    line-height: 1.55;
+  }
+
   /* 4-Quadrant Feedback Grid */
   .rep-fg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0 18px; }
   .rep-fg { border-radius: 12px; padding: 14px 16px; border: 1px solid #e5e2dc; page-break-inside: avoid; }
@@ -407,8 +485,17 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
   const voteEntries = Object.entries(votesObj).sort((a, b) => b[1] - a[1]);
   const winnerIdea = fieldVal(ws, 3, '一句话点子') || s4?.ideas?.seed || voteEntries[0]?.[0] || '';
 
-  // Step 05 featured prototype image
+  // Step 05 featured prototype image & sequential storyboard frames
   const gallery = s5?.prototypeGallery || [];
+  const storyboardFrames: Array<{
+    index: number;
+    title: string;
+    desc: string;
+    dataUrl?: string;
+    englishPrompt?: string;
+    elapsedMs?: number;
+  }> = Array.isArray((s5 as any)?.storyboardFrames) ? (s5 as any).storyboardFrames : [];
+  const hasIllustratedStoryboard = storyboardFrames.length > 0 && storyboardFrames.some((f) => Boolean(f?.dataUrl));
   const selectedVer =
     gallery.find((v) => v.id === s5?.selectedPrototypeId) || (gallery.length ? gallery[gallery.length - 1] : null);
   const heroProtoImg = selectedVer?.dataUrl || s5?.customPrototypeImage || '';
@@ -641,16 +728,46 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
             : ''
         }
         ${
-          s5?.storyboardPanels?.length
-            ? `<div class="rep-grid-3">
-                ${s5.storyboardPanels
-                  .slice(0, 9)
-                  .map(
-                    (p, idx) => `<div class="rep-card"><strong>${idx + 1}. ${esc(p.title)}</strong><p>${esc(p.desc)}</p></div>`
-                  )
-                  .join('')}
+          hasIllustratedStoryboard
+            ? `<div class="rep-sb-section">
+                <div class="rep-sb-head">
+                  <div>${t('分镜故事板逐格原型', 'Sequential Storyboard Frames')}</div>
+                  <span>${t(`共 ${storyboardFrames.length} 格独立场景图`, `${storyboardFrames.length} dedicated scene frames`)}</span>
+                </div>
+                <div class="rep-sb-grid">
+                  ${storyboardFrames
+                    .map((frame, idx) => {
+                      const badge = String((typeof frame.index === 'number' ? frame.index : idx) + 1).padStart(2, '0');
+                      const title = frame.title?.trim() || `${t('场景', 'Frame')} ${badge}`;
+                      const desc = frame.desc?.trim() || '—';
+                      return `<figure class="rep-sb-card">
+                        <div class="rep-sb-media">
+                          <span class="rep-sb-badge">${badge}</span>
+                          ${
+                            frame.dataUrl
+                              ? `<img src="${frame.dataUrl}" alt="${esc(title)}" />`
+                              : `<div class="rep-sb-empty">${t('分镜图待生成', 'Scene pending')}</div>`
+                          }
+                        </div>
+                        <figcaption class="rep-sb-body">
+                          <strong>${esc(title)}</strong>
+                          <p>${esc(desc)}</p>
+                        </figcaption>
+                      </figure>`;
+                    })
+                    .join('')}
+                </div>
               </div>`
-            : ''
+            : s5?.storyboardPanels?.length
+              ? `<div class="rep-grid-3">
+                  ${s5.storyboardPanels
+                    .slice(0, 9)
+                    .map(
+                      (p, idx) => `<div class="rep-card"><strong>${idx + 1}. ${esc(p.title)}</strong><p>${esc(p.desc)}</p></div>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
         }
         ${renderPhotosGrid(s5?.boardPhotos || [], t('第05步白板', 'Step 05 Board'))}
       </section>

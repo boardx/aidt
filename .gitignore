@@ -5,3 +5,7 @@ output/
 runtime/
 rust-server/target/
 .DS_Store
+
+third_party/
+ollama-runtime/
+stt-runtime/

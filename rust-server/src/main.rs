@@ -1,3 +1,4 @@
+mod forma;
 mod image;
 mod models;
 mod ollama;
@@ -105,6 +106,30 @@ async fn api_voice_tts(
         Ok(Err(e)) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+async fn api_voice_stt(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let audio_b64 = body
+        .get("audioBase64")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if audio_b64.is_empty() {
+        return json_err(StatusCode::BAD_REQUEST, "缺少音频数据");
+    }
+    match voice::transcribe_local_audio(&state.store.root_dir, audio_b64).await {
+        Ok(text) => Json(json!({ "ok": true, "text": text })).into_response(),
+        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn api_forma_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let mut status = forma::check_forma_engine(&state.store.root_dir);
+    status["templates"] = forma::sand3d_prototype_templates();
+    Json(status)
 }
 
 async fn api_image_status(Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
@@ -604,6 +629,335 @@ async fn api_step4_generate_image(
     }
 }
 
+fn default_storyboard_frames(ws: &Value) -> Vec<Value> {
+    let idea = ws
+        .pointer("/steps/3/fields/一句话点子")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let usage = ws
+        .pointer("/steps/3/fields/使用过程")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let purpose = ws
+        .pointer("/steps/4/fields/原型用途")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let pain = ws
+        .pointer("/steps/1/fields/发现")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    let solution_label = if !idea.is_empty() {
+        idea
+    } else if !purpose.is_empty() {
+        purpose
+    } else {
+        "新设计方案"
+    };
+    vec![
+        json!({
+            "index": 0,
+            "title": "01 · 痛点场景",
+            "desc": if !pain.is_empty() { format!("用户在日常情境中遇到痛点：{pain}") } else { format!("用户在原有流程中遇到困扰，急需更省心的体验") }
+        }),
+        json!({
+            "index": 1,
+            "title": "02 · 首次接触",
+            "desc": format!("用户在关键时刻发现并打开「{solution_label}」，界面/引导一目了然")
+        }),
+        json!({
+            "index": 2,
+            "title": "03 · 核心体验",
+            "desc": if !usage.is_empty() { format!("用户顺畅完成核心操作：{usage}") } else { format!("用户通过「{solution_label}」一键完成关键步骤，问题快速化解") }
+        }),
+        json!({
+            "index": 3,
+            "title": "04 · 满意成果",
+            "desc": format!("用户轻松达成目标、露出满意笑容，愿意持续使用并推荐给同伴")
+        }),
+    ]
+}
+
+async fn api_step4_generate_storyboard_frame(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(mut ws) = state.store.load_workshop(&id) else {
+        return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
+    };
+    let frame_index = body.get("frameIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(4).clamp(1, 9) as usize;
+    let style = body
+        .get("style")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()))
+        .unwrap_or("storyboard")
+        .to_string();
+    let iteration_note = body
+        .get("iterationNote")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let img_port = body.get("imagePort").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
+    let sd_obj = body.get("sdParams");
+    let steps = sd_obj
+        .and_then(|p| p.get("steps"))
+        .or_else(|| body.get("steps"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(6);
+    let guidance_scale = sd_obj
+        .and_then(|p| p.get("guidanceScale"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(2.0);
+    let width = sd_obj.and_then(|p| p.get("width")).and_then(|v| v.as_i64());
+    let height = sd_obj.and_then(|p| p.get("height")).and_then(|v| v.as_i64());
+    let seed = sd_obj.and_then(|p| p.get("seed")).and_then(|v| v.as_i64());
+    let prompt_prefix = sd_obj
+        .and_then(|p| p.get("promptPrefix"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let negative_prompt = sd_obj
+        .and_then(|p| p.get("negativePrompt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let sd_params = image::SdParams {
+        steps,
+        guidance_scale,
+        width,
+        height,
+        seed,
+        prompt_prefix,
+        negative_prompt,
+    };
+    let (model, port) = extract_engine(&body, &ws);
+    let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
+
+    // Ensure storyboardFrames exists
+    if ws["steps"][4]
+        .get("storyboardFrames")
+        .and_then(|v| v.as_array())
+        .map(|a| a.is_empty())
+        .unwrap_or(true)
+    {
+        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws));
+    }
+
+    let existing_title = ws
+        .pointer(&format!("/steps/4/storyboardFrames/{frame_index}/title"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let existing_desc = ws
+        .pointer(&format!("/steps/4/storyboardFrames/{frame_index}/desc"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let frame_title = body
+        .get("frameTitle")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if !existing_title.is_empty() {
+                existing_title
+            } else {
+                format!("第 {} 步", frame_index + 1)
+            }
+        });
+    let frame_desc = body
+        .get("frameDesc")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(existing_desc);
+
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    match image::generate_storyboard_frame_image(
+        img_port,
+        frame_index,
+        total_frames,
+        &frame_title,
+        &frame_desc,
+        &idea,
+        &purpose,
+        &style,
+        &iteration_note,
+        &sd_params,
+        &model,
+        port,
+    )
+    .await
+    {
+        Ok(frame) => {
+            if let Some(arr) = ws["steps"][4]["storyboardFrames"].as_array_mut() {
+                while arr.len() <= frame_index {
+                    let i = arr.len();
+                    arr.push(json!({ "index": i, "title": format!("第 {} 步", i + 1), "desc": "" }));
+                }
+                arr[frame_index] = frame.clone();
+            }
+            ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+            ws["steps"][4]["prototypeStyle"] = json!(style);
+            ws["steps"][4]["prototypeImage"] = json!(2);
+            ws["steps"][4]["storyApproved"] = json!(true);
+            if ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !idea.is_empty() {
+                ws["steps"][4]["fields"]["原型用途"] = json!(format!("用逐格分镜故事板验证「{idea}」的完整用户旅程"));
+            }
+            if ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {total_frames} 步 · 每步独立 SD 1.5 + LCM 单场景渲染）"));
+            }
+            ws["steps"][4]["canConfirm"] = json!(true);
+            let _ = state.store.save_workshop(&mut ws);
+            Json(json!({ "workshop": ws, "frame": frame })).into_response()
+        }
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn api_step4_generate_3d(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(mut ws) = state.store.load_workshop(&id) else {
+        return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
+    };
+    let template_id = body
+        .get("templateId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let custom_script = body
+        .get("customScript")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let iteration_note = body
+        .get("iterationNote")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let (model, port) = extract_engine(&body, &ws);
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let out_dir = state.store.data_dir.join(&id).join("3d");
+    match forma::generate_3d_prototype(
+        &state.store.root_dir,
+        &out_dir,
+        &idea,
+        &purpose,
+        &desc,
+        &iteration_note,
+        custom_script,
+        template_id,
+        &model,
+        port,
+    )
+    .await
+    {
+        Ok(res) => {
+            let preview = res.get("previewDataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let script = res.get("script").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let glb_file = res.get("glbFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let stl_file = res.get("stlFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let elapsed = res.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0);
+            let repaired = res.get("repaired").and_then(|v| v.as_bool()).unwrap_or(false);
+            let used_tpl = res.get("templateId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+            if ws["steps"][4].get("forma3dGallery").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][4]["forma3dGallery"] = json!([]);
+            }
+            let next_ver = ws["steps"][4]["forma3dGallery"]
+                .as_array()
+                .map(|a| a.len() + 1)
+                .unwrap_or(1);
+            let ver_id = uuid::Uuid::new_v4().to_string();
+            let entry = json!({
+                "id": ver_id,
+                "version": next_ver,
+                "templateId": used_tpl,
+                "note": iteration_note,
+                "script": script,
+                "previewDataUrl": preview,
+                "glbFile": glb_file,
+                "stlFile": stl_file,
+                "elapsedMs": elapsed,
+                "repaired": repaired,
+                "createdAt": chrono::Utc::now().to_rfc3339()
+            });
+            if let Some(arr) = ws["steps"][4]["forma3dGallery"].as_array_mut() {
+                arr.push(entry.clone());
+            }
+            ws["steps"][4]["prototypeScenario"] = json!("3d-forma");
+            ws["steps"][4]["selectedForma3dId"] = json!(ver_id);
+            ws["steps"][4]["customPrototypeImage"] = json!(preview);
+            ws["steps"][4]["prototypeImage"] = json!(1);
+            ws["steps"][4]["canConfirm"] = json!(true);
+            if ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !idea.is_empty() {
+                ws["steps"][4]["fields"]["原型用途"] = json!(format!("用 3D 实体模型验证「{idea}」的造型结构与人机尺度"));
+            }
+            if ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                ws["steps"][4]["fields"]["展示图说明"] = json!(format!("Forma + Sand3D 参数化 3D 原型 V{next_ver}（含四视图渲染、GLB 交互模型与 STL 3D 打印文件）"));
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": if !iteration_note.is_empty() { format!("🧊 3D 原型 V{next_ver}：{iteration_note}") } else { format!("🧊 生成 3D 实体原型 V{next_ver}（Forma + Sand3D）") },
+                    "reply": format!("已由内置 Forma 引擎生成 3D 实体原型 V{next_ver}（耗时 {elapsed} ms，零显卡），右侧原型板（5-1）已更新四视图！支持下载 .STL 直接 3D 打印或 .GLB 展示。"),
+                    "aiPowered": true,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+            let _ = state.store.save_workshop(&mut ws);
+            Json(json!({ "workshop": ws, "model": entry })).into_response()
+        }
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn api_step4_get_3d_asset(
+    State(state): State<Arc<AppState>>,
+    AxumPath((id, filename)): AxumPath<(String, String)>,
+) -> Response {
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return json_err(StatusCode::BAD_REQUEST, "无效的文件名");
+    }
+    let path = state.store.data_dir.join(&id).join("3d").join(&filename);
+    let Ok(bytes) = fs::read(&path) else {
+        return json_err(StatusCode::NOT_FOUND, "未找到该 3D 文件");
+    };
+    let mime = if filename.ends_with(".glb") {
+        "model/gltf-binary"
+    } else if filename.ends_with(".stl") {
+        "model/stl"
+    } else if filename.ends_with(".png") {
+        "image/png"
+    } else {
+        "application/octet-stream"
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        headers.insert(header::CONTENT_DISPOSITION, disp);
+    }
+    (StatusCode::OK, headers, bytes).into_response()
+}
+
 async fn api_step_action(
     State(state): State<Arc<AppState>>,
     AxumPath((id, idx)): AxumPath<(String, usize)>,
@@ -810,9 +1164,48 @@ async fn api_step_action(
         ("set_prototype_config", 4) => {
             if let Some(sc) = body.get("scenario").and_then(|v| v.as_str()) {
                 ws["steps"][4]["prototypeScenario"] = json!(sc);
+                if sc == "storyboard" {
+                    let is_empty = ws["steps"][4]
+                        .get("storyboardFrames")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.is_empty())
+                        .unwrap_or(true);
+                    if is_empty {
+                        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws));
+                    }
+                }
             }
             if let Some(st_val) = body.get("style").and_then(|v| v.as_str()) {
                 ws["steps"][4]["prototypeStyle"] = json!(st_val);
+            }
+        }
+        ("update_storyboard_frames", 4) => {
+            if let Some(frames) = body.get("frames").and_then(|v| v.as_array()) {
+                ws["steps"][4]["storyboardFrames"] = json!(frames);
+            }
+        }
+        ("select_forma_version", 4) => {
+            let ver_id = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("");
+            let found = ws["steps"][4]
+                .get("forma3dGallery")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|it| it.get("id").and_then(|v| v.as_str()) == Some(ver_id)))
+                .cloned();
+            if let Some(item) = found {
+                let preview = item.get("previewDataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let ver_num = item.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+                ws["steps"][4]["customPrototypeImage"] = json!(preview);
+                ws["steps"][4]["selectedForma3dId"] = json!(ver_id);
+                ws["steps"][4]["prototypeImage"] = json!(1);
+                ws["steps"][4]["canConfirm"] = json!(true);
+                if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("选定 3D 实体原型 V{ver_num} 到右侧产物板"),
+                        "reply": format!("已将 3D 原型 V{ver_num} 四视图锁定至原型说明卡（5-1）！"),
+                        "aiPowered": false,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
             }
         }
         ("select_prototype_version", 4) => {
@@ -1430,6 +1823,8 @@ async fn main() {
         .route("/api/voice/status", get(api_voice_status))
         .route("/api/voice/start", post(api_voice_start))
         .route("/api/voice/tts", post(api_voice_tts))
+        .route("/api/voice/stt", post(api_voice_stt))
+        .route("/api/forma/status", get(api_forma_status))
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))
         .route("/api/models/catalog", get(api_models_catalog))
@@ -1444,6 +1839,9 @@ async fn main() {
         .route("/api/workshops/:id/steps/:idx/action", post(api_step_action))
         .route("/api/workshops/:id/steps/:idx/voice-duplex", post(api_step_voice_duplex))
         .route("/api/workshops/:id/steps/4/generate-image", post(api_step4_generate_image))
+        .route("/api/workshops/:id/steps/4/generate-storyboard-frame", post(api_step4_generate_storyboard_frame))
+        .route("/api/workshops/:id/steps/4/generate-3d", post(api_step4_generate_3d))
+        .route("/api/workshops/:id/steps/4/3d/:filename", get(api_step4_get_3d_asset))
         .route("/api/workshops/:id/artifacts/:card_idx", put(api_put_artifact))
         .route("/api/workshops/:id/report/fact", post(api_report_fact))
         .route("/api/workshops/:id/report/generate", post(api_report_generate))

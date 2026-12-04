@@ -6,6 +6,8 @@ export interface VoiceStatus {
   port: number;
   model: string;
   duplex: boolean;
+  sttReady?: boolean;
+  kokoroReady?: boolean;
   message: string;
 }
 
@@ -230,61 +232,70 @@ export class FacilitatorVoiceController {
     this.callbacks.onState(this.active ? 'listening' : 'idle');
   }
 
-  async start(useMiniCpmDuplex: boolean) {
+  private startNativeSpeechBridge() {
+    this.active = true;
+    this.usingNativeSpeech = true;
+    this.callbacks.onState('listening');
+    (window as any).__aidtNativeSpeechEvent = (ev: {
+      type: string;
+      level?: number;
+      text?: string;
+      message?: string;
+    }) => {
+      if (!this.active || !this.usingNativeSpeech) return;
+      if (ev.type === 'level' && typeof ev.level === 'number') {
+        this.callbacks.onLevel(ev.level);
+      } else if (ev.type === 'interim' && typeof ev.text === 'string') {
+        if (!this.processing && !this.speaking) {
+          this.callbacks.onInterimTranscript?.(ev.text);
+        }
+      } else if (ev.type === 'final' && typeof ev.text === 'string') {
+        const transcript = ev.text.trim();
+        this.callbacks.onInterimTranscript?.('');
+        if (transcript && !this.processing && this.callbacks.onTranscriptTurn) {
+          this.stopSpeaking();
+          this.processing = true;
+          this.syncNativeMute();
+          this.callbacks.onState('thinking');
+          void this.callbacks
+            .onTranscriptTurn(transcript)
+            .catch((err) => this.callbacks.onError((err as Error).message))
+            .finally(() => {
+              this.processing = false;
+              this.syncNativeMute();
+              if (this.active && !this.speaking) this.callbacks.onState('listening');
+            });
+        }
+      } else if (ev.type === 'error') {
+        const msg =
+          ev.message ||
+          t(
+            '原生语音识别启动失败，请检查系统麦克风与语音识别权限。',
+            'Native speech recognition failed to start. Please check microphone and speech recognition permissions.'
+          );
+        this.stop();
+        this.callbacks.onError(msg);
+      }
+    };
+    this.postNativeSpeech({ action: 'start', locale: getSpeechLocale() });
+    this.syncNativeMute();
+  }
+
+  async start(useLocalAudioPipeline: boolean) {
     if (this.active) return;
 
-    // Inside macOS AIDT.app (WKWebView), Web Speech API is unavailable; use native Apple SFSpeechRecognizer bridge!
-    if (!useMiniCpmDuplex && this.hasNativeSpeechBridge()) {
-      this.active = true;
-      this.usingNativeSpeech = true;
-      this.callbacks.onState('listening');
-      (window as any).__aidtNativeSpeechEvent = (ev: {
-        type: string;
-        level?: number;
-        text?: string;
-        message?: string;
-      }) => {
-        if (!this.active || !this.usingNativeSpeech) return;
-        if (ev.type === 'level' && typeof ev.level === 'number') {
-          this.callbacks.onLevel(ev.level);
-        } else if (ev.type === 'interim' && typeof ev.text === 'string') {
-          if (!this.processing && !this.speaking) {
-            this.callbacks.onInterimTranscript?.(ev.text);
-          }
-        } else if (ev.type === 'final' && typeof ev.text === 'string') {
-          const transcript = ev.text.trim();
-          this.callbacks.onInterimTranscript?.('');
-          if (transcript && !this.processing && this.callbacks.onTranscriptTurn) {
-            this.stopSpeaking();
-            this.processing = true;
-            this.syncNativeMute();
-            this.callbacks.onState('thinking');
-            void this.callbacks
-              .onTranscriptTurn(transcript)
-              .catch((err) => this.callbacks.onError((err as Error).message))
-              .finally(() => {
-                this.processing = false;
-                this.syncNativeMute();
-                if (this.active && !this.speaking) this.callbacks.onState('listening');
-              });
-          }
-        } else if (ev.type === 'error') {
-          const msg =
-            ev.message ||
-            t(
-              '原生语音识别启动失败，请检查系统麦克风与语音识别权限。',
-              'Native speech recognition failed to start. Please check microphone and speech recognition permissions.'
-            );
-          this.stop();
-          this.callbacks.onError(msg);
-        }
-      };
-      this.postNativeSpeech({ action: 'start', locale: getSpeechLocale() });
-      this.syncNativeMute();
+    // Inside macOS AIDT.app (WKWebView), Web Speech API is unavailable; use native Apple SFSpeechRecognizer bridge
+    // when not using the local offline audio pipeline (SenseVoice / MiniCPM-o), or when getUserMedia is unavailable.
+    if (!useLocalAudioPipeline && this.hasNativeSpeechBridge()) {
+      this.startNativeSpeechBridge();
       return;
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
+      if (this.hasNativeSpeechBridge()) {
+        this.startNativeSpeechBridge();
+        return;
+      }
       this.callbacks.onError(
         t('当前浏览器不支持麦克风权限，请继续使用文字输入。', 'This browser does not support microphone access. Please continue using text input.')
       );
@@ -306,6 +317,7 @@ export class FacilitatorVoiceController {
       const mute = this.ctx.createGain();
       mute.gain.value = 0;
 
+      let preRoll: Float32Array[] = [];
       let chunks: Float32Array[] = [];
       let heardSpeech = false;
       let silenceFrames = 0;
@@ -334,17 +346,21 @@ export class FacilitatorVoiceController {
           return;
         }
 
-        if (!useMiniCpmDuplex || this.processing) return;
+        if (!useLocalAudioPipeline || this.processing) return;
 
-        if (rms > 0.018) {
+        if (rms > 0.016) {
+          if (!heardSpeech && preRoll.length > 0) {
+            chunks.push(...preRoll);
+            preRoll = [];
+          }
           heardSpeech = true;
           silenceFrames = 0;
           chunks.push(new Float32Array(block));
         } else if (heardSpeech) {
           chunks.push(new Float32Array(block));
           silenceFrames++;
-          // ~1.3s of silence ends a natural student turn
-          if (silenceFrames >= Math.ceil((1.3 * sampleRate) / 4096)) {
+          // ~1.0s of silence ends a natural student turn
+          if (silenceFrames >= Math.ceil((1.0 * sampleRate) / 4096)) {
             const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
             const merged = new Float32Array(totalLen);
             let offset = 0;
@@ -353,10 +369,11 @@ export class FacilitatorVoiceController {
               offset += c.length;
             }
             chunks = [];
+            preRoll = [];
             heardSpeech = false;
             silenceFrames = 0;
 
-            if (totalLen > sampleRate * 0.4 && this.callbacks.onAudioTurn) {
+            if (totalLen > sampleRate * 0.35 && this.callbacks.onAudioTurn) {
               const wav = encodeWav16k(merged, sampleRate);
               const b64 = bytesToBase64(wav);
               this.processing = true;
@@ -370,6 +387,10 @@ export class FacilitatorVoiceController {
                 });
             }
           }
+        } else {
+          // Keep a short ~170ms pre-roll buffer so the onset of speech is not clipped
+          preRoll.push(new Float32Array(block));
+          if (preRoll.length > 2) preRoll.shift();
         }
       };
 
@@ -377,8 +398,8 @@ export class FacilitatorVoiceController {
       this.processor.connect(mute);
       mute.connect(this.ctx.destination);
 
-      // In fallback mode (when MiniCPM-o 4.5 server isn't running yet), use Web SpeechRecognition for live Chinese STT
-      if (!useMiniCpmDuplex) {
+      // In fallback mode (when neither local SenseVoice nor MiniCPM-o is active), use Web SpeechRecognition
+      if (!useLocalAudioPipeline) {
         const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SR) {
           this.stop();
@@ -454,6 +475,11 @@ export class FacilitatorVoiceController {
       }
     } catch (err) {
       this.stop();
+      const errName = (err as { name?: string })?.name || '';
+      if (this.hasNativeSpeechBridge() && errName !== 'NotAllowedError' && errName !== 'PermissionDeniedError') {
+        this.startNativeSpeechBridge();
+        return;
+      }
       this.callbacks.onError((err as Error).message || t('无法开启麦克风', 'Unable to access microphone'));
     }
   }

@@ -129,19 +129,19 @@ pub const CATALOG: &[CatalogItem] = &[
         estimated_bytes: 4_294_967_296,
         recommended: false,
     },
-    // Local voice & image models (HTTP Range resumable)
+    // Local voice & 3D & image engines
     CatalogItem {
-        id: "minicpm-o-4.5-4bit",
-        name: "MiniCPM-o 4.5 (4-bit 量化版)",
+        id: "sensevoice-small-int8",
+        name: "SenseVoice-Small INT8 (内置中英双语实时语音)",
         category: "voice",
-        category_label: "实时全双工语音模型",
-        provider: "hf-repo",
+        category_label: "实时全双工离线语音",
+        provider: "bundled",
         ollama_model: "",
-        repo: "openbmb/MiniCPM-o-4_5-gguf",
-        local_subdir: "minicpm-o-4.5-4bit",
-        description: "端到端全双工实时语音 · 约 5.5 GB · 需 8GB+ 显存或 Apple Silicon 16GB+",
-        size_label: "约 5.5 GB",
-        estimated_bytes: 5_905_580_032,
+        repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        local_subdir: "sensevoice-small-int8",
+        description: "已随安装包默认内置 · 100% 离线中英双语实时识别与打断 · 纯 CPU 毫秒级响应，无需下载",
+        size_label: "已内置 · 约 165 MB",
+        estimated_bytes: 173_015_040,
         recommended: true,
     },
     CatalogItem {
@@ -156,6 +156,20 @@ pub const CATALOG: &[CatalogItem] = &[
         description: "已随 AIDT.app 内置的高品质开源神经中文语音（音色 zf_001 · Apache 2.0）",
         size_label: "约 200 MB",
         estimated_bytes: 209_715_200,
+        recommended: true,
+    },
+    CatalogItem {
+        id: "forma-3d-engine",
+        name: "Forma + Sand3D (内置 3D 实体建模引擎)",
+        category: "image",
+        category_label: "本地 3D 实体建模引擎",
+        provider: "bundled",
+        ollama_model: "",
+        repo: "wrong-nebula/forma",
+        local_subdir: "forma-3d",
+        description: "已随安装包默认内置 · 1.7 MB 纯 Rust 零显卡 3D 建模（内置 8 款 Sand3D 参数化模板 · 支持 GLB 与 3D 打印 STL 导出）",
+        size_label: "已内置 · 1.7 MB",
+        estimated_bytes: 1_781_760,
         recommended: true,
     },
     CatalogItem {
@@ -395,6 +409,8 @@ impl ModelManager {
             .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
         let kokoro_bundled = voice::find_kokoro_runtime(root_dir).is_some();
+        let sensevoice_bundled = voice::find_sensevoice_runtime(root_dir).is_some();
+        let forma_bundled = crate::forma::find_forma_binary(root_dir).is_some();
         let hw = detect_hardware_recommendation();
         let hw_rec_id = hw
             .get("recommendedModelId")
@@ -434,7 +450,21 @@ impl ModelManager {
                         downloaded = total;
                     }
                 } else if item.provider == "bundled" {
-                    if is_windows && !kokoro_bundled {
+                    if item.id == "sensevoice-small-int8" {
+                        installed = sensevoice_bundled;
+                        if installed {
+                            status = "completed".to_string();
+                            downloaded = total;
+                            local_path = "内置 SenseVoice-Small INT8 运行时".to_string();
+                        }
+                    } else if item.id == "forma-3d-engine" {
+                        installed = forma_bundled;
+                        if installed {
+                            status = "completed".to_string();
+                            downloaded = total;
+                            local_path = "内置 Forma 0.4.4 + Sand3D 模板库".to_string();
+                        }
+                    } else if is_windows && !kokoro_bundled {
                         installed = true;
                         status = "completed".to_string();
                         downloaded = total;

@@ -62,6 +62,20 @@ if [ -d "$speech_src" ]; then
   cp -R "$speech_src" "$app/Contents/Resources/speech-output"
 fi
 
+stt_src="${AIDT_STT_RUNTIME:-$root/third_party/stt-runtime-macos}"
+if [ -f "$stt_src/sherpa-onnx-offline" ] && [ -f "$stt_src/sensevoice/model.int8.onnx" ]; then
+  echo "    内置离线中英双语实时语音引擎 SenseVoice-Small INT8..."
+  cp -R "$stt_src" "$app/Contents/Resources/stt-runtime"
+  chmod +x "$app/Contents/Resources/stt-runtime/sherpa-onnx-offline"
+fi
+
+forma_src="${AIDT_FORMA_BIN:-$root/third_party/forma-macos/forma}"
+if [ -f "$forma_src" ]; then
+  echo "    内置纯 Rust 3D 建模引擎 Forma (v0.4.4)..."
+  cp "$forma_src" "$app/Contents/Resources/runtime/forma"
+  chmod +x "$app/Contents/Resources/runtime/forma"
+fi
+
 ollama_res="${AIDT_OLLAMA_RESOURCES:-/Applications/Ollama.app/Contents/Resources}"
 if [ -f "$ollama_res/ollama" ]; then
   echo "    内置免安装 Ollama 本地推理引擎 (arm64)..."
@@ -106,6 +120,12 @@ if [ -d "$app/Contents/Resources/speech-output" ]; then
 fi
 if [ -d "$app/Contents/Resources/ollama-runtime" ]; then
   find "$app/Contents/Resources/ollama-runtime" -type f \( -name "*.dylib" -o -name "*.so" -o -name "ollama" \) -exec codesign --force --sign - {} \;
+fi
+if [ -d "$app/Contents/Resources/stt-runtime" ]; then
+  find "$app/Contents/Resources/stt-runtime" -type f \( -name "*.dylib" -o -name "sherpa-onnx-offline" \) -exec codesign --force --sign - {} \;
+fi
+if [ -f "$app/Contents/Resources/runtime/forma" ]; then
+  codesign --force --sign - "$app/Contents/Resources/runtime/forma"
 fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

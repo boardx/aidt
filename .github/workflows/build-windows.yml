@@ -67,6 +67,55 @@ jobs:
           $totalMb = [math]::Round(((Get-ChildItem -Recurse -File "ollama-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
           Write-Host "Bundled Windows ollama-runtime size (uncompressed): $totalMb MB"
 
+      - name: Bundle offline SenseVoice-Small INT8 bilingual STT runtime (zero download)
+        shell: pwsh
+        run: |
+          $sherpaUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-win-x64-shared-MT-MinSizeRel-no-tts.tar.bz2"
+          $modelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"
+          $sherpaArc = "$env:RUNNER_TEMP\sherpa-win.tar.bz2"
+          $modelArc = "$env:RUNNER_TEMP\sensevoice-int8.tar.bz2"
+
+          curl.exe -fL --retry 3 -o $sherpaArc $sherpaUrl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fL --retry 3 -o $modelArc $modelUrl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (Test-Path "stt-runtime") { Remove-Item -Recurse -Force "stt-runtime" }
+          New-Item -ItemType Directory -Force -Path "stt-runtime\sensevoice" | Out-Null
+
+          $tmpSherpa = "$env:RUNNER_TEMP\sherpa-extract"
+          New-Item -ItemType Directory -Force -Path $tmpSherpa | Out-Null
+          tar -xjf $sherpaArc -C $tmpSherpa
+          $binFile = Get-ChildItem -Recurse -Path $tmpSherpa -Filter "sherpa-onnx-offline.exe" | Select-Object -First 1
+          if (-not $binFile) { throw "sherpa-onnx-offline.exe not found" }
+          Copy-Item $binFile.FullName "stt-runtime\sherpa-onnx-offline.exe"
+          Get-ChildItem -Recurse -Path $tmpSherpa -Filter "*.dll" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "stt-runtime\$($_.Name)" -Force
+          }
+
+          $tmpModel = "$env:RUNNER_TEMP\sensevoice-extract"
+          New-Item -ItemType Directory -Force -Path $tmpModel | Out-Null
+          tar -xjf $modelArc -C $tmpModel
+          $onnxFile = Get-ChildItem -Recurse -Path $tmpModel -Filter "model.int8.onnx" | Select-Object -First 1
+          $tokFile = Get-ChildItem -Recurse -Path $tmpModel -Filter "tokens.txt" | Select-Object -First 1
+          if (-not $onnxFile -or -not $tokFile) { throw "SenseVoice model files not found" }
+          Copy-Item $onnxFile.FullName "stt-runtime\sensevoice\model.int8.onnx"
+          Copy-Item $tokFile.FullName "stt-runtime\sensevoice\tokens.txt"
+
+          $sttMb = [math]::Round(((Get-ChildItem -Recurse -File "stt-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+          Write-Host "Bundled Windows stt-runtime size (uncompressed): $sttMb MB"
+
+      - name: Build & bundle Forma 3D engine (v0.4.4, ~1.5 MB pure Rust)
+        shell: pwsh
+        run: |
+          if (Test-Path "forma-runtime") { Remove-Item -Recurse -Force "forma-runtime" }
+          New-Item -ItemType Directory -Force -Path "forma-runtime" | Out-Null
+          git clone --depth 1 --branch v0.4.4 https://github.com/wrong-nebula/forma.git "$env:RUNNER_TEMP\forma-src"
+          cargo build --manifest-path "$env:RUNNER_TEMP\forma-src\Cargo.toml" --bin forma --profile static-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\forma-src\target\static-release\forma.exe" "forma-runtime\forma.exe"
+          & ".\forma-runtime\forma.exe" --version
+
       - name: Build Windows installer with Inno Setup
         shell: pwsh
         run: |
@@ -88,12 +137,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.1.3-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.0-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.1.3-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.0-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -101,24 +150,24 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.1.3-x64.exe
-            output/aidt-windows/AIDT-Setup-2.1.3-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.0-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.0-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.1.3
+      - name: Attach installer to GitHub Release v2.2.0
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.1.3-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.1.3-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.0-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.0-x64.exe.sha256"
           )
-          gh release view v2.1.3 *> $null
+          gh release view v2.2.0 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.1.3 @files --clobber
+            gh release upload v2.2.0 @files --clobber
           } else {
-            gh release create v2.1.3 @files --title "AIDT 七步工作坊 v2.1.3" --notes "AIDT 七步工作坊 v2.1.3：macOS 内置完整 Apple Silicon MLX Metal v3/v4 运行时，开箱直下全部 Qwen3.5 / MLX 模型。"
+            gh release create v2.2.0 @files --title "AIDT 七步工作坊 v2.2.0" --notes "AIDT 七步工作坊 v2.2.0：内置免下载 SenseVoice-Small 中英离线实时语音、内置 Forma+Sand3D 零显卡 3D 实体建模（支持 GLB/STL 3D打印）、第 05 步 Storyboard 逐格独立高清出图。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

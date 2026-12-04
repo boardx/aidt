@@ -1,5 +1,5 @@
 #define MyAppName "AIDT 七步工作坊"
-#define MyAppVersion "2.1.3"
+#define MyAppVersion "2.2.0"
 #define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
 #define MyAppExeName "AIDT.vbs"
 
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\AIDT
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\output\aidt-windows
-OutputBaseFilename=AIDT-Setup-2.1.3-x64
+OutputBaseFilename=AIDT-Setup-2.2.0-x64
 SetupIconFile=..\public\assets\logo-icon.ico
 UninstallDisplayIcon={app}\public\assets\logo-icon.ico
 Compression=lzma2/ultra64
@@ -37,7 +37,9 @@ Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubd
 Source: "..\voice\*"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\image-engine\*"; DestDir: "{app}\image-engine"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "..\forma-runtime\forma.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\ollama-runtime\*"; DestDir: "{app}\ollama-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
+Source: "..\stt-runtime\*"; DestDir: "{app}\stt-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace skipifsourcedoesntexist
 Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
 

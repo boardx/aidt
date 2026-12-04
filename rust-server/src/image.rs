@@ -219,7 +219,7 @@ pub async fn generate_prototype_image(
 ) -> Result<Value, String> {
     let _ = prototype_type;
     let scenario_subject = match scenario {
-        "storyboard" => "4-panel 2x2 grid user journey storyboard comic panels on bright white page, sequential scenes showing user pain point, discovering the solution, using the product happily, positive outcome",
+        "storyboard" => "single continuous widescreen user journey storyboard scene, friendly character experiencing a key moment with the solution in bright natural daylight, clear expressive posture and environment",
         "app" => "mobile app screens showing cards, map pin, profile avatars, action buttons",
         "web" => "web dashboard interface with sidebar navigation, clean data cards, matching list, colorful status tags",
         "service" => "welcoming community service space with interactive kiosk, wayfinding board, people collaborating",
@@ -231,8 +231,8 @@ pub async fn generate_prototype_image(
 
     let (style_prefix, style_negative, width, height) = match style {
         "wireframe" => (
-            "flat 2D top-down UX wireframe sketch on bright white paper, crisp black fineliner ink drawing, neat UI layout boxes, clean icons, subtle warm highlighter accents, bright even daylight",
-            "dark background, black background, 3d render, monitor, laptop, desk, hand, mouse, gloomy, vignette, blurry, messy, photo, watermark",
+            "detailed architectural UX wireframe blueprint illustration, bold crisp dark ink UI layout cards and icons, vibrant warm coral and cobalt highlighter accents, clear focal interface diagram, high contrast, crisp clean details",
+            "blank paper, empty page, monochrome gray, washed out, dark background, black background, 3d render, monitor, laptop, desk, hand, mouse, gloomy, vignette, blurry, messy, photo, watermark",
             768,
             512,
         ),
@@ -249,16 +249,16 @@ pub async fn generate_prototype_image(
             512,
         ),
         "storyboard" => (
-            "clean 2x2 storyboard panels on bright white page, warm modern editorial animation illustration, friendly characters using the product in bright daylight, vibrant clean colors, crisp ink outlines",
-            "dark, gloomy, horror, text, letters, speech bubbles, subtitles, blurry, deformed, watermark",
-            768,
-            768,
+            "vibrant Studio Ghibli and Pixar concept art illustration, warm golden lighting, crisp clean details, rich colors, expressive character, clear focal point, masterpiece, high detail",
+            "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, comic strip, borders, frames, blank paper, empty page, monochrome gray, washed out, blurry, low contrast, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face",
+            640,
+            448,
         ),
         "illustration" => (
-            "bright modern editorial concept illustration, Notion and Airbnb illustration style, warm sunlit pastel palette, friendly diverse people collaborating, clean white background, crisp flat vector and gouache texture",
-            "dark background, black background, 3d render, gloomy, moody, blurry, distorted faces, watermark, text",
-            768,
-            512,
+            "vibrant modern editorial concept art illustration, Studio Ghibli and Pixar inspired art style, warm golden sunlit palette, friendly expressive characters collaborating, rich detailed environment, crisp clean details, clear focal point, masterpiece, high detail",
+            "blank paper, empty page, monochrome gray, washed out, dark background, black background, 3d render, gloomy, moody, blurry, low contrast, distorted faces, extra limbs, watermark, text",
+            640,
+            448,
         ),
         "photorealistic" => (
             "bright natural daylight documentary lifestyle photography, airy sunlit modern campus or community space, smiling people naturally interacting together, clean Fujifilm colors, sharp focus, high brightness",
@@ -298,10 +298,16 @@ pub async fn generate_prototype_image(
     };
 
     let prefix_clean = sd_params.prompt_prefix.trim();
-    let english_prompt = if prefix_clean.is_empty() {
-        format!("{style_prefix}, {scenario_subject}, {subject_tags}")
+    let subject_first = matches!(style, "storyboard" | "illustration" | "wireframe") || scenario == "storyboard";
+    let base_prompt = if subject_first {
+        format!("{subject_tags}, {scenario_subject}, {style_prefix}")
     } else {
-        format!("{prefix_clean}, {style_prefix}, {scenario_subject}, {subject_tags}")
+        format!("{style_prefix}, {scenario_subject}, {subject_tags}")
+    };
+    let english_prompt = if prefix_clean.is_empty() {
+        base_prompt
+    } else {
+        format!("{prefix_clean}, {base_prompt}")
     };
 
     let neg_extra = sd_params.negative_prompt.trim();
@@ -350,6 +356,142 @@ pub async fn generate_prototype_image(
         .and_then(|v| v.as_str())
         .unwrap_or("image/png");
     Ok(json!({
+        "dataUrl": format!("data:{mime};base64,{b64}"),
+        "englishPrompt": english_prompt,
+        "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),
+        "model": body.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
+        "params": {
+            "width": eff_width,
+            "height": eff_height,
+            "steps": eff_steps,
+            "guidanceScale": eff_guidance,
+            "seed": eff_seed
+        }
+    }))
+}
+
+#[allow(dead_code)]
+pub async fn generate_storyboard_frame_image(
+    port: u16,
+    frame_index: usize,
+    total_frames: usize,
+    frame_title: &str,
+    frame_desc: &str,
+    idea: &str,
+    purpose: &str,
+    style: &str,
+    iteration_note: &str,
+    sd_params: &SdParams,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> Result<Value, String> {
+    let total = total_frames.max(1);
+    let step_num = frame_index + 1;
+
+    let camera_shot = match frame_index {
+        0 => "wide establishing shot of a single user facing the problem in an expressive everyday environment",
+        1 => "medium shot of the user noticing and discovering the helpful new solution",
+        2 => "close-up over-the-shoulder shot focusing on the user actively using the key feature",
+        _ => "warm medium shot of the user smiling happily with a positive outcome",
+    };
+
+    let style_suffix = match style {
+        "wireframe" => "bold architectural ink storyboard concept sketch, crisp dark ink lines, vibrant coral and cobalt marker highlights, warm studio lighting, expressive character, clear focal point, high contrast, high detail",
+        "modern-ui" => "vibrant modern product story concept art, sleek glowing light-mode interface in action, expressive character, warm golden daylight, rich indigo and coral accents, crisp clean details, clear focal point, masterpiece, high detail",
+        "industrial" => "vibrant daylight lifestyle product concept art, sleek tactile minimalist hardware device in natural use, warm sunlit interior, crisp clean details, rich colors, clear focal point, masterpiece, high detail",
+        "photorealistic" => "cinematic natural daylight documentary lifestyle photograph, warm golden sunlight, expressive person naturally using the solution, rich Fujifilm colors, crisp sharp focus, clear focal point, high detail",
+        _ => "vibrant Studio Ghibli and Pixar concept art illustration, warm golden lighting, crisp clean details, rich colors, expressive character, clear focal point, masterpiece, high detail",
+    };
+
+    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, comic strip, borders, frames, blank paper, empty page, monochrome gray, washed out, blurry, low contrast, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face";
+
+    let fallback_scene = match frame_index {
+        0 => "a person in a sunlit everyday setting encountering a relatable challenge, expressive worried posture, clear focal action",
+        1 => "a person discovering a helpful new solution, curious hopeful expression, clear focal object in warm light",
+        2 => "hands and character smoothly interacting with the key feature of the new solution, intuitive clear focal detail",
+        _ => "a smiling person enjoying the positive outcome and relief in a warm sunlit space, uplifting atmosphere",
+    };
+
+    let subject_tags = if !ollama_model.trim().is_empty() {
+        let user_msg = format!(
+            "Extract ONLY 10 to 16 concise English visual elements (comma-separated concrete subject, character action, setting, facial expression; NO grid, NO panels, NO comic borders, NO white paper/background, NO text/speech bubbles, NO style words, NO Chinese, NO explanations) for THIS SINGLE storyboard scene (Frame {step_num} of {total}):\nFrame title: {frame_title}\nFrame description: {frame_desc}\nOverall idea: {idea}\nPrototype purpose: {purpose}\nUser tweak: {iteration_note}"
+        );
+        ollama::generate_text(
+            ollama_model,
+            ollama_port,
+            "Output ONLY comma-separated English visual elements for ONE single focal scene (10-16 concise visual phrases, max 24 words). Concrete subject and action first. No sentences, no quotes, no markdown, no panel/grid/paper words.",
+            &user_msg,
+            None,
+            0.25,
+            72,
+        )
+        .await
+        .ok()
+        .map(|s| s.trim().trim_matches('"').replace('\n', ", "))
+        .filter(|s| !s.is_empty() && s.len() < 260)
+        .unwrap_or_else(|| fallback_scene.to_string())
+    } else {
+        fallback_scene.to_string()
+    };
+
+    // Subject-First Prompt Ordering for SD 1.5 + LCM Dreamshaper v7:
+    // concrete scene subject & action -> camera shot -> rich lighting & Dreamshaper-friendly art style
+    let prefix_clean = sd_params.prompt_prefix.trim();
+    let english_prompt = if prefix_clean.is_empty() {
+        format!("{subject_tags}, {camera_shot}, {style_suffix}")
+    } else {
+        format!("{prefix_clean}, {subject_tags}, {camera_shot}, {style_suffix}")
+    };
+
+    let neg_extra = sd_params.negative_prompt.trim();
+    let negative_prompt = if neg_extra.is_empty() {
+        base_negative.to_string()
+    } else {
+        format!("{base_negative}, {neg_extra}")
+    };
+
+    let eff_width = clamp_dim(sd_params.width.unwrap_or(640));
+    let eff_height = clamp_dim(sd_params.height.unwrap_or(448));
+    let eff_steps = sd_params.steps.clamp(4, 12);
+    let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
+    let eff_seed = sd_params.seed.filter(|&s| s >= 0);
+
+    let mut payload = json!({
+        "prompt": english_prompt,
+        "negative_prompt": negative_prompt,
+        "width": eff_width,
+        "height": eff_height,
+        "steps": eff_steps,
+        "guidance_scale": eff_guidance
+    });
+    if let Some(seed) = eff_seed {
+        payload["seed"] = json!(seed);
+    }
+
+    let client = loopback_client(120);
+    let res = client
+        .post(format!("http://127.0.0.1:{port}/api/generate"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| format!("未检测到 127.0.0.1:{port} 上的 SD 1.5 + LCM 本地图片引擎，请先在右上角「本地引擎」或「模型管理」中启动。"))?;
+
+    if !res.status().is_success() {
+        return Err(format!("SD 1.5 + LCM 返回 HTTP {}", res.status()));
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    let b64 = body
+        .get("image_base64")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "图片引擎未返回图像数据".to_string())?;
+    let mime = body
+        .get("mime_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("image/png");
+    Ok(json!({
+        "index": frame_index,
+        "title": frame_title,
+        "desc": frame_desc,
         "dataUrl": format!("data:{mime};base64,{b64}"),
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),

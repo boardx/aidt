@@ -18,6 +18,14 @@ $BundledOllama = Join-Path $AppDir "ollama-runtime\ollama.exe"
 if (Test-Path $BundledOllama) {
     $env:AIDT_OLLAMA_BIN = $BundledOllama
 }
+$BundledStt = Join-Path $AppDir "stt-runtime"
+if (Test-Path $BundledStt) {
+    $env:AIDT_STT_RUNTIME = $BundledStt
+}
+$BundledForma = Join-Path $AppDir "runtime\forma.exe"
+if (Test-Path $BundledForma) {
+    $env:AIDT_FORMA_BIN = $BundledForma
+}
 
 foreach ($d in @($env:AIDT_DATA_DIR, $env:AIDT_OUTPUT_DIR, $env:AIDT_MODELS_DIR)) {
     if (-not (Test-Path $d)) {

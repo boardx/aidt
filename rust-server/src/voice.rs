@@ -43,7 +43,216 @@ pub fn find_kokoro_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+pub fn find_sensevoice_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(env_dir) = std::env::var("AIDT_STT_RUNTIME") {
+        if !env_dir.trim().is_empty() {
+            dirs.push(PathBuf::from(env_dir));
+        }
+    }
+    dirs.push(root_dir.join("stt-runtime"));
+    if let Some(p) = root_dir.parent() {
+        dirs.push(p.join("stt-runtime"));
+    }
+    dirs.push(root_dir.join("third_party").join("stt-runtime-macos"));
+
+    #[cfg(target_os = "windows")]
+    let bin_name = "sherpa-onnx-offline.exe";
+    #[cfg(not(target_os = "windows"))]
+    let bin_name = "sherpa-onnx-offline";
+
+    for d in dirs {
+        let bin = if d.join(bin_name).is_file() {
+            d.join(bin_name)
+        } else if d.join("bin").join(bin_name).is_file() {
+            d.join("bin").join(bin_name)
+        } else {
+            continue;
+        };
+
+        let sv_model = d.join("sensevoice").join("model.int8.onnx");
+        let sv_tokens = d.join("sensevoice").join("tokens.txt");
+        if sv_model.is_file() && sv_tokens.is_file() {
+            return Some((bin, sv_model, sv_tokens));
+        }
+
+        let flat_model = d.join("model.int8.onnx");
+        let flat_tokens = d.join("tokens.txt");
+        if flat_model.is_file() && flat_tokens.is_file() {
+            return Some((bin, flat_model, flat_tokens));
+        }
+    }
+    None
+}
+
+fn strip_sensevoice_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("<|") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 2..].find("|>") {
+            rest = &rest[start + 2 + end + 2..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+fn parse_sherpa_output(combined: &str, wav_path: &Path) -> String {
+    // sherpa-onnx-offline v2 prints a JSON object containing `"text": "..."` to stdout.
+    for line in combined.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(txt) = val.get("text").and_then(|v| v.as_str()) {
+                    return strip_sensevoice_tags(txt);
+                }
+            }
+        }
+    }
+
+    // Fallback for older CLI formats: locate the line containing the wav path and take the next non-empty line.
+    let wav_str = wav_path.to_string_lossy();
+    let wav_name = wav_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut after_wav = false;
+    for line in combined.lines() {
+        let trimmed = line.trim();
+        if !after_wav {
+            if trimmed.contains(wav_str.as_ref()) || (!wav_name.is_empty() && trimmed.contains(&wav_name)) {
+                after_wav = true;
+            }
+            continue;
+        }
+        if trimmed.is_empty()
+            || trimmed.starts_with("----")
+            || trimmed.starts_with("num threads:")
+            || trimmed.starts_with("decoding method:")
+            || trimmed.starts_with("Elapsed seconds:")
+            || trimmed.starts_with("Real time factor")
+        {
+            continue;
+        }
+        if trimmed.starts_with('{') {
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(txt) = val.get("text").and_then(|v| v.as_str()) {
+                    return strip_sensevoice_tags(txt);
+                }
+            }
+        }
+        return strip_sensevoice_tags(trimmed);
+    }
+    String::new()
+}
+
+pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<String, String> {
+    let (bin_path, model_path, tokens_path) = find_sensevoice_runtime(root_dir)
+        .ok_or_else(|| "未检测到内置 SenseVoice 离线语音运行时".to_string())?;
+
+    let payload = audio_b64
+        .trim()
+        .split_once(";base64,")
+        .map(|(_, b64)| b64)
+        .unwrap_or_else(|| audio_b64.trim());
+    let wav_bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|e| format!("音频 Base64 解码失败：{e}"))?;
+    if wav_bytes.len() <= 44 {
+        return Ok(String::new());
+    }
+
+    let tmp_wav = std::env::temp_dir().join(format!("aidt-stt-{}.wav", Uuid::new_v4().simple()));
+    fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+
+    let wav_for_task = tmp_wav.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let bin_dir = bin_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let mut cmd = Command::new(&bin_path);
+        cmd.arg(format!("--sense-voice-model={}", model_path.display()))
+            .arg(format!("--tokens={}", tokens_path.display()))
+            .arg("--sense-voice-use-itn=true")
+            .arg("--num-threads=4")
+            .arg(&wav_for_task)
+            .current_dir(&bin_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(target_os = "macos")]
+        {
+            let lib_dir = bin_dir.join("lib");
+            let dyld = if lib_dir.is_dir() {
+                format!("{}:{}", bin_dir.display(), lib_dir.display())
+            } else {
+                bin_dir.display().to_string()
+            };
+            cmd.env("DYLD_LIBRARY_PATH", dyld);
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let lib_dir = bin_dir.join("lib");
+            let ld = if lib_dir.is_dir() {
+                format!("{}:{}", bin_dir.display(), lib_dir.display())
+            } else {
+                bin_dir.display().to_string()
+            };
+            cmd.env("LD_LIBRARY_PATH", ld);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("启动 SenseVoice 离线识别失败：{e}"))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            let err_tail = stderr
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ");
+            return Err(format!(
+                "SenseVoice 离线识别返回错误 ({}): {}",
+                output.status, err_tail
+            ));
+        }
+
+        let combined = format!("{stdout}\n{stderr}");
+        Ok(parse_sherpa_output(&combined, &wav_for_task))
+    })
+    .await
+    .map_err(|e| format!("SenseVoice 识别任务异常：{e}"))?;
+
+    let _ = fs::remove_file(&tmp_wav);
+    res
+}
+
 pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
+    let stt_ready = find_sensevoice_runtime(root_dir).is_some();
+    let kokoro_ready = find_kokoro_runtime(root_dir).is_some();
+
     let client = loopback_client(3);
     if let Ok(res) = client.get(format!("http://127.0.0.1:{port}/health")).send().await {
         if res.status().is_success() {
@@ -58,14 +267,27 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
                     "port": port,
                     "model": model,
                     "duplex": true,
-                    "kokoroReady": find_kokoro_runtime(root_dir).is_some(),
+                    "sttReady": stt_ready,
+                    "kokoroReady": kokoro_ready,
                     "message": format!("全双工语音就绪 · {model}")
                 });
             }
         }
     }
 
-    let kokoro_ready = find_kokoro_runtime(root_dir).is_some();
+    if stt_ready {
+        return json!({
+            "ok": true,
+            "mode": "sensevoice-local",
+            "port": port,
+            "model": "SenseVoice-Small INT8 (内置中英离线实时语音)",
+            "duplex": true,
+            "sttReady": true,
+            "kokoroReady": kokoro_ready,
+            "message": "内置中英离线实时语音已就绪 · SenseVoice-Small INT8"
+        });
+    }
+
     #[cfg(target_os = "windows")]
     let has_native_tts = true;
     #[cfg(not(target_os = "windows"))]
@@ -76,6 +298,7 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
         "port": port,
         "model": if kokoro_ready { "Kokoro v1.1-zh (开源神经中文语音 · 音色 zf_001)" } else { MODEL_LABEL },
         "duplex": false,
+        "sttReady": stt_ready,
         "kokoroReady": kokoro_ready,
         "message": if kokoro_ready {
             format!("开源神经语音 Kokoro v1.1-zh 已就绪（MiniCPM-o 4.5 全双工端口 {port} 未启动）")

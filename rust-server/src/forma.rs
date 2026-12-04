@@ -1,0 +1,661 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+struct FormaTemplate {
+    id: &'static str,
+    name: &'static str,
+    name_en: &'static str,
+    category: &'static str,
+    description: &'static str,
+    keywords: &'static [&'static str],
+    script: &'static str,
+}
+
+const SAND3D_TEMPLATES: &[FormaTemplate] = &[
+    FormaTemplate {
+        id: "smart-campus-kiosk",
+        name: "智慧校园交互终端",
+        name_en: "Smart Campus Kiosk",
+        category: "空间与公共设施",
+        description: "落地式校园导览与自助服务信息亭，含防滑底座、立柱、斜切屏幕机身与置物托盘。",
+        keywords: &["kiosk", "终端", "导览", "校园", "信息亭", "自助", "站台", "屏幕"],
+        script: r#"units("mm")
+base = box(520, 420, 60, z0=0)
+  | bevel(vertical, 24, segs=3)
+  | mat("matte_slate", color=(0.20, 0.24, 0.30), metallic=0.2, roughness=0.65)
+pedestal = box(240, 180, 960, z0=50)
+  | bevel(vertical, 20, segs=3)
+  | mat("warm_sand", color=(0.86, 0.84, 0.78), metallic=0.1, roughness=0.55)
+screen = box(400, 18, 520, at=(0, -82, 1185))
+  | mat("display_glass", color=(0.08, 0.14, 0.22), metallic=0.15, roughness=0.12)
+tray = box(360, 180, 26, at=(0, -140, 840))
+  | bevel(vertical, 12, segs=2)
+  | mat("brushed_alu", color=(0.74, 0.78, 0.82), metallic=0.85, roughness=0.28)
+housing = box(460, 110, 620, at=(0, -30, 1180))
+  | bevel(vertical, 18, segs=3)
+  | mat("anodized_teal", color=(0.14, 0.48, 0.54), metallic=0.45, roughness=0.35)"#,
+    },
+    FormaTemplate {
+        id: "ergonomic-desk-lamp",
+        name: "人体工学护眼台灯",
+        name_en: "Ergonomic Desk Lamp",
+        category: "消费硬件",
+        description: "桌面阅读与学习照明原型，包含配重底座、黄铜调光旋钮、弯折悬臂与柔光灯罩。",
+        keywords: &["lamp", "light", "台灯", "灯", "照明", "阅读", "护眼"],
+        script: r#"units("mm")
+base = cyl(85, 22, segs=40, z0=0)
+  | mat("matte_charcoal", color=(0.18, 0.20, 0.24), metallic=0.25, roughness=0.60)
+dial = cyl(18, 10, segs=28, at=(0, -45, 25))
+  | mat("warm_brass", color=(0.82, 0.66, 0.30), metallic=0.88, roughness=0.25)
+stem = cyl(10, 320, segs=24, at=(0, 35, 175))
+  | mat("brushed_alu", color=(0.76, 0.79, 0.83), metallic=0.85, roughness=0.28)
+arm = tube([(0, 35, 325), (0, 20, 395), (0, -65, 425), (0, -135, 415)], r=9)
+  | mat("brushed_alu", color=(0.76, 0.79, 0.83), metallic=0.85, roughness=0.28)
+diffuser = cyl(56, 8, segs=36, at=(0, -145, 348))
+  | mat("warm_led", color=(0.98, 0.92, 0.76), metallic=0.0, roughness=0.20)
+shade = cone(28, 62, 72, segs=36, at=(0, -145, 382))
+  | mat("sage_ceramic", color=(0.42, 0.56, 0.48), metallic=0.10, roughness=0.45)"#,
+    },
+    FormaTemplate {
+        id: "modular-smart-speaker",
+        name: "模块化智能音箱中枢",
+        name_en: "Modular Smart Speaker Hub",
+        category: "智能家居",
+        description: "圆柱织物声学腔体搭配环形语音状态光圈与顶部物理静音键的家庭中枢设备。",
+        keywords: &["speaker", "hub", "audio", "音箱", "语音", "助手", "中枢", "家居"],
+        script: r#"units("mm")
+foot = cyl(64, 14, segs=40, z0=0)
+  | mat("silicone_dark", color=(0.14, 0.15, 0.18), metallic=0.0, roughness=0.85)
+ring = torus(66, 6, segs=40)
+  | move(0, 0, 177)
+  | mat("led_cyan", color=(0.20, 0.78, 0.88), metallic=0.2, roughness=0.20)
+top_cap = cyl(68, 12, segs=48, z0=172)
+  | mat("matte_ivory", color=(0.90, 0.89, 0.85), metallic=0.1, roughness=0.45)
+button = cyl(14, 5, segs=28, z0=183)
+  | mat("brushed_brass", color=(0.82, 0.66, 0.30), metallic=0.85, roughness=0.25)
+body = cyl(72, 165, segs=48, z0=12)
+  | mat("woven_fabric", color=(0.30, 0.35, 0.42), metallic=0.05, roughness=0.82)"#,
+    },
+    FormaTemplate {
+        id: "wearable-health-band",
+        name: "可穿戴健康手环",
+        name_en: "Wearable Health Band",
+        category: "可穿戴设备",
+        description: "轻量化运动与健康监测腕带，包含亲肤环形表带、倒角钛金属表壳、玻璃屏幕与侧边表冠。",
+        keywords: &["watch", "band", "wearable", "wrist", "手环", "手表", "穿戴", "健康", "监测"],
+        script: r#"units("mm")
+strap = pipe(32, 27, 22, segs=48, axis=y, at=(0, 0, 32))
+  | mat("sport_silicone", color=(0.16, 0.22, 0.28), metallic=0.0, roughness=0.78)
+glass = box(28, 38, 3, at=(0, 0, 70))
+  | bevel(vertical, 5, segs=2)
+  | mat("oled_glass", color=(0.06, 0.10, 0.16), metallic=0.15, roughness=0.08)
+crown = cyl(3.5, 5, segs=24, axis=x, at=(18, 4, 64))
+  | mat("accent_coral", color=(0.88, 0.34, 0.26), metallic=0.5, roughness=0.30)
+case_body = box(34, 44, 11, at=(0, 0, 64))
+  | bevel(vertical, 7, segs=3)
+  | mat("titanium_silver", color=(0.74, 0.77, 0.82), metallic=0.90, roughness=0.24)"#,
+    },
+    FormaTemplate {
+        id: "smart-mug",
+        name: "智能温控保温杯",
+        name_en: "Smart Thermal Mug",
+        category: "日用产品",
+        description: "带人体工学弧形手柄、底部无线温控充电杯垫与前置温度指示灯的陶瓷感智能杯。",
+        keywords: &["mug", "cup", "bottle", "杯", "水杯", "保温", "咖啡", "饮水"],
+        script: r#"units("mm")
+coaster = cyl(52, 10, segs=40, z0=-10)
+  | mat("matte_slate", color=(0.20, 0.23, 0.27), metallic=0.35, roughness=0.50)
+status_led = box(14, 4, 3, at=(0, -44, 18))
+  | mat("warm_amber", color=(0.95, 0.62, 0.18), metallic=0.1, roughness=0.20)
+_body = cyl(44, 108, segs=40, z0=0) | shell(6, open_top=true)
+_handle = arc_tube(center=(42, 0, 56), rx=24, rz=28, start=-85, end=85, r=6)
+mug = _body | add(_handle)
+  | mat("terracotta_ceramic", color=(0.74, 0.38, 0.26), metallic=0.05, roughness=0.62)"#,
+    },
+    FormaTemplate {
+        id: "campus-rest-bench",
+        name: "校园模块化休憩座椅",
+        name_en: "Campus Rest Bench Pod",
+        category: "空间与公共设施",
+        description: "结合混凝土基座、温润原木座面靠背与太阳能遮阳顶棚的户外公共休憩微空间。",
+        keywords: &["bench", "chair", "seat", "pod", "椅", "凳", "休息", "休憩", "座椅", "亭"],
+        script: r#"units("mm")
+leg_l = box(90, 520, 420, at=(-660, 0, 210))
+  | bevel(vertical, 16, segs=2)
+  | mat("concrete_grey", color=(0.56, 0.58, 0.60), metallic=0.05, roughness=0.85)
+leg_r = box(90, 520, 420, at=(660, 0, 210))
+  | bevel(vertical, 16, segs=2)
+  | mat("concrete_grey", color=(0.56, 0.58, 0.60), metallic=0.05, roughness=0.85)
+backrest = box(1480, 46, 320, at=(0, 240, 690))
+  | bevel(vertical, 16, segs=2)
+  | mat("warm_oak", color=(0.68, 0.50, 0.32), metallic=0.0, roughness=0.68)
+canopy = box(1640, 740, 36, at=(0, 120, 1180))
+  | bevel(vertical, 24, segs=3)
+  | mat("solar_teal", color=(0.16, 0.44, 0.52), metallic=0.40, roughness=0.35)
+pillar_l = cyl(24, 760, segs=20, at=(-660, 220, 810))
+  | mat("powder_steel", color=(0.24, 0.27, 0.32), metallic=0.75, roughness=0.35)
+pillar_r = cyl(24, 760, segs=20, at=(660, 220, 810))
+  | mat("powder_steel", color=(0.24, 0.27, 0.32), metallic=0.75, roughness=0.35)
+seat = box(1560, 560, 56, at=(0, 0, 445))
+  | bevel(vertical, 24, segs=3)
+  | mat("warm_oak", color=(0.68, 0.50, 0.32), metallic=0.0, roughness=0.68)"#,
+    },
+    FormaTemplate {
+        id: "portable-iot-sensor",
+        name: "便携式环境传感盒",
+        name_en: "Portable IoT Sensor Box",
+        category: "物联网硬件",
+        description: "含散热进气格栅、顶置 OLED 显示窗、球形环境光探头与通信天线的紧凑型传感终端。",
+        keywords: &["sensor", "iot", "box", "enclosure", "传感", "监测", "盒", "外壳", "硬件", "设备"],
+        script: r#"units("mm")
+display = box(54, 34, 3, at=(-10, 0, 33))
+  | bevel(vertical, 3, segs=2)
+  | mat("oled_screen", color=(0.07, 0.12, 0.18), metallic=0.1, roughness=0.10)
+sensor_dome = sphere(10, segs=24)
+  | move(30, 0, 32)
+  | mat("frosted_lens", color=(0.92, 0.94, 0.96), metallic=0.05, roughness=0.25)
+antenna = cyl(3.5, 48, segs=18, at=(34, 22, 52))
+  | mat("matte_black", color=(0.15, 0.16, 0.18), metallic=0.2, roughness=0.65)
+_vent = box(4, 24, 16)
+enclosure = box(96, 68, 32, z0=0)
+  | bevel(vertical, 10, segs=3)
+  | cut(_vent, at=[(-18, -34, 16), (-6, -34, 16), (6, -34, 16), (18, -34, 16)])
+  | mat("anodized_teal", color=(0.16, 0.54, 0.58), metallic=0.60, roughness=0.34)"#,
+    },
+    FormaTemplate {
+        id: "minimalist-device-dock",
+        name: "极简手机平板支架",
+        name_en: "Minimalist Phone & Tablet Dock",
+        category: "桌面配件",
+        description: "胡桃木理线底座搭配倾斜阳极氧化铝背板与防滑毛毡贴片的桌面设备支架。",
+        keywords: &["dock", "stand", "phone", "tablet", "支架", "底座", "手机", "平板", "桌面"],
+        script: r#"units("mm")
+backplate = box(128, 12, 118, at=(0, 14, 78))
+  | bevel(vertical, 8, segs=2)
+  | rot(-16, 0, 0)
+  | mat("brushed_alu", color=(0.78, 0.81, 0.85), metallic=0.88, roughness=0.26)
+pad = box(116, 4, 96, at=(0, 7, 76))
+  | rot(-16, 0, 0)
+  | mat("soft_felt", color=(0.28, 0.30, 0.34), metallic=0.0, roughness=0.90)
+_slot = box(140, 16, 20, at=(0, -14, 24))
+_cable = cyl(7, 40, segs=20, axis=y, at=(0, 26, 12))
+dock = box(160, 96, 28, z0=0)
+  | bevel(vertical, 14, segs=3)
+  | cut(_slot)
+  | cut(_cable)
+  | mat("warm_walnut", color=(0.48, 0.34, 0.22), metallic=0.05, roughness=0.60)"#,
+    },
+];
+
+const FORMA_DSL_CHEAT_SHEET: &str = r#"You are a parametric 3D CAD engineer writing Forma-Pipe (Forma v0.4.4) DSL.
+Output ONLY raw valid Forma-Pipe code — NO markdown fences, NO explanations, NO comments.
+
+Forma-Pipe v0.4.4 Rules (Z-up, watertight solids):
+- Start with: units("mm")
+- Assignment: part_name = primitive | op | op (multi-line `|` supported). Prefix temporary cutters/helpers with `_` (e.g. `_hole = cyl(...)`) so they stay hidden. Put the primary hero part LAST.
+- Common kwargs on primitives: at=(x,y,z), z0=Z (rests bottom at Z), rot=(rx,ry,rz).
+- Primitives:
+  - box(sx, sy, sz, at=, z0=)
+  - cyl(r, h, segs=32, axis=x|y|z, at=, z0=)  (axis is unquoted: axis=x, axis=y, axis=z)
+  - cone(r0, r1, h, segs=32, at=, z0=)
+  - pipe(r_out, r_in, h, segs=32, axis=x|y|z, at=, z0=)
+  - sphere(r, segs=24)
+  - torus(R, r, segs=32)
+  - arc_tube(center=(x,y,z), rx=, rz=, start=-85, end=85, r=6)
+  - tube([(x,y,z), ...], r=8)
+  - gear(teeth, module=2.0, h=8.0, bore=4)
+  - revolve([(r,z), ...], segs=32)
+  - extrude2d([(x,y), ...], z0=0, z1=10)
+- Operations:
+  - add(b, at=) | cut(b, at=) | intersect(b)  (make cutting shapes taller than target to avoid coplanar errors; overlap add() parts by 1-2mm)
+  - bevel(vertical, w, segs=3)  (valid edge selectors: vertical, top_rim, bottom_rim, outer_rim, sharp, all; apply bevel BEFORE shell)
+  - shell(t, open_top=true)
+  - move(x, y, z) | rot(rx, ry, rz) | scale(sx, sy, sz) | align_z0(z)
+  - mat("name", color=(r,g,b), metallic=0.2, roughness=0.5)  (r,g,b in 0.0..1.0)
+- Keep models clean: 3 to 7 well-proportioned named parts with distinct PBR materials."#;
+
+pub fn sand3d_prototype_templates() -> Value {
+    let items: Vec<Value> = SAND3D_TEMPLATES
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "name": t.name,
+                "nameEn": t.name_en,
+                "category": t.category,
+                "description": t.description,
+                "script": t.script,
+            })
+        })
+        .collect();
+    Value::Array(items)
+}
+
+fn find_template(id: &str) -> Option<&'static FormaTemplate> {
+    let needle = id.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    SAND3D_TEMPLATES.iter().find(|t| t.id == needle)
+}
+
+fn pick_fallback_template(idea: &str, description: &str) -> &'static FormaTemplate {
+    let haystack = format!("{} {}", idea, description).to_lowercase();
+    for tpl in SAND3D_TEMPLATES {
+        if tpl.keywords.iter().any(|kw| haystack.contains(kw)) {
+            return tpl;
+        }
+    }
+    &SAND3D_TEMPLATES[0]
+}
+
+fn forma_bin_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "forma.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "forma"
+    }
+}
+
+pub fn find_forma_binary(root_dir: &Path) -> Option<PathBuf> {
+    let bin_name = forma_bin_name();
+
+    if let Ok(env_bin) = std::env::var("AIDT_FORMA_BIN") {
+        let p = PathBuf::from(env_bin.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    let direct_runtime = root_dir.join("runtime").join(bin_name);
+    if direct_runtime.is_file() {
+        return Some(direct_runtime);
+    }
+
+    if let Some(parent) = root_dir.parent() {
+        let parent_runtime = parent.join("runtime").join(bin_name);
+        if parent_runtime.is_file() {
+            return Some(parent_runtime);
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let exe_runtime = exe_dir.join("runtime").join(bin_name);
+            if exe_runtime.is_file() {
+                return Some(exe_runtime);
+            }
+            if let Some(app_dir) = exe_dir.parent() {
+                let app_runtime = app_dir.join("runtime").join(bin_name);
+                if app_runtime.is_file() {
+                    return Some(app_runtime);
+                }
+            }
+        }
+    }
+
+    let dev_macos = root_dir.join("third_party").join("forma-macos").join("forma");
+    if dev_macos.is_file() {
+        return Some(dev_macos);
+    }
+    if let Some(parent) = root_dir.parent() {
+        let parent_dev_macos = parent.join("third_party").join("forma-macos").join("forma");
+        if parent_dev_macos.is_file() {
+            return Some(parent_dev_macos);
+        }
+    }
+
+    if let Some(path_os) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_os) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+fn build_forma_command(bin: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+pub fn check_forma_engine(root_dir: &Path) -> Value {
+    match find_forma_binary(root_dir) {
+        Some(bin) => {
+            let out = build_forma_command(&bin).arg("--version").output();
+            match out {
+                Ok(output) if output.status.success() => {
+                    let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    json!({
+                        "ok": true,
+                        "binary": bin.to_string_lossy(),
+                        "version": version,
+                        "message": format!("Forma 3D 引擎就绪（{version} · 零 GPU 纯 Rust 本地渲染）"),
+                    })
+                }
+                Ok(output) => {
+                    let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    json!({
+                        "ok": false,
+                        "binary": bin.to_string_lossy(),
+                        "version": "",
+                        "message": format!("Forma 3D 引擎检测失败：{err}"),
+                    })
+                }
+                Err(e) => json!({
+                    "ok": false,
+                    "binary": bin.to_string_lossy(),
+                    "version": "",
+                    "message": format!("无法启动 Forma 3D 引擎：{e}"),
+                }),
+            }
+        }
+        None => json!({
+            "ok": false,
+            "binary": "",
+            "version": "",
+            "message": "未检测到本地 Forma 3D 引擎（runtime/forma 或 third_party/forma-macos/forma）",
+        }),
+    }
+}
+
+fn clean_dsl_output(raw: &str) -> String {
+    let trimmed = raw.trim();
+    // Strip markdown code fences if the model wrapped the script
+    if let Some(start) = trimmed.find("```") {
+        let after_open = &trimmed[start + 3..];
+        let body_start = after_open.find('\n').map(|i| i + 1).unwrap_or(0);
+        let body = &after_open[body_start..];
+        if let Some(end) = body.find("```") {
+            return body[..end].trim().to_string();
+        }
+        return body.trim().to_string();
+    }
+    trimmed.to_string()
+}
+
+fn execute_forma_sync(
+    bin: &Path,
+    script: &str,
+    glb_path: &Path,
+    stl_path: &Path,
+    png_path: &Path,
+) -> Result<(), String> {
+    let tmp_script = std::env::temp_dir().join(format!("aidt_forma_{}.forma", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp_script, script).map_err(|e| format!("写入临时 Forma 脚本失败：{e}"))?;
+
+    // 1) Evaluate scene -> multi-part PBR .glb + 4-view CPU .png preview
+    let out_glb = build_forma_command(bin)
+        .args(["eval", "--no-strict", "--scene", "--out"])
+        .arg(glb_path)
+        .arg("--render")
+        .arg(png_path)
+        .args(["--size", "640", "--view", "quad"])
+        .arg(&tmp_script)
+        .output();
+
+    let glb_res = match out_glb {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            Err(format!("Forma GLB/PNG 导出失败（exit {:?}）：{detail}", o.status.code()))
+        }
+        Err(e) => Err(format!("执行 Forma CLI 失败：{e}")),
+    };
+
+    if let Err(err) = glb_res {
+        let _ = std::fs::remove_file(&tmp_script);
+        return Err(err);
+    }
+
+    // 2) Export primary solid to .stl (Forma v0.4.4 --scene only supports .glb/.blend, so omit --scene for .stl)
+    let out_stl = build_forma_command(bin)
+        .args(["eval", "--no-strict", "--out"])
+        .arg(stl_path)
+        .arg(&tmp_script)
+        .output();
+
+    let _ = std::fs::remove_file(&tmp_script);
+
+    match out_stl {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            return Err(format!("Forma STL 导出失败（exit {:?}）：{stderr}", o.status.code()));
+        }
+        Err(e) => return Err(format!("执行 Forma STL 导出失败：{e}")),
+    }
+
+    if !glb_path.is_file() || !png_path.is_file() || !stl_path.is_file() {
+        return Err("Forma 执行成功但未生成完整的 GLB/STL/PNG 输出文件".to_string());
+    }
+
+    Ok(())
+}
+
+async fn run_forma(
+    bin: PathBuf,
+    script: String,
+    glb_path: PathBuf,
+    stl_path: PathBuf,
+    png_path: PathBuf,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        execute_forma_sync(&bin, &script, &glb_path, &stl_path, &png_path)
+    })
+    .await
+    .map_err(|e| format!("Forma 后台线程异常：{e}"))?
+}
+
+pub async fn generate_3d_prototype(
+    root_dir: &Path,
+    out_dir: &Path,
+    idea: &str,
+    purpose: &str,
+    description: &str,
+    iteration_note: &str,
+    custom_script: Option<&str>,
+    template_id: Option<&str>,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> Result<Value, String> {
+    let started = Instant::now();
+    let forma_bin = find_forma_binary(root_dir)
+        .ok_or_else(|| "未检测到本地 Forma 3D 引擎二进制，请确认已打包 runtime/forma".to_string())?;
+
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("创建 3D 输出目录失败：{e}"))?;
+
+    let matched_template = template_id.and_then(find_template);
+    let fallback_template = matched_template.unwrap_or_else(|| pick_fallback_template(idea, description));
+
+    let mut used_ollama = false;
+    let mut repaired = false;
+    let mut used_fallback = false;
+    let mut dsl: String;
+
+    if let Some(custom) = custom_script.map(str::trim).filter(|s| !s.is_empty()) {
+        dsl = clean_dsl_output(custom);
+    } else if let Some(tpl) = matched_template {
+        if iteration_note.trim().is_empty() {
+            dsl = tpl.script.to_string();
+        } else if !ollama_model.trim().is_empty() {
+            let prompt = format!(
+                "Base Sand3D/Forma template ({name}):\n{base}\n\nProduct idea: {idea}\nPurpose: {purpose}\nDescription: {description}\nRequested iteration/modification: {iter}\n\nModify the base Forma-Pipe script to incorporate the requested changes while keeping it clean, watertight, and visually distinct. Output ONLY raw Forma-Pipe code.",
+                name = tpl.name_en,
+                base = tpl.script,
+                idea = idea.trim(),
+                purpose = purpose.trim(),
+                description = description.trim(),
+                iter = iteration_note.trim(),
+            );
+            match crate::ollama::generate_text(
+                ollama_model,
+                ollama_port,
+                FORMA_DSL_CHEAT_SHEET,
+                &prompt,
+                None,
+                0.25,
+                900,
+            )
+            .await
+            {
+                Ok(raw) if !clean_dsl_output(&raw).is_empty() => {
+                    dsl = clean_dsl_output(&raw);
+                    used_ollama = true;
+                }
+                _ => {
+                    dsl = tpl.script.to_string();
+                    used_fallback = true;
+                }
+            }
+        } else {
+            dsl = tpl.script.to_string();
+            used_fallback = true;
+        }
+    } else if !ollama_model.trim().is_empty() {
+        let prompt = format!(
+            "Design a clean, realistic 3D product/hardware/spatial prototype in Forma-Pipe DSL.\nProduct Idea: {idea}\nPrototype Purpose: {purpose}\nDesign Description: {description}\nIteration Note: {iter}\n\nReference example style:\n{example}\n\nOutput ONLY raw Forma-Pipe code (no markdown, no explanation).",
+            idea = idea.trim(),
+            purpose = purpose.trim(),
+            description = description.trim(),
+            iter = iteration_note.trim(),
+            example = fallback_template.script,
+        );
+        match crate::ollama::generate_text(
+            ollama_model,
+            ollama_port,
+            FORMA_DSL_CHEAT_SHEET,
+            &prompt,
+            None,
+            0.3,
+            900,
+        )
+        .await
+        {
+            Ok(raw) if !clean_dsl_output(&raw).is_empty() => {
+                dsl = clean_dsl_output(&raw);
+                used_ollama = true;
+            }
+            _ => {
+                dsl = fallback_template.script.to_string();
+                used_fallback = true;
+            }
+        }
+    } else {
+        dsl = fallback_template.script.to_string();
+        used_fallback = true;
+    }
+
+    let id_suffix = uuid::Uuid::new_v4().simple().to_string();
+    let short_id = &id_suffix[..12];
+    let glb_filename = format!("proto_{short_id}.glb");
+    let stl_filename = format!("proto_{short_id}.stl");
+    let png_filename = format!("proto_{short_id}.png");
+    let glb_path = out_dir.join(&glb_filename);
+    let stl_path = out_dir.join(&stl_filename);
+    let png_path = out_dir.join(&png_filename);
+
+    let first_run = run_forma(
+        forma_bin.clone(),
+        dsl.clone(),
+        glb_path.clone(),
+        stl_path.clone(),
+        png_path.clone(),
+    )
+    .await;
+
+    if let Err(first_err) = first_run {
+        if !used_ollama {
+            // User explicitly provided a custom script that failed to evaluate
+            return Err(first_err);
+        }
+
+        // 1 automatic self-repair retry passing exact Forma stderr back to Ollama
+        let repair_prompt = format!(
+            "The following Forma-Pipe v0.4.4 script failed with an error.\n\nBroken script:\n{dsl}\n\nExact Forma error:\n{first_err}\n\nFix the script so it evaluates cleanly in Forma v0.4.4. Output ONLY the corrected raw Forma-Pipe code."
+        );
+        let repaired_candidate = crate::ollama::generate_text(
+            ollama_model,
+            ollama_port,
+            FORMA_DSL_CHEAT_SHEET,
+            &repair_prompt,
+            None,
+            0.15,
+            900,
+        )
+        .await
+        .ok()
+        .map(|s| clean_dsl_output(&s))
+        .filter(|s| !s.is_empty());
+
+        let mut retry_ok = false;
+        if let Some(fixed) = repaired_candidate {
+            if run_forma(
+                forma_bin.clone(),
+                fixed.clone(),
+                glb_path.clone(),
+                stl_path.clone(),
+                png_path.clone(),
+            )
+            .await
+            .is_ok()
+            {
+                dsl = fixed;
+                repaired = true;
+                retry_ok = true;
+            }
+        }
+
+        if !retry_ok {
+            // Guaranteed-valid Sand3D parametric fallback so the user always gets a working 3D model
+            dsl = fallback_template.script.to_string();
+            repaired = true;
+            used_fallback = true;
+            run_forma(
+                forma_bin.clone(),
+                dsl.clone(),
+                glb_path.clone(),
+                stl_path.clone(),
+                png_path.clone(),
+            )
+            .await?;
+        }
+    }
+
+    let png_bytes = std::fs::read(&png_path).map_err(|e| format!("读取 Forma 预览图失败：{e}"))?;
+    let _ = std::fs::remove_file(&png_path);
+    let preview_data_url = format!("data:image/png;base64,{}", BASE64.encode(&png_bytes));
+
+    Ok(json!({
+        "ok": true,
+        "script": dsl,
+        "previewDataUrl": preview_data_url,
+        "glbFile": glb_filename,
+        "stlFile": stl_filename,
+        "elapsedMs": started.elapsed().as_millis() as u64,
+        "repaired": repaired,
+        "fallback": used_fallback,
+        "templateId": matched_template.map(|t| t.id).unwrap_or(if used_fallback { fallback_template.id } else { "" }),
+    }))
+}

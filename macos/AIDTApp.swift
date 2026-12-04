@@ -451,6 +451,14 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         if FileManager.default.fileExists(atPath: ollamaBin.path) {
             env["AIDT_OLLAMA_BIN"] = ollamaBin.path
         }
+        let sttDir = resURL.appendingPathComponent("stt-runtime", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sttDir.path) {
+            env["AIDT_STT_RUNTIME"] = sttDir.path
+        }
+        let formaBin = resURL.appendingPathComponent("runtime/forma")
+        if FileManager.default.fileExists(atPath: formaBin.path) {
+            env["AIDT_FORMA_BIN"] = formaBin.path
+        }
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

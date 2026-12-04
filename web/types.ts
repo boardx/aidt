@@ -20,6 +20,29 @@ export interface StoryboardPanel {
   desc: string;
 }
 
+export interface StoryboardFrame {
+  index: number;
+  title: string;
+  desc: string;
+  dataUrl?: string;
+  englishPrompt?: string;
+  elapsedMs?: number;
+}
+
+export interface FormaModel3D {
+  id: string;
+  version: number;
+  templateId?: string;
+  note?: string;
+  script: string;
+  previewDataUrl: string;
+  glbFile?: string;
+  stlFile?: string;
+  elapsedMs?: number;
+  repaired?: boolean;
+  createdAt?: string;
+}
+
 export interface BoardPhoto {
   id: string;
   dataUrl: string;
@@ -79,6 +102,9 @@ export interface StepState {
   selectedPrototypeId?: string;
   generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
+  storyboardFrames?: StoryboardFrame[];
+  forma3dGallery?: FormaModel3D[];
+  selectedForma3dId?: string;
   storyApproved: boolean;
   feedbackGrid: {
     positive: string;
