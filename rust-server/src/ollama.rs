@@ -309,6 +309,61 @@ pub async fn generate_text(
         .to_string())
 }
 
+pub async fn analyze_image(
+    model: &str,
+    port: u16,
+    system: &str,
+    user_prompt: &str,
+    data_url_or_b64: &str,
+    num_predict: i32,
+) -> Result<String, String> {
+    if model.trim().is_empty() {
+        return Err("未指定本地多模态模型".to_string());
+    }
+    let raw_b64 = data_url_or_b64
+        .trim()
+        .split_once(";base64,")
+        .map(|(_, b)| b)
+        .unwrap_or_else(|| data_url_or_b64.trim());
+    if raw_b64.is_empty() {
+        return Err("缺少图片数据".to_string());
+    }
+    let client = loopback_client(120);
+    let payload = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user_prompt, "images": [raw_b64] }
+        ],
+        "think": false,
+        "stream": false,
+        "options": {
+            "temperature": 0.15,
+            "num_ctx": 8192,
+            "num_predict": num_predict
+        }
+    });
+    let res = client
+        .post(format!("http://127.0.0.1:{port}/api/chat"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("本地视觉模型请求失败：{e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Ollama Vision HTTP {}", res.status()));
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    if let Some(err) = body.get("error").and_then(|v| v.as_str()) {
+        return Err(format!("Ollama 视觉推理错误：{err}"));
+    }
+    Ok(body
+        .pointer("/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string())
+}
+
 pub async fn generate_json(
     model: &str,
     port: u16,

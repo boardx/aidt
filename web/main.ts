@@ -2271,7 +2271,7 @@ function renderStage() {
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
               <div>
-                <strong>${t('现场引导师', 'Live Facilitator')} · ${voiceStatus.ok ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex') : t('Kokoro v1.1-zh 开源神经音色', 'Kokoro v1.1 Neural Voice')}</strong>
+                <strong>${t('现场引导师', 'Live Facilitator')} · ${voiceStatus.sttReady || voiceStatus.mode === 'sensevoice-local' ? t('SenseVoice 中英离线语音', 'SenseVoice Offline Bilingual') : voiceStatus.ok ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex') : t('Kokoro v1.1-zh 开源神经音色', 'Kokoro v1.1 Neural Voice')}</strong>
                 ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
               </div>
             </div>
@@ -2360,9 +2360,15 @@ function renderStage() {
           </div>
         </div>
         <div class="composer">
-          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，Enter 发送，Shift+Enter 换行', 'Type team discussion… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
+          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，支持直接粘贴/拖拽便利贴图片，Enter 发送，Shift+Enter 换行', 'Type discussion or paste/drop sticky-note photos… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
           <div class="composerbar">
-            <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>${t('填入演示资料', 'Fill Demo Data')}</button>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>${t('填入演示资料', 'Fill Demo Data')}</button>
+              <label class="ghost" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);margin:0" title="${t('上传白板或便利贴照片，本地多模态模型将自动识别图片中的文字', 'Upload whiteboard/sticky-note image for automatic local vision OCR')}">
+                📷 ${t('上传图片', 'Upload Image')}
+                <input id="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden ${busy ? 'disabled' : ''} />
+              </label>
+            </div>
             <small>${busy ? t('正在调用本地 Ollama 模型…', 'Calling local Ollama model…') : `AIDT · ${escapeHtml(stepTitle)}`}</small>
             <button id="btn-send" class="send-btn" type="button" aria-label="${t('发送消息', 'Send message')}" ${busy ? 'disabled' : ''}>↑</button>
           </div>
@@ -2570,6 +2576,57 @@ function renderStage() {
   const input = appEl.querySelector('#chat-input') as HTMLTextAreaElement;
   const sendBtn = appEl.querySelector('#btn-send') as HTMLButtonElement;
   const demoBtn = appEl.querySelector('#btn-fill-demo') as HTMLButtonElement;
+  const composerImgInput = appEl.querySelector('#composer-image-input') as HTMLInputElement | null;
+
+  const uploadComposerImageFile = (file: File) => {
+    if (busy || !file.type.startsWith('image/')) return;
+    if (file.size > 8 * 1024 * 1024) {
+      showToast(t('图片超过 8 MB，请压缩后重试', 'Image exceeds 8 MB limit'), 'warn');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      showToast(t('📷 已上传图片，正在用本地视觉模型识别便利贴内容…', '📷 Image uploaded, recognizing text with local vision model…'), 'ok', 4000);
+      void runStepAction(
+        idx,
+        { action: 'upload_board_photo', dataUrl, name: file.name || `第0${idx + 1}步-白板照片.jpg` },
+        savedIndexes
+      );
+    };
+    reader.readAsDataURL(file);
+  };
+
+  composerImgInput?.addEventListener('change', () => {
+    const f = composerImgInput.files?.[0];
+    if (f) uploadComposerImageFile(f);
+    composerImgInput.value = '';
+  });
+  input?.addEventListener('paste', (ev) => {
+    const items = ev.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) {
+          ev.preventDefault();
+          uploadComposerImageFile(f);
+          return;
+        }
+      }
+    }
+  });
+  input?.addEventListener('dragover', (ev) => {
+    if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault();
+  });
+  input?.addEventListener('drop', (ev) => {
+    const f = ev.dataTransfer?.files?.[0];
+    if (f && f.type.startsWith('image/')) {
+      ev.preventDefault();
+      uploadComposerImageFile(f);
+    }
+  });
 
   // Disable composer in Step 04 only during pure button-selection phases (vote/ready), NOT in 'start'!
   if (idx === 3 && !['start', 'sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {

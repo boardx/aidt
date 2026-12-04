@@ -1404,11 +1404,31 @@ async fn api_step_action(
                 .trim()
                 .to_string();
             let photo_id = uuid::Uuid::new_v4().to_string();
+            let vision_prompt = match idx {
+                0 => "请仔细识别这张白板或便利贴照片中的所有手写或打印文字，逐条完整转写出来。重点提取其中关于「目标用户」「具体场景」「遇到的问题」的三要素信息，不要遗漏任何一张便利贴。",
+                1 => "请仔细识别这张访谈笔记/白板便利贴照片中的所有文字，提取访谈发现、用户原话与关键行为。",
+                2 => "请仔细识别这张白板照片中的用户画像、核心需求、阻碍与 HMW 问题草稿文字。",
+                3 => "请仔细识别这张头脑风暴/Crazy 8s/便利贴照片中的所有创意点子与投票标记。",
+                4 => "请仔细识别这张手绘原型/故事板草图照片中的界面元素、步骤文字与交互说明。",
+                _ => "请仔细识别这张测试反馈网格/白板照片中的所有正面反馈、负面问题、疑问与新点子。",
+            };
+            let ocr_text = ollama::analyze_image(
+                &model,
+                port,
+                "你是设计思维工作坊的视觉助教。请准确、完整地识别图片中的每一张便利贴或白板手写文字，按条目清晰输出中文纯文本，不要编造图片中没有的内容。",
+                vision_prompt,
+                data_url,
+                500,
+            )
+            .await
+            .unwrap_or_default();
+
             let photo_entry = json!({
                 "id": photo_id,
                 "dataUrl": data_url,
                 "name": name,
                 "caption": caption,
+                "ocrText": ocr_text,
                 "uploadedAt": chrono::Utc::now().to_rfc3339()
             });
             if ws["steps"][idx].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
@@ -1423,11 +1443,33 @@ async fn api_step_action(
             if idx == 4 && ws["steps"][4].get("customPrototypeImage").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                 ws["steps"][4]["customPrototypeImage"] = json!(data_url);
             }
+
+            let mut filled_keys: Vec<String> = Vec::new();
+            if !ocr_text.trim().is_empty() {
+                filled_keys = workflow::backfill_fields_from_activity_transcript(
+                    &mut ws,
+                    idx,
+                    &ocr_text,
+                    &model,
+                    port,
+                )
+                .await;
+            }
             if let Some(notes) = ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
+                let reply_msg = if !ocr_text.trim().is_empty() {
+                    let fill_hint = if !filled_keys.is_empty() {
+                        format!("\n\n✓ 已自动根据照片内容提取并回填字段：{}", filled_keys.join("、"))
+                    } else {
+                        String::new()
+                    };
+                    format!("已识别白板/便利贴照片中的文字内容：\n\n{ocr_text}{fill_hint}")
+                } else {
+                    "已归档小组线下白板与便利贴照片！你可以继续补充语音或文字讨论要点，或核对后确认本步产物。".to_string()
+                };
                 notes.push(json!({
                     "value": format!("📷 已上传线下白板/便利贴照片：{name}"),
-                    "reply": "已归档小组线下白板与便利贴照片！你可以继续补充语音讨论要点，或核对后确认本步产物。",
-                    "aiPowered": false,
+                    "reply": reply_msg,
+                    "aiPowered": !ocr_text.trim().is_empty(),
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
             }
@@ -1474,10 +1516,60 @@ async fn api_step_action(
                 .unwrap_or("小组限时讨论")
                 .trim()
                 .to_string();
+            // Gather OCR text from all uploaded whiteboard/sticky-note photos in this step (and lazily OCR any photo uploaded before v2.2.2)
+            let mut photo_texts: Vec<String> = Vec::new();
+            let photo_count = ws["steps"][idx]
+                .get("boardPhotos")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            for pi in 0..photo_count {
+                let existing_ocr = ws
+                    .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/ocrText"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !existing_ocr.is_empty() {
+                    photo_texts.push(existing_ocr);
+                } else {
+                    let durl = ws
+                        .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/dataUrl"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !durl.is_empty() && !model.trim().is_empty() {
+                        if let Ok(ocr) = ollama::analyze_image(
+                            &model,
+                            port,
+                            "你是设计思维工作坊的视觉助教。请准确识别图片中每一张便利贴或白板手写文字，按条目输出中文纯文本。",
+                            "请识别这张白板/便利贴照片中的所有文字内容，重点提取关键要点，不要遗漏任何一张便利贴。",
+                            &durl,
+                            500,
+                        )
+                        .await
+                        {
+                            if !ocr.trim().is_empty() {
+                                ws["steps"][idx]["boardPhotos"][pi]["ocrText"] = json!(ocr);
+                                photo_texts.push(ocr);
+                            }
+                        }
+                    }
+                }
+            }
+            let combined_input = match (transcript.is_empty(), photo_texts.is_empty()) {
+                (false, false) => format!(
+                    "【语音讨论记录】\n{transcript}\n\n【已上传白板/便利贴照片识别内容】\n{}",
+                    photo_texts.join("\n---\n")
+                ),
+                (true, false) => format!("【已上传白板/便利贴照片识别内容】\n{}", photo_texts.join("\n---\n")),
+                _ => transcript.clone(),
+            };
+
             let (mut summary, ai) = workflow::summarize_activity_discussion(
                 &ws,
                 idx,
-                &transcript,
+                &combined_input,
                 duration_secs,
                 &activity_title,
                 &model,
@@ -1487,7 +1579,7 @@ async fn api_step_action(
             let filled_keys = workflow::backfill_fields_from_activity_transcript(
                 &mut ws,
                 idx,
-                &transcript,
+                &combined_input,
                 &model,
                 port,
             )
