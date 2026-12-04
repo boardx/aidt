@@ -29,6 +29,14 @@ export interface StoryboardFrame {
   elapsedMs?: number;
 }
 
+export interface Forma3dOption {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  dimensions?: string;
+}
+
 export interface FormaModel3D {
   id: string;
   version: number;
@@ -104,6 +112,7 @@ export interface StepState {
   generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
   storyboardFrames?: StoryboardFrame[];
+  forma3dOptions?: Forma3dOption[];
   forma3dGallery?: FormaModel3D[];
   selectedForma3dId?: string;
   storyApproved: boolean;

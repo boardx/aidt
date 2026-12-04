@@ -844,6 +844,35 @@ async fn api_step4_generate_storyboard_frame(
     }
 }
 
+async fn api_step4_forma_options(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(mut ws) = state.store.load_workshop(&id) else {
+        return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
+    };
+    let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !force {
+        if let Some(existing) = ws["steps"][4].get("forma3dOptions").and_then(|v| v.as_array()) {
+            if !existing.is_empty() {
+                return Json(json!({ "workshop": ws, "options": existing })).into_response();
+            }
+        }
+    }
+    let (model, port) = extract_engine(&body, &ws);
+    let title = ws.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let options = forma::generate_contextual_3d_options(&title, &hmw, &idea, &purpose, &desc, &model, port).await;
+    ws["steps"][4]["forma3dOptions"] = json!(options);
+    let _ = state.store.save_workshop(&mut ws);
+    Json(json!({ "workshop": ws, "options": options })).into_response()
+}
+
 async fn api_step4_generate_3d(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
@@ -870,8 +899,17 @@ async fn api_step4_generate_3d(
         .to_string();
     let (model, port) = extract_engine(&body, &ws);
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let base_desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let opt_name = body.pointer("/selectedOption/name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let opt_desc = body.pointer("/selectedOption/description").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let opt_dims = body.pointer("/selectedOption/dimensions").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let desc = if !opt_name.is_empty() {
+        format!("选定3D方案：{opt_name}；结构特征：{opt_desc}；建议尺寸：{opt_dims}；补充说明：{base_desc}")
+    } else {
+        base_desc
+    };
 
     let out_dir = state.store.data_dir.join(&id).join("3d");
     match forma::generate_3d_prototype(
@@ -1888,6 +1926,7 @@ async fn main() {
         .route("/api/workshops/:id/steps/:idx/voice-duplex", post(api_step_voice_duplex))
         .route("/api/workshops/:id/steps/4/generate-image", post(api_step4_generate_image))
         .route("/api/workshops/:id/steps/4/generate-storyboard-frame", post(api_step4_generate_storyboard_frame))
+        .route("/api/workshops/:id/steps/4/forma-options", post(api_step4_forma_options))
         .route("/api/workshops/:id/steps/4/generate-3d", post(api_step4_generate_3d))
         .route("/api/workshops/:id/steps/4/3d/:filename", get(api_step4_get_3d_asset))
         .route("/api/workshops/:id/artifacts/:card_idx", put(api_put_artifact))

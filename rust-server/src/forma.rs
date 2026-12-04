@@ -680,3 +680,108 @@ pub async fn generate_3d_prototype(
         "templateId": matched_template.map(|t| t.id).unwrap_or(if used_fallback { fallback_template.id } else { "" }),
     }))
 }
+
+pub async fn generate_contextual_3d_options(
+    ws_title: &str,
+    hmw: &str,
+    idea: &str,
+    purpose: &str,
+    description: &str,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> Vec<Value> {
+    let topic = if !idea.trim().is_empty() {
+        idea.trim()
+    } else if !ws_title.trim().is_empty() {
+        ws_title.trim()
+    } else {
+        "设计思维原型"
+    };
+
+    if !ollama_model.trim().is_empty() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "category": { "type": "string" },
+                            "description": { "type": "string" },
+                            "dimensions": { "type": "string" }
+                        },
+                        "required": ["name", "category", "description", "dimensions"]
+                    }
+                }
+            },
+            "required": ["options"]
+        });
+        let system = "You are an industrial & spatial design thinking mentor. Given a student team's specific project, propose 4 distinct, concrete, buildable 3D physical/hardware/spatial prototype options tailored strictly to THEIR project (never generic unrelated items like random mugs or lamps unless their project is about mugs or lamps). Output JSON only in concise Chinese.";
+        let user_prompt = format!(
+            "工作坊主题：{ws_title}\nHMW 问题：{hmw}\n胜出点子：{idea}\n原型用途：{purpose}\n设计说明：{description}\n\n请围绕这个具体项目，生成 4 个不同切入角度、可直接用 3D 建模验证的实体原型选项（例如：核心主机/终端、关键交互部件、空间装置结构、随身/桌面配套载体）。每项包含简短中文名称(name，6-14字)、类型标签(category，4字内)、结构与造型描述(description，20-40字，含关键几何结构便于3D建模)、建议尺寸(dimensions，如 240×160×90 mm)。"
+        );
+        if let Ok(val) = crate::ollama::generate_json(ollama_model, ollama_port, system, &user_prompt, schema, 0.45, 700).await {
+            if let Some(arr) = val.get("options").and_then(|v| v.as_array()) {
+                let cleaned: Vec<Value> = arr
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, item)| {
+                        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let desc = item.get("description").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if name.is_empty() || desc.is_empty() {
+                            return None;
+                        }
+                        let cat = item.get("category").and_then(|v| v.as_str()).unwrap_or("定制3D").trim();
+                        let dims = item.get("dimensions").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        Some(json!({
+                            "id": format!("ctx-opt-{}", idx + 1),
+                            "name": name,
+                            "category": cat,
+                            "description": desc,
+                            "dimensions": dims
+                        }))
+                    })
+                    .take(5)
+                    .collect();
+                if cleaned.len() >= 2 {
+                    return cleaned;
+                }
+            }
+        }
+    }
+
+    // Dynamic contextual fallback derived directly from current project topic (never unrelated hardcoded objects)
+    let short_topic: String = topic.chars().take(12).collect();
+    vec![
+        json!({
+            "id": "ctx-opt-1",
+            "name": format!("{short_topic} · 主体实体原型"),
+            "category": "整机结构",
+            "description": format!("围绕「{topic}」构建完整外部轮廓、人机操作面与稳固底座，验证整体尺度与视觉辨识度。"),
+            "dimensions": "320 × 220 × 180 mm"
+        }),
+        json!({
+            "id": "ctx-opt-2",
+            "name": format!("{short_topic} · 核心交互模块"),
+            "category": "交互组件",
+            "description": format!("聚焦「{topic}」用户高频触控/旋钮/提示灯区域，放大验证盲操手感与状态反馈。"),
+            "dimensions": "140 × 100 × 45 mm"
+        }),
+        json!({
+            "id": "ctx-opt-3",
+            "name": format!("{short_topic} · 场景空间装置"),
+            "category": "空间布局",
+            "description": format!("呈现「{topic}」在真实使用环境中的立式/桌面支撑结构、导视面板与动线布局。"),
+            "dimensions": "900 × 600 × 1450 mm"
+        }),
+        json!({
+            "id": "ctx-opt-4",
+            "name": format!("{short_topic} · 便携配套载体"),
+            "category": "配套配件",
+            "description": format!("为「{topic}」设计轻量化手持或收纳配套结构，验证携带、取放与快速归还体验。"),
+            "dimensions": "110 × 75 × 28 mm"
+        }),
+    ]
+}

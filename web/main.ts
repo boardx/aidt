@@ -68,6 +68,8 @@ let formaStatus: { ok: boolean; version?: string; message: string; templates: Fo
   templates: [],
 };
 let selectedSand3dTemplateId = '';
+let selectedFormaOptionId = '';
+let loadingFormaOptionsForWs = '';
 let formaTweakDraft = '';
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
@@ -3444,39 +3446,74 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
     // ② Mode-specific Studio: Forma 3D vs Per-Step Storyboard vs Standard SD Prototype
     if (curScenario === '3d-forma') {
-      if (!formaStatus.templates.length) {
+      if (!formaStatus.ok && !formaStatus.templates.length) {
         void refreshFormaStatus();
       }
-      const curIdea = workshop?.steps[3]?.fields?.['一句话点子'] || workshop?.title || '';
-      const curPurpose = st.fields?.['原型用途'] || st.fields?.['展示图说明'] || '';
-      const activeTpl = selectedSand3dTemplateId
-        ? (formaStatus.templates || []).find((x) => x.id === selectedSand3dTemplateId)
-        : null;
+      const dynOptions = st.forma3dOptions || [];
+      if (workshop && dynOptions.length === 0 && loadingFormaOptionsForWs !== workshop.id) {
+        void fetchStep5FormaOptions(false);
+      }
+      if (dynOptions.length > 0 && !dynOptions.some((o) => o.id === selectedFormaOptionId)) {
+        selectedFormaOptionId = dynOptions[0].id;
+      }
+      const activeOpt = dynOptions.find((o) => o.id === selectedFormaOptionId) || dynOptions[0] || null;
+      const isLoadingOpts = workshop && loadingFormaOptionsForWs === workshop.id;
 
       const sec3d = document.createElement('div');
       sec3d.style.cssText = 'margin-top:8px;padding-top:10px;border-top:1px solid var(--border)';
       sec3d.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <div class="proto-step-label" style="margin:0">${t('② 按当前项目方案定制 3D 模型（AI 自动匹配当前场景）', '② Custom 3D Modeling from Your Project Solution')}</div>
-          <span style="font-size:12px;font-weight:600;color:${formaStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
-            ${formaStatus.ok ? `● Forma ${escapeHtml(formaVerLabel)} ${t('已就绪', 'Ready')}` : `○ ${escapeHtml(formaStatus.message)}`}
-          </span>
-        </div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;padding:8px 10px;background:#f7f5f0;border-radius:8px;line-height:1.5">
-          ${
-            activeTpl
-              ? `<strong style="color:var(--ink)">${t('当前基于参考模板：', 'Starting from template: ')}${escapeHtml(t(activeTpl.name, activeTpl.nameEn))}</strong> · ${escapeHtml(activeTpl.description)}`
-              : `<strong style="color:var(--ink)">✨ ${t('当前项目方案：', 'Current project solution: ')}</strong>${escapeHtml(curIdea || t('未填写方案，将按工作坊主题建模', 'Uses current workshop topic'))}${curPurpose ? `<br/><span>${t('原型目标：', 'Goal: ')}${escapeHtml(curPurpose)}</span>` : ''}`
-          }
+          <div class="proto-step-label" style="margin:0">${t('② 选择当前场景的 3D 原型构想（AI 按本项目动态生成）', '② Pick a Dynamic 3D Prototype Option (Tailored to Your Project)')}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="ghost" id="btn-refresh-forma-opts" style="font-size:12px;padding:3px 8px" ${busy || isLoadingOpts ? 'disabled' : ''}>${t('🔄 换一批场景选项', '🔄 Regenerate Options')}</button>
+            <span style="font-size:12px;font-weight:600;color:${formaStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
+              ${formaStatus.ok ? `● Forma ${escapeHtml(formaVerLabel)} ${t('已就绪', 'Ready')}` : `○ ${escapeHtml(formaStatus.message)}`}
+            </span>
+          </div>
         </div>
       `;
+      sec3d.querySelector('#btn-refresh-forma-opts')?.addEventListener('click', () => {
+        void fetchStep5FormaOptions(true);
+      });
+
+      if (isLoadingOpts) {
+        const loadingEl = document.createElement('div');
+        loadingEl.style.cssText = 'font-size:12px;color:var(--muted);padding:10px 12px;background:#f7f5f0;border-radius:8px;margin-bottom:10px';
+        loadingEl.textContent = t('✨ 正在根据当前工作坊场景与方案动态生成专属 3D 原型选项…', '✨ Generating project-specific 3D prototype options from your workshop context…');
+        sec3d.append(loadingEl);
+      } else if (dynOptions.length > 0) {
+        const optChips = document.createElement('div');
+        optChips.className = 'proto-studio-chips';
+        optChips.style.marginBottom = '10px';
+        dynOptions.forEach((opt) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = selectedFormaOptionId === opt.id ? 'primary' : '';
+          b.textContent = opt.name;
+          b.title = opt.description;
+          b.disabled = busy;
+          b.onclick = () => {
+            selectedFormaOptionId = opt.id;
+            render();
+          };
+          optChips.append(b);
+        });
+        sec3d.append(optChips);
+
+        if (activeOpt) {
+          const optInfo = document.createElement('div');
+          optInfo.style.cssText = 'font-size:12px;color:var(--muted);margin:-4px 0 10px;padding:8px 10px;background:#f7f5f0;border-radius:8px;line-height:1.5';
+          optInfo.innerHTML = `<strong style="color:var(--ink)">${escapeHtml(activeOpt.name)}</strong>${activeOpt.category ? ` · <span>${escapeHtml(activeOpt.category)}</span>` : ''}${activeOpt.dimensions ? ` · <span class="tabular-nums">${escapeHtml(activeOpt.dimensions)}</span>` : ''}<br/><span>${escapeHtml(activeOpt.description)}</span>`;
+          sec3d.append(optInfo);
+        }
+      }
 
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
       const tweakInput = document.createElement('input');
       tweakInput.type = 'text';
       tweakInput.value = formaTweakDraft;
-      tweakInput.placeholder = t('可选：补充结构/尺寸/材质要求（如“加宽底座、顶部增加圆形指示灯、暖白磨砂材质”，回车生成）', 'Optional: structure/size/material details (press Enter to generate)');
+      tweakInput.placeholder = t('可选：补充结构/尺寸/材质微调要求（回车直接生成 3D）', 'Optional: structure/size/material tweaks (press Enter to generate 3D)');
       tweakInput.style.cssText = 'flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px';
       tweakInput.addEventListener('input', () => {
         formaTweakDraft = tweakInput.value;
@@ -3484,57 +3521,19 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       tweakInput.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !busy) {
           ev.preventDefault();
-          void triggerStep5FormaGenerate(tweakInput.value.trim(), selectedSand3dTemplateId, '');
+          void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt);
         }
       });
       const gen3dBtn = document.createElement('button');
       gen3dBtn.type = 'button';
       gen3dBtn.className = 'accent';
-      gen3dBtn.disabled = busy;
-      gen3dBtn.textContent = activeTpl
-        ? t(`🧊 基于「${activeTpl.name}」生成 3D 原型`, `🧊 Generate from "${activeTpl.nameEn}"`)
-        : t('🧊 按当前项目方案生成 3D 原型（AI + Forma）', '🧊 Generate 3D Prototype for This Project');
-      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), selectedSand3dTemplateId, '');
+      gen3dBtn.disabled = busy || Boolean(isLoadingOpts);
+      gen3dBtn.textContent = activeOpt
+        ? t(`🧊 生成「${activeOpt.name}」3D 原型`, `🧊 Generate "${activeOpt.name}" 3D Model`)
+        : t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
+      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt);
       tweakRow.append(tweakInput, gen3dBtn);
       sec3d.append(tweakRow);
-
-      // Optional collapsible Sand3D reference templates (not forced!)
-      const tplDetails = document.createElement('details');
-      tplDetails.style.cssText = 'margin-bottom:10px;font-size:12px';
-      if (selectedSand3dTemplateId) tplDetails.open = true;
-      const tplSummary = document.createElement('summary');
-      tplSummary.style.cssText = 'cursor:pointer;color:var(--muted);font-weight:600;user-select:none';
-      tplSummary.textContent = t('📦 可选：从 Sand3D 通用参考模板起步（8 款参数化原型）', '📦 Optional: Start from a Sand3D reference template (8 archetypes)');
-      tplDetails.append(tplSummary);
-
-      const tplChips = document.createElement('div');
-      tplChips.className = 'proto-studio-chips';
-      tplChips.style.marginTop = '8px';
-      const autoChip = document.createElement('button');
-      autoChip.type = 'button';
-      autoChip.className = !selectedSand3dTemplateId ? 'primary' : '';
-      autoChip.textContent = t('✨ AI 按当前项目自由建模（推荐）', '✨ AI Custom for Current Project (Recommended)');
-      autoChip.disabled = busy;
-      autoChip.onclick = () => {
-        selectedSand3dTemplateId = '';
-        render();
-      };
-      tplChips.append(autoChip);
-      (formaStatus.templates || []).forEach((tpl) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = selectedSand3dTemplateId === tpl.id ? 'primary' : '';
-        b.textContent = `${t(tpl.name, tpl.nameEn)}`;
-        b.title = tpl.description;
-        b.disabled = busy;
-        b.onclick = () => {
-          selectedSand3dTemplateId = tpl.id;
-          render();
-        };
-        tplChips.append(b);
-      });
-      tplDetails.append(tplChips);
-      sec3d.append(tplDetails);
 
       const formaGallery = st.forma3dGallery || [];
       if (formaGallery.length > 0) {
@@ -4173,7 +4172,43 @@ async function triggerStep5StoryboardGenerateAll(
   }
 }
 
-async function triggerStep5FormaGenerate(iterationNote = '', templateId = '', customScript = '') {
+async function fetchStep5FormaOptions(force = false) {
+  if (!workshop) return;
+  const wsId = workshop.id;
+  if (loadingFormaOptionsForWs === wsId) return;
+  loadingFormaOptionsForWs = wsId;
+  render();
+  try {
+    const res = await api<{ workshop: Workshop; options?: Array<{ id: string; name: string; category: string; description: string; dimensions?: string }> }>(
+      `/api/workshops/${wsId}/steps/4/forma-options`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ force, engine: currentEnginePayload() }),
+      }
+    );
+    if (workshop?.id === wsId) {
+      workshop = res.workshop;
+      const opts = res.options || workshop.steps[4]?.forma3dOptions || [];
+      if (opts.length > 0) {
+        selectedFormaOptionId = opts[0].id;
+      }
+    }
+  } catch (err) {
+    showToast((err as Error).message, 'error');
+  } finally {
+    if (loadingFormaOptionsForWs === wsId) {
+      loadingFormaOptionsForWs = '';
+    }
+    render();
+  }
+}
+
+async function triggerStep5FormaGenerate(
+  iterationNote = '',
+  templateId = '',
+  customScript = '',
+  selectedOption: { id: string; name: string; category: string; description: string; dimensions?: string } | null = null
+) {
   if (!workshop || busy) return;
   busy = true;
   if (iterationNote) {
@@ -4190,6 +4225,7 @@ async function triggerStep5FormaGenerate(iterationNote = '', templateId = '', cu
           templateId: templateId || '',
           customScript,
           iterationNote,
+          selectedOption,
           engine: currentEnginePayload(),
         }),
       }
