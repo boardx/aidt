@@ -67,7 +67,7 @@ let formaStatus: { ok: boolean; version?: string; message: string; templates: Fo
   message: t('正在检查内置 Forma 3D 建模引擎…', 'Checking built-in Forma 3D engine…'),
   templates: [],
 };
-let selectedSand3dTemplateId = 'smart-campus-kiosk';
+let selectedSand3dTemplateId = '';
 let formaTweakDraft = '';
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
@@ -3395,13 +3395,14 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const box = document.createElement('div');
     box.className = 'card-box proto-studio-box';
     const sizeSummary = sdParams.sizePreset === 'auto' ? t('自动尺寸', 'Auto Size') : sdParams.sizePreset;
+    const formaVerLabel = (formaStatus.version || '0.4.4').replace(/^forma\s+/i, '');
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（Forma + Sand3D）', '🧊 3D Prototype Studio (Forma + Sand3D)') : t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
+        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma）', '🧊 3D Prototype Studio (AI + Forma)') : t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           ${
             curScenario === '3d-forma'
-              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaStatus.version || '0.4.4')} · ${t('零 GPU 纯 Rust · 20ms', 'CPU Pure Rust · 20ms')}</span>`
+              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · ${t('零 GPU 纯 Rust', 'CPU Pure Rust')}</span>`
               : `<span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · CFG ${sdParams.guidanceScale} · ${escapeHtml(sizeSummary)}${sdParams.seed !== null ? ` · Seed ${sdParams.seed}` : ''}</span>
           <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune SD')}</button>
           <span style="font-size:12px;font-weight:600;color:${imageStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
@@ -3411,7 +3412,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         </div>
       </div>
       <p style="margin:6px 0 10px;font-size:13px;color:var(--muted)">
-        ${t('依次选择原型场景与视觉风格，直接调用本机 SD 1.5 + LCM 模型生成原型图；生成后可在下方聊天框继续描述修改意见（如“改成浅绿色”“加上地图卡片”）多轮迭代，最后挑选最满意的一版输出到右侧原型卡（5-1）。', 'Choose a scenario and visual style to generate prototypes with local SD 1.5 + LCM. Iterate freely via chat below, then pick the best version for Card 5-1.')}
+        ${
+          curScenario === '3d-forma'
+            ? t('自动读取本工作坊第 04 步胜出方案与第 05 步原型说明，由本地大模型生成专属 3D 参数化模型并毫秒级渲染四视图、导出 .GLB / 3D 打印 .STL 与工程蓝图；可在下方继续用自然语言对话改装细节。', 'Reads your Step 04/05 solution to generate a custom 3D prototype with local LLM + Forma (4-view render, GLB, 3D-print STL & SVG blueprint). Iterate freely via chat below.')
+            : t('依次选择原型场景与视觉风格，直接调用本机 SD 1.5 + LCM 模型生成原型图；生成后可在下方聊天框继续描述修改意见（如“改成浅绿色”“加上地图卡片”）多轮迭代，最后挑选最满意的一版输出到右侧原型卡（5-1）。', 'Choose a scenario and visual style to generate prototypes with local SD 1.5 + LCM. Iterate freely via chat below, then pick the best version for Card 5-1.')
+        }
       </p>
     `;
     box.querySelector('#btn-step5-tune-sd')?.addEventListener('click', () => void go(8));
@@ -3442,48 +3447,36 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       if (!formaStatus.templates.length) {
         void refreshFormaStatus();
       }
+      const curIdea = workshop?.steps[3]?.fields?.['一句话点子'] || workshop?.title || '';
+      const curPurpose = st.fields?.['原型用途'] || st.fields?.['展示图说明'] || '';
+      const activeTpl = selectedSand3dTemplateId
+        ? (formaStatus.templates || []).find((x) => x.id === selectedSand3dTemplateId)
+        : null;
+
       const sec3d = document.createElement('div');
       sec3d.style.cssText = 'margin-top:8px;padding-top:10px;border-top:1px solid var(--border)';
       sec3d.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <div class="proto-step-label" style="margin:0">${t('② 选择 Sand3D 参数化 3D 原型模板（内置纯 Rust Forma 引擎 · 零显卡 15ms 出模）', '② Pick a Sand3D Parametric 3D Archetype (Built-in Rust Forma Engine · 15ms CPU)')}</div>
+          <div class="proto-step-label" style="margin:0">${t('② 按当前项目方案定制 3D 模型（AI 自动匹配当前场景）', '② Custom 3D Modeling from Your Project Solution')}</div>
           <span style="font-size:12px;font-weight:600;color:${formaStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
-            ${formaStatus.ok ? `● Forma ${escapeHtml(formaStatus.version || '0.4.4')} ${t('已就绪', 'Ready')}` : `○ ${escapeHtml(formaStatus.message)}`}
+            ${formaStatus.ok ? `● Forma ${escapeHtml(formaVerLabel)} ${t('已就绪', 'Ready')}` : `○ ${escapeHtml(formaStatus.message)}`}
           </span>
         </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;padding:8px 10px;background:#f7f5f0;border-radius:8px;line-height:1.5">
+          ${
+            activeTpl
+              ? `<strong style="color:var(--ink)">${t('当前基于参考模板：', 'Starting from template: ')}${escapeHtml(t(activeTpl.name, activeTpl.nameEn))}</strong> · ${escapeHtml(activeTpl.description)}`
+              : `<strong style="color:var(--ink)">✨ ${t('当前项目方案：', 'Current project solution: ')}</strong>${escapeHtml(curIdea || t('未填写方案，将按工作坊主题建模', 'Uses current workshop topic'))}${curPurpose ? `<br/><span>${t('原型目标：', 'Goal: ')}${escapeHtml(curPurpose)}</span>` : ''}`
+          }
+        </div>
       `;
-      const tplChips = document.createElement('div');
-      tplChips.className = 'proto-studio-chips';
-      tplChips.style.marginBottom = '10px';
-      (formaStatus.templates || []).forEach((tpl) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = selectedSand3dTemplateId === tpl.id ? 'primary' : '';
-        b.textContent = `${t(tpl.name, tpl.nameEn)}`;
-        b.title = tpl.description;
-        b.disabled = busy;
-        b.onclick = () => {
-          selectedSand3dTemplateId = tpl.id;
-          render();
-        };
-        tplChips.append(b);
-      });
-      sec3d.append(tplChips);
-
-      const activeTpl = (formaStatus.templates || []).find((x) => x.id === selectedSand3dTemplateId);
-      if (activeTpl) {
-        const tplInfo = document.createElement('div');
-        tplInfo.style.cssText = 'font-size:12px;color:var(--muted);margin:-4px 0 10px;padding:6px 10px;background:#f7f5f0;border-radius:8px';
-        tplInfo.innerHTML = `<strong style="color:var(--ink)">${escapeHtml(t(activeTpl.name, activeTpl.nameEn))}</strong> · <span>${escapeHtml(activeTpl.category)}</span> — ${escapeHtml(activeTpl.description)}`;
-        sec3d.append(tplInfo);
-      }
 
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
       const tweakInput = document.createElement('input');
       tweakInput.type = 'text';
       tweakInput.value = formaTweakDraft;
-      tweakInput.placeholder = t('可选：输入 AI 改装要求（如“加宽底座、顶部增加圆形指示灯、改为暖白色”，回车即可生成）', 'Optional: AI tweak (e.g. "wider base, add top LED indicator", press Enter to generate)');
+      tweakInput.placeholder = t('可选：补充结构/尺寸/材质要求（如“加宽底座、顶部增加圆形指示灯、暖白磨砂材质”，回车生成）', 'Optional: structure/size/material details (press Enter to generate)');
       tweakInput.style.cssText = 'flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px';
       tweakInput.addEventListener('input', () => {
         formaTweakDraft = tweakInput.value;
@@ -3498,10 +3491,50 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       gen3dBtn.type = 'button';
       gen3dBtn.className = 'accent';
       gen3dBtn.disabled = busy;
-      gen3dBtn.textContent = t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 工程蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
+      gen3dBtn.textContent = activeTpl
+        ? t(`🧊 基于「${activeTpl.name}」生成 3D 原型`, `🧊 Generate from "${activeTpl.nameEn}"`)
+        : t('🧊 按当前项目方案生成 3D 原型（AI + Forma）', '🧊 Generate 3D Prototype for This Project');
       gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), selectedSand3dTemplateId, '');
       tweakRow.append(tweakInput, gen3dBtn);
       sec3d.append(tweakRow);
+
+      // Optional collapsible Sand3D reference templates (not forced!)
+      const tplDetails = document.createElement('details');
+      tplDetails.style.cssText = 'margin-bottom:10px;font-size:12px';
+      if (selectedSand3dTemplateId) tplDetails.open = true;
+      const tplSummary = document.createElement('summary');
+      tplSummary.style.cssText = 'cursor:pointer;color:var(--muted);font-weight:600;user-select:none';
+      tplSummary.textContent = t('📦 可选：从 Sand3D 通用参考模板起步（8 款参数化原型）', '📦 Optional: Start from a Sand3D reference template (8 archetypes)');
+      tplDetails.append(tplSummary);
+
+      const tplChips = document.createElement('div');
+      tplChips.className = 'proto-studio-chips';
+      tplChips.style.marginTop = '8px';
+      const autoChip = document.createElement('button');
+      autoChip.type = 'button';
+      autoChip.className = !selectedSand3dTemplateId ? 'primary' : '';
+      autoChip.textContent = t('✨ AI 按当前项目自由建模（推荐）', '✨ AI Custom for Current Project (Recommended)');
+      autoChip.disabled = busy;
+      autoChip.onclick = () => {
+        selectedSand3dTemplateId = '';
+        render();
+      };
+      tplChips.append(autoChip);
+      (formaStatus.templates || []).forEach((tpl) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = selectedSand3dTemplateId === tpl.id ? 'primary' : '';
+        b.textContent = `${t(tpl.name, tpl.nameEn)}`;
+        b.title = tpl.description;
+        b.disabled = busy;
+        b.onclick = () => {
+          selectedSand3dTemplateId = tpl.id;
+          render();
+        };
+        tplChips.append(b);
+      });
+      tplDetails.append(tplChips);
+      sec3d.append(tplDetails);
 
       const formaGallery = st.forma3dGallery || [];
       if (formaGallery.length > 0) {
@@ -4012,9 +4045,6 @@ async function refreshFormaStatus() {
       message: res.message || '',
       templates: res.templates || [],
     };
-    if (formaStatus.templates.length && !formaStatus.templates.some((x) => x.id === selectedSand3dTemplateId)) {
-      selectedSand3dTemplateId = formaStatus.templates[0].id;
-    }
     render();
   } catch {
     // ignore transient startup errors
@@ -4157,7 +4187,7 @@ async function triggerStep5FormaGenerate(iterationNote = '', templateId = '', cu
       {
         method: 'POST',
         body: JSON.stringify({
-          templateId: templateId || selectedSand3dTemplateId,
+          templateId: templateId || '',
           customScript,
           iterationNote,
           engine: currentEnginePayload(),
