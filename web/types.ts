@@ -175,6 +175,8 @@ export interface EngineStatus {
   port: number;
   models: LocalModelInfo[];
   activeModel: string;
+  vision?: boolean;
+  maxImages?: number;
   message: string;
 }
 

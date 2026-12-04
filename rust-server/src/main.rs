@@ -392,12 +392,83 @@ async fn api_step_message(
     let Some(mut ws) = state.store.load_workshop(&id) else {
         return json_err(StatusCode::NOT_FOUND, "未找到工作坊");
     };
-    let msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    let raw_msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let (model, port) = extract_engine(&body, &ws);
     if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
         ws["engine"]["lang"] = json!(lang);
     }
-    match workflow::process_step_message(&mut ws, idx, msg, &model, port).await {
+
+    // Handle optional attached images sent together with the message!
+    let mut attached_urls: Vec<String> = Vec::new();
+    let mut attached_names: Vec<String> = Vec::new();
+    if let Some(imgs) = body.get("images").and_then(|v| v.as_array()) {
+        let (_, max_imgs) = ollama::inspect_model_vision(port, &model).await;
+        let cap = if max_imgs > 0 { max_imgs } else { 4 };
+        for (i, item) in imgs.iter().take(cap).enumerate() {
+            let durl = item.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if durl.is_empty() || durl.len() > 8 * 1024 * 1024 {
+                continue;
+            }
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("附件图片.jpg")
+                .trim()
+                .to_string();
+            attached_urls.push(durl.to_string());
+            attached_names.push(if name.is_empty() { format!("附件图片{}.jpg", i + 1) } else { name });
+        }
+    }
+
+    let mut effective_msg = raw_msg.clone();
+    if !attached_urls.is_empty() && idx < 6 {
+        let vision_prompt = match idx {
+            0 => "请仔细识别所有附件图片中的白板与便利贴文字，逐条完整转写，重点提取「目标用户」「具体场景」「遇到的问题」。",
+            1 => "请识别所有附件图片中的访谈笔记、用户原话与关键行为。",
+            2 => "请识别所有附件图片中的用户画像、核心需求、阻碍与 HMW 草稿。",
+            3 => "请识别所有附件图片中的创意点子、草图说明与投票标记。",
+            4 => "请识别所有附件图片中的原型草图、分镜与交互说明。",
+            _ => "请识别所有附件图片中的测试反馈、问题与改进建议。",
+        };
+        let ocr_text = ollama::analyze_images(
+            &model,
+            port,
+            "你是设计思维工作坊的视觉助教。请准确、完整地识别所有附件图片中的便利贴或白板文字，按条目输出中文纯文本，不要编造图片中没有的内容。",
+            vision_prompt,
+            &attached_urls,
+            650,
+        )
+        .await
+        .unwrap_or_default();
+
+        if ws["steps"][idx].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
+            ws["steps"][idx]["boardPhotos"] = json!([]);
+        }
+        if let Some(arr) = ws["steps"][idx]["boardPhotos"].as_array_mut() {
+            for (durl, name) in attached_urls.iter().zip(attached_names.iter()) {
+                arr.push(json!({
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "dataUrl": durl,
+                    "name": name,
+                    "caption": raw_msg,
+                    "ocrText": ocr_text,
+                    "uploadedAt": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+
+        if !ocr_text.trim().is_empty() {
+            effective_msg = if raw_msg.is_empty() {
+                format!("📷 已发送 {} 张附件图片，识别内容如下：\n{ocr_text}", attached_urls.len())
+            } else {
+                format!("{raw_msg}\n\n【附件图片识别内容（共 {} 张）】\n{ocr_text}", attached_urls.len())
+            };
+        } else if raw_msg.is_empty() {
+            effective_msg = format!("📷 已上传 {} 张附件图片（当前模型不支持识图或未识别到文字）", attached_urls.len());
+        }
+    }
+
+    match workflow::process_step_message(&mut ws, idx, &effective_msg, &model, port).await {
         Ok(mut extra) => {
             let _ = state.store.save_workshop(&mut ws);
             if let Some(obj) = extra.as_object_mut() {

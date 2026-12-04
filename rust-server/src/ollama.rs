@@ -1,13 +1,15 @@
 use reqwest::Client;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 static MANAGED_OLLAMA: Mutex<Option<(u16, Child)>> = Mutex::new(None);
+static VISION_CAP_CACHE: OnceLock<Mutex<HashMap<String, (bool, usize)>>> = OnceLock::new();
 
 #[cfg(not(target_os = "windows"))]
 const OLLAMA_PATHS: &[&str] = &[
@@ -158,6 +160,63 @@ pub async fn list_local_models(port: u16) -> Result<Vec<Value>, String> {
     Ok(filtered)
 }
 
+pub async fn inspect_model_vision(port: u16, model: &str) -> (bool, usize) {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return (false, 0);
+    }
+    let key = format!("{port}|{trimmed}");
+    let cache = VISION_CAP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(&hit) = guard.get(&key) {
+            return hit;
+        }
+    }
+    let client = loopback_client(4);
+    let mut result = (false, 0usize);
+    if let Ok(res) = client
+        .post(format!("http://127.0.0.1:{port}/api/show"))
+        .json(&json!({ "name": trimmed }))
+        .send()
+        .await
+    {
+        if res.status().is_success() {
+            if let Ok(body) = res.json::<Value>().await {
+                let caps_has_vision = body
+                    .get("capabilities")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().any(|c| c.as_str() == Some("vision")))
+                    .unwrap_or(false);
+                let info_has_vision = body
+                    .get("model_info")
+                    .and_then(|v| v.as_object())
+                    .map(|obj| obj.keys().any(|k| k.contains(".vision.")))
+                    .unwrap_or(false);
+                if caps_has_vision || info_has_vision {
+                    let param_str = body
+                        .pointer("/details/parameter_size")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_ascii_uppercase();
+                    let large_model = param_str.contains("9B")
+                        || param_str.contains("12B")
+                        || param_str.contains("14B")
+                        || param_str.contains("27B")
+                        || param_str.contains("32B")
+                        || trimmed.to_ascii_lowercase().contains("9b")
+                        || trimmed.to_ascii_lowercase().contains("27b");
+                    let max_imgs = if large_model { 4 } else { 3 };
+                    result = (true, max_imgs);
+                }
+            }
+        }
+    }
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, result);
+    }
+    result
+}
+
 pub async fn check_engine(port: u16, preferred: &str) -> Value {
     match list_local_models(port).await {
         Ok(models) => {
@@ -173,6 +232,7 @@ pub async fn check_engine(port: u16, preferred: &str) -> Value {
                 .or_else(|| names.first())
                 .cloned()
                 .unwrap_or_default();
+            let (vision, max_images) = inspect_model_vision(port, &active).await;
             let msg = if active.is_empty() {
                 "本地 Ollama 已连接，但未检测到对话模型权重".to_string()
             } else {
@@ -184,6 +244,8 @@ pub async fn check_engine(port: u16, preferred: &str) -> Value {
                 "port": port,
                 "models": models,
                 "activeModel": active,
+                "vision": vision,
+                "maxImages": max_images,
                 "message": msg
             })
         }
@@ -195,6 +257,8 @@ pub async fn check_engine(port: u16, preferred: &str) -> Value {
                 "port": port,
                 "models": [],
                 "activeModel": "",
+                "vision": false,
+                "maxImages": 0,
                 "message": if installed {
                     format!("本机已安装 Ollama，但尚未启动（端口 {port}）")
                 } else {
@@ -309,23 +373,33 @@ pub async fn generate_text(
         .to_string())
 }
 
-pub async fn analyze_image(
+pub async fn analyze_images(
     model: &str,
     port: u16,
     system: &str,
     user_prompt: &str,
-    data_url_or_b64: &str,
+    data_urls: &[String],
     num_predict: i32,
 ) -> Result<String, String> {
     if model.trim().is_empty() {
         return Err("未指定本地多模态模型".to_string());
     }
-    let raw_b64 = data_url_or_b64
-        .trim()
-        .split_once(";base64,")
-        .map(|(_, b)| b)
-        .unwrap_or_else(|| data_url_or_b64.trim());
-    if raw_b64.is_empty() {
+    let raw_images: Vec<String> = data_urls
+        .iter()
+        .filter_map(|d| {
+            let s = d
+                .trim()
+                .split_once(";base64,")
+                .map(|(_, b)| b)
+                .unwrap_or_else(|| d.trim());
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
+        })
+        .collect();
+    if raw_images.is_empty() {
         return Err("缺少图片数据".to_string());
     }
     let client = loopback_client(120);
@@ -333,7 +407,7 @@ pub async fn analyze_image(
         "model": model,
         "messages": [
             { "role": "system", "content": system },
-            { "role": "user", "content": user_prompt, "images": [raw_b64] }
+            { "role": "user", "content": user_prompt, "images": raw_images }
         ],
         "think": false,
         "stream": false,
@@ -362,6 +436,25 @@ pub async fn analyze_image(
         .unwrap_or("")
         .trim()
         .to_string())
+}
+
+pub async fn analyze_image(
+    model: &str,
+    port: u16,
+    system: &str,
+    user_prompt: &str,
+    data_url_or_b64: &str,
+    num_predict: i32,
+) -> Result<String, String> {
+    analyze_images(
+        model,
+        port,
+        system,
+        user_prompt,
+        &[data_url_or_b64.to_string()],
+        num_predict,
+    )
+    .await
 }
 
 pub async fn generate_json(
