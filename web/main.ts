@@ -366,7 +366,7 @@ let editingCard = false;
 let dirtyCard = false;
 let reportEditing = false;
 let lobbySearch = '';
-let facilitatorCompact = false;
+let facilitatorCompact = typeof window !== 'undefined' && window.innerHeight <= 860;
 
 // Unsent user input drafts (preserved across re-renders & voice/status updates)
 const composerDrafts: Record<number, string> = {};
@@ -2288,7 +2288,7 @@ function renderStage() {
     : '';
 
   const chatPanelInnerHtml = `
-        <div class="facilitator-bar" ${facilitatorCompact ? 'style="padding:7px 14px"' : ''}>
+        <div class="facilitator-bar ${facilitatorCompact ? 'is-compact' : ''}">
           <div class="facilitator-top">
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
@@ -2298,13 +2298,19 @@ function renderStage() {
               </div>
             </div>
             <div class="facilitator-controls">
+              <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
+                ${
+                  voiceLive
+                    ? t('⏹ 停止语音', '⏹ Stop Voice')
+                    : facilitatorCompact
+                      ? t('🎙️ 语音引导', '🎙️ Voice')
+                      : t('🎙️ 开启全双工语音引导', '🎙️ Start Duplex Voice')
+                }
+              </button>
               ${
                 facilitatorCompact
                   ? ''
-                  : `<button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
-                ${voiceLive ? t('⏹ 停止语音引导', '⏹ Stop Voice Guide') : t('🎙️ 开启全双工语音引导', '🎙️ Start Duplex Voice')}
-              </button>
-              <button id="btn-voice-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
+                  : `<button id="btn-voice-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
               <button id="btn-voice-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-voice-speed" type="button" title="${t('点击切换引导师播报语速', 'Click to cycle facilitator speech speed')}">${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>
               <button id="btn-voice-stop-speak" type="button">${t('静音打断', 'Mute')}</button>`
@@ -2313,47 +2319,47 @@ function renderStage() {
             </div>
           </div>
         </div>
-        <div class="table-action-card">
-          <div class="table-action-text">${escapeHtml(stepTableAction)}</div>
-          <div class="table-action-btns">
-            <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
-              ${
-                idx === 1 && !st.ready
-                  ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
-                  : idx === 1 && st.ready
-                    ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
-                    : t(
-                        `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
-                        `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
-                      )
-              }
-            </button>
-            <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
-              ${t('📷 上传白板/便利贴', '📷 Upload Whiteboard')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
-            </label>
-            <button type="button" class="table-act-btn" id="btn-step-method-guide">
-              ${t('💡 本步方法微课', '💡 Method Guide')}
-            </button>
-            <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
-          </div>
-          ${
-            st.boardPhotos?.length
-              ? `<div class="board-photo-strip">
-                  ${st.boardPhotos
-                    .map(
-                      (p) => `
-                    <div class="board-photo-chip" title="${escapeHtml(p.name)}">
-                      <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" />
-                      <button type="button" class="board-photo-del" data-del-board-photo="${escapeHtml(p.id)}" title="${t('移除照片', 'Remove photo')}">×</button>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
-        </div>
         ${fieldPillsHtml}
         <div class="conversation" id="conversation">
+          <div class="table-action-card">
+            <div class="table-action-text">${escapeHtml(stepTableAction)}</div>
+            <div class="table-action-btns">
+              <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
+                ${
+                  idx === 1 && !st.ready
+                    ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
+                    : idx === 1 && st.ready
+                      ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
+                      : t(
+                          `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
+                          `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
+                        )
+                }
+              </button>
+              <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
+                ${t('📷 上传白板/便利贴', '📷 Upload Whiteboard')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
+              </label>
+              <button type="button" class="table-act-btn" id="btn-step-method-guide">
+                ${t('💡 本步方法微课', '💡 Method Guide')}
+              </button>
+              <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
+            </div>
+            ${
+              st.boardPhotos?.length
+                ? `<div class="board-photo-strip">
+                    ${st.boardPhotos
+                      .map(
+                        (p) => `
+                      <div class="board-photo-chip" title="${escapeHtml(p.name)}">
+                        <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" />
+                        <button type="button" class="board-photo-del" data-del-board-photo="${escapeHtml(p.id)}" title="${t('移除照片', 'Remove photo')}">×</button>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
           <div class="turn">
             <div class="turn-head">
               <span class="avatar">AI</span>
@@ -4592,7 +4598,7 @@ function renderReportPage() {
   appEl.innerHTML = `
     <div class="stage-work">
       <section class="panel chat-panel">
-        <div class="facilitator-bar" ${facilitatorCompact ? 'style="padding:7px 14px"' : ''}>
+        <div class="facilitator-bar ${facilitatorCompact ? 'is-compact' : ''}">
           <div class="facilitator-top">
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
@@ -4604,7 +4610,7 @@ function renderReportPage() {
             <div class="facilitator-controls">
               ${
                 facilitatorCompact
-                  ? ''
+                  ? `<button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
                   : `<button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
               <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
@@ -4613,8 +4619,8 @@ function renderReportPage() {
             </div>
           </div>
         </div>
-        <div class="table-action-card">${t('📌 桌面白板动作：请小组一起回顾白板上的全部成果便利贴，补充团队分工、实施进展或成效证据，由引导师整合成六章项目报告并导出 PDF。', '📌 Tabletop Activity: Review all sticky notes on your whiteboard together, add team roles, pilot progress, or evidence, then synthesize into a 6-chapter PDF report.')}</div>
         <div class="conversation" id="conversation">
+          <div class="table-action-card">${t('📌 桌面白板动作：请小组一起回顾白板上的全部成果便利贴，补充团队分工、实施进展或成效证据，由引导师整合成六章项目报告并导出 PDF。', '📌 Tabletop Activity: Review all sticky notes on your whiteboard together, add team roles, pilot progress, or evidence, then synthesize into a 6-chapter PDF report.')}</div>
           <div class="turn">
             <div class="turn-head">
               <span class="avatar">AI</span>
