@@ -193,6 +193,23 @@ func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
             ctx.drawPDFPage(firstPage)
             ctx.restoreGState()
 
+            // Add subtle editorial page number footer on multi-page reports (never on 1-page cards)
+            if pageCount > 1 && pageIndex > 0 {
+                let pageLabel = "第 \(pageIndex + 1) / \(pageCount) 页" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 8.5, weight: .medium),
+                    .foregroundColor: NSColor(white: 0.48, alpha: 1.0)
+                ]
+                let textSize = pageLabel.size(withAttributes: attrs)
+                let tx = (targetSize.width - textSize.width) / 2.0
+                let ty: CGFloat = 15.0
+                NSGraphicsContext.saveGraphicsState()
+                let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+                NSGraphicsContext.current = nsCtx
+                pageLabel.draw(at: NSPoint(x: tx, y: ty), withAttributes: attrs)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
             ctx.endPDFPage()
         }
         ctx.closePDF()
@@ -352,26 +369,46 @@ final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
                     }
                 }
 
-                // 2. Prevent atomic blocks from being sliced across page boundaries
-                var sel = '.rep-sec-head, .rep-spotlight, .rep-quote, .rep-grid-2, .rep-grid-3, .rep-proto-hero, .rep-sb-card, .rep-feedback-grid, .rep-photo-grid, .rep-vote-list, .rep-md-card, .rep-md-body h2, .rep-md-body h3, .rep-md-body p';
+                // 2. Prevent atomic blocks & section headers from being orphaned or sliced across page boundaries
+                var sel = '.rep-sec-head, .rep-spotlight, .rep-quote, .rep-grid-2, .rep-grid-3, .rep-proto-hero, .rep-sb-card, .rep-fg-grid, .rep-fg, .rep-photo-grid, .rep-vote-list, .rep-narrative, .rep-md-card, .rep-md-body h2, .rep-md-body h3, .rep-md-body p';
                 var els = Array.from(document.querySelectorAll(sel));
-                for (var pass = 0; pass < 2; pass++) {
+                for (var pass = 0; pass < 3; pass++) {
                     for (var i = 0; i < els.length; i++) {
                         var el = els[i];
                         var r = el.getBoundingClientRect();
-                        if (!r || r.height <= 0 || r.height > pageH * 0.88) continue;
+                        if (!r || r.height <= 0 || r.height > pageH * 0.90) continue;
                         var top = r.top + window.scrollY;
                         var bottom = r.bottom + window.scrollY;
+                        // Keep section header attached to its immediately following content block
+                        if (el.classList.contains('rep-sec-head') && el.nextElementSibling) {
+                            var nr = el.nextElementSibling.getBoundingClientRect();
+                            if (nr && nr.height > 0 && (r.height + nr.height) < pageH * 0.85) {
+                                bottom = Math.max(bottom, nr.bottom + window.scrollY);
+                            }
+                        }
                         var startPage = Math.floor((top + 2) / pageH);
                         var endPage = Math.floor((bottom - 2) / pageH);
                         if (endPage > startPage) {
-                            var targetTop = (startPage + 1) * pageH + 6;
+                            var targetTop = (startPage + 1) * pageH + 8;
                             var delta = Math.ceil(targetTop - top);
                             if (delta > 0 && delta < pageH) {
                                 var curMt = parseFloat(getComputedStyle(el).marginTop || '0') || 0;
                                 el.style.marginTop = (curMt + delta) + 'px';
                             }
                         }
+                    }
+                }
+
+                // 3. After block alignment, honor explicit .break-before sections cleanly at the top of the next page
+                var breakEls = Array.from(document.querySelectorAll('.break-before'));
+                for (var bi = 0; bi < breakEls.length; bi++) {
+                    var be = breakEls[bi];
+                    var br = be.getBoundingClientRect();
+                    var bTop = br.top + window.scrollY;
+                    var mod = bTop % pageH;
+                    if (mod > 48) {
+                        var bPad = Math.ceil(pageH - mod) + 6;
+                        be.style.marginTop = (parseFloat(getComputedStyle(be).marginTop || '0') + bPad) + 'px';
                     }
                 }
                 return true;

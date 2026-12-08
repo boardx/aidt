@@ -376,7 +376,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   });
 
-  // Card 2-1: Add interviewee & goal context strip above the question sections
+  // Card 2-1: Add interviewee & goal context strip + clean field-note writing lines
   if (cardIndex === 1) {
     const interviewee = st.fields['访谈对象'] || '';
     const goal = st.fields['想了解什么'] || '';
@@ -387,6 +387,16 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       meta.innerHTML = `<div><strong style="color:#b83a3a;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈对象', 'Interviewee')}</strong><span>${escapeHtml(interviewee || '—')}</span></div><div><strong style="color:#0a7a61;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈目标', 'Interview Goal')}</strong><span>${escapeHtml(goal || '—')}</span></div>`;
       doc.querySelector('.rule')?.after(meta);
     }
+    doc.querySelectorAll('main .field').forEach((f) => {
+      const tb = f.querySelector('[role=textbox]') as HTMLElement | null;
+      if (tb) tb.style.flex = '0 0 auto';
+      const noteBlock = doc.createElement('div');
+      noteBlock.className = 'field-notes-lines';
+      noteBlock.style.cssText = 'margin-top:auto;padding-top:10px;border-top:1px dashed #e2ded5;flex:none';
+      noteBlock.innerHTML = `<span style="display:block;font-size:11px;color:#8a857c;margin-bottom:6px;font-weight:600">${t('现场访谈速记区（打印后手写记录）', 'Field Notes (Handwritten during interview)')}</span>` +
+        Array.from({ length: 4 }, () => `<p style="margin:0;height:26px;border-bottom:1px dashed #dfdad0">&nbsp;</p>`).join('');
+      f.append(noteBlock);
+    });
   }
 
   // Card 1-1: Highlight chosen proposition
@@ -493,7 +503,31 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
         elapsedMs?: number;
       }> = Array.isArray((st as any).storyboardFrames) ? (st as any).storyboardFrames : [];
 
-      if (sbFrames.length > 0) {
+      const scenario = st.prototypeScenario || '';
+      const formaList = Array.isArray(st.forma3dGallery) ? st.forma3dGallery : [];
+      const selectedForma =
+        formaList.find((v) => v.id === st.selectedForma3dId) ||
+        (formaList.length > 0 ? formaList[formaList.length - 1] : null);
+      const is3dDelivery = scenario === '3d-forma' && Boolean(selectedForma?.previewDataUrl || st.customPrototypeImage);
+      const isStoryboardDelivery =
+        !is3dDelivery &&
+        (scenario === 'storyboard' || (!scenario && !st.customPrototypeImage && !selectedForma)) &&
+        sbFrames.length > 0;
+
+      if (is3dDelivery) {
+        const imgSrc = selectedForma?.previewDataUrl || st.customPrototypeImage || '';
+        const img = doc.createElement('img');
+        img.src = imgSrc;
+        img.alt = t('3D 实体建模原型四视图', '3D Prototype Four-View Blueprint');
+        img.style.cssText = 'display:block;width:100%;max-height:460px;object-fit:contain;border-radius:8px;background:#f7f5f0;border:1px solid #e6e2da';
+        gallery.append(img);
+        if (selectedForma) {
+          const badge = doc.createElement('div');
+          badge.style.cssText = 'margin-top:6px;padding:7px 12px;border-radius:8px;background:#eef7f3;border:1px solid #cfe3da;color:#0a7a61;font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;align-items:center;width:100%';
+          badge.innerHTML = `<span>🧊 ${t(`最终交付：3D 实体建模原型 V${selectedForma.version}`, `Final Deliverable: 3D Prototype V${selectedForma.version}`)}${selectedForma.note ? ` · ${escapeHtml(selectedForma.note)}` : ''}</span><span>Forma + Sand3D · GLB / STL</span>`;
+          gallery.append(badge);
+        }
+      } else if (isStoryboardDelivery) {
         const grid = doc.createElement('div');
         grid.className = 'storyboard-frames-grid';
         sbFrames.forEach((frame, idx) => {
@@ -568,14 +602,26 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   }
 
-  // Card 6-1: Test Checklist
+  // Card 6-1: Test Checklist (dynamic prototype version label)
   if (cardIndex === 7) {
+    const st5 = ws.steps[4];
+    const sbCount = Array.isArray(st5?.storyboardFrames) ? st5.storyboardFrames.length : 0;
+    const formaList = Array.isArray(st5?.forma3dGallery) ? st5.forma3dGallery : [];
+    const selForma = formaList.find((v) => v.id === st5?.selectedForma3dId) || formaList[formaList.length - 1];
     const protoNames = isEn()
-      ? ['UI Wireframe', 'Facility Concept', '9-Panel Storyboard']
-      : ['UI 界面示意', '设施概念示意', '九宫格故事板'];
-    const pIdx = ws.steps[4]?.prototypeImage;
+      ? ['UI Wireframe', 'Facility Concept', `${sbCount || 6}-Panel Storyboard`]
+      : ['UI 界面示意', '设施概念示意', `${sbCount || 6} 格故事板原型`];
+    const pIdx = st5?.prototypeImage;
     const srcEl = getFieldEl('使用的原型版本');
-    if (srcEl) srcEl.textContent = pIdx !== null && pIdx !== undefined ? protoNames[pIdx] : t('本轮已确认原型', 'Confirmed Prototype');
+    if (srcEl) {
+      if (st5?.prototypeScenario === '3d-forma' && selForma) {
+        srcEl.textContent = t(`3D 实体建模原型（V${selForma.version} · GLB/STL）`, `3D Prototype (V${selForma.version} · GLB/STL)`);
+      } else if (st5?.prototypeScenario === 'storyboard' && sbCount > 0) {
+        srcEl.textContent = t(`分镜故事板原型（共 ${sbCount} 步）`, `Storyboard Prototype (${sbCount} Frames)`);
+      } else {
+        srcEl.textContent = pIdx !== null && pIdx !== undefined ? protoNames[pIdx] : t('本轮已确认原型', 'Confirmed Prototype');
+      }
+    }
     const taskEl = getFieldEl('要请参与者做什么');
     if (taskEl)
       taskEl.textContent =
@@ -589,6 +635,44 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       );
     const obsEl = getFieldEl('现场观察重点');
     if (obsEl) obsEl.textContent = st.fields['测试目标'] || '';
+    const qBox = getFieldEl('要问的问题')?.parentElement;
+    if (qBox) {
+      const tb = qBox.querySelector('[role=textbox]') as HTMLElement | null;
+      if (tb) tb.style.flex = '0 0 auto';
+      const tableWrap = doc.createElement('div');
+      tableWrap.style.cssText = 'margin-top:auto;padding-top:12px;border-top:1px dashed #e2ded5;flex:none';
+      tableWrap.innerHTML = `
+        <span style="display:block;font-size:11.5px;font-weight:700;color:#555;margin-bottom:6px">${t('现场走查观察记录表（打印手写）', 'Live Observation Log')}</span>
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;color:#444;background:#fff">
+          <thead><tr style="background:#f4f2ec"><th style="border:1px solid #e2ded5;padding:6px 8px;text-align:left;width:28%">${t('测试环节', 'Task Step')}</th><th style="border:1px solid #e2ded5;padding:6px 8px;text-align:center;width:22%">${t('顺畅 / 卡顿', 'Smooth?')}</th><th style="border:1px solid #e2ded5;padding:6px 8px;text-align:left">${t('原话与改进观察', 'Quotes & Notes')}</th></tr></thead>
+          <tbody>
+            ${[1, 2, 3, 4, 5].map((n) => `<tr><td style="border:1px solid #e2ded5;padding:12px 8px;color:#777">${t(`节点 0${n}`, `Step 0${n}`)}</td><td style="border:1px solid #e2ded5;padding:12px 8px;text-align:center;color:#999">☐ / ☐</td><td style="border:1px solid #e2ded5;padding:12px 8px"></td></tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+      qBox.append(tableWrap);
+    }
+  }
+
+  // Card 6-3: Iteration Record — add structured action plan table so the portrait sheet is crisp & purposeful
+  if (cardIndex === 9) {
+    const improveBox = getFieldEl('当前要改进的列表')?.parentElement || doc.querySelectorAll('main .field')[1];
+    if (improveBox) {
+      const tb = improveBox.querySelector('[role=textbox]') as HTMLElement | null;
+      if (tb) tb.style.flex = '0 0 auto';
+      const planWrap = doc.createElement('div');
+      planWrap.style.cssText = 'margin-top:auto;padding-top:10px;border-top:1px dashed #c8ddd4;flex:none';
+      planWrap.innerHTML = `
+        <span style="display:block;font-size:11.5px;font-weight:700;color:#0a7a61;margin-bottom:6px">${t('下一轮迭代行动分工表', 'Next-Sprint Action Plan')}</span>
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;color:#333;background:#fff">
+          <thead><tr style="background:#eef7f3"><th style="border:1px solid #cfe3da;padding:6px 8px;text-align:center;width:12%">${t('优先级', 'Pri')}</th><th style="border:1px solid #cfe3da;padding:6px 8px;text-align:left;width:48%">${t('具体改进事项', 'Action Item')}</th><th style="border:1px solid #cfe3da;padding:6px 8px;text-align:left;width:20%">${t('负责人', 'Owner')}</th><th style="border:1px solid #cfe3da;padding:6px 8px;text-align:left;width:20%">${t('验证节点', 'Check-in')}</th></tr></thead>
+          <tbody>
+            ${['P0', 'P1', 'P2'].map((p) => `<tr><td style="border:1px solid #cfe3da;padding:10px 8px;text-align:center;font-weight:700;color:#0a7a61">${p}</td><td style="border:1px solid #cfe3da;padding:10px 8px"></td><td style="border:1px solid #cfe3da;padding:10px 8px"></td><td style="border:1px solid #cfe3da;padding:10px 8px"></td></tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+      improveBox.append(planWrap);
+    }
   }
 
   // Card 6-2: Feedback Grid

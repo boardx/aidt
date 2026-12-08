@@ -1170,7 +1170,7 @@ async fn generate_storyboard_frames_llm(
         &prompt,
         schema,
         0.55,
-        2800,
+        1800,
     )
     .await
     {
@@ -1868,10 +1868,73 @@ async fn api_step_action(
                 .get("count")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(6) as usize;
-            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let extra = collect_step_iteration_context(&ws, 4, feedback);
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let lang = body.get("lang").and_then(|v| v.as_str()).unwrap_or("zh").to_string();
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(&job_id, json!({ "status": "running" }));
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到该工作坊" }));
+                        return;
+                    };
+                    let extra = collect_step_iteration_context(&latest_ws, 4, &feedback);
+                    let mut frames = generate_storyboard_frames_llm(&latest_ws, count, &extra, &bg_model, port).await;
+                    let needs_prompt_fill = lang == "en"
+                        || frames.iter().any(|f| f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty());
+                    if needs_prompt_fill {
+                        let pairs: Vec<(String, String)> = frames
+                            .iter()
+                            .map(|f| (
+                                f.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                                f.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            ))
+                            .collect();
+                        let idea = latest_ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
+                        let purpose = latest_ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
+                        let hmw = latest_ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
+                        let style = latest_ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+                        let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &lang, &bg_model, port).await;
+                        for (i, f) in frames.iter_mut().enumerate() {
+                            if let Some(p) = prompts.get(i) {
+                                if lang == "en" || f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
+                                    f["imagePrompt"] = json!(p);
+                                }
+                            }
+                        }
+                        latest_ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                    }
+                    let n = frames.len();
+                    latest_ws["steps"][4]["storyboardFrames"] = json!(frames);
+                    latest_ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+                    latest_ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {n} 步 · 戏剧结构分镜，每步独立单场景渲染）"));
+                    if let Some(notes) = latest_ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                        let label = if feedback.is_empty() {
+                            format!("🔄 按戏剧结构重新生成 {n} 步分镜故事线")
+                        } else {
+                            format!("🔄 按戏剧结构迭代 {n} 步分镜故事线：{feedback}")
+                        };
+                        notes.push(json!({
+                            "value": label,
+                            "reply": format!("已按戏剧金字塔结构重新规划了 {n} 格故事板分镜与统一视觉生图提示词。"),
+                            "aiPowered": true,
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    set_async_job(&bg_job_id, json!({ "status": "done", "result": { "workshop": latest_ws } }));
+                });
+                return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+            }
+
+            let extra = collect_step_iteration_context(&ws, 4, &feedback);
             let mut frames = generate_storyboard_frames_llm(&ws, count, &extra, &model, port).await;
-            let lang = body.get("lang").and_then(|v| v.as_str()).unwrap_or("zh");
             let needs_prompt_fill = lang == "en"
                 || frames.iter().any(|f| f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty());
             if needs_prompt_fill {
@@ -1888,7 +1951,7 @@ async fn api_step_action(
                 let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
                 let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
                 let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
-                let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, lang, &model, port).await;
+                let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &lang, &model, port).await;
                 for (i, f) in frames.iter_mut().enumerate() {
                     if let Some(p) = prompts.get(i) {
                         if lang == "en" || f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
@@ -1898,13 +1961,15 @@ async fn api_step_action(
                 }
                 ws["steps"][4]["storyboardAnchor"] = json!(anchor);
             }
+            let n = frames.len();
             ws["steps"][4]["storyboardFrames"] = json!(frames);
             ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+            ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {n} 步 · 戏剧结构分镜，每步独立单场景渲染）"));
             if !feedback.is_empty() {
                 if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                     notes.push(json!({
-                        "value": format!("🔄 迭代分镜故事线：{feedback}"),
-                        "reply": format!("已结合你的新想法重新规划了 {} 格故事板分镜与生图提示词。", frames.len()),
+                        "value": format!("🔄 迭代 {n} 步分镜故事线：{feedback}"),
+                        "reply": format!("已结合你的新想法重新规划了 {n} 格故事板分镜与生图提示词。"),
                         "aiPowered": true,
                         "timestamp": chrono::Utc::now().to_rfc3339()
                     }));
@@ -2084,14 +2149,22 @@ async fn api_step_action(
             if let Some(item) = found {
                 let preview = item.get("previewDataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let ver_num = item.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+                let note_str = item.get("note").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                ws["steps"][4]["prototypeScenario"] = json!("3d-forma");
                 ws["steps"][4]["customPrototypeImage"] = json!(preview);
                 ws["steps"][4]["selectedForma3dId"] = json!(ver_id);
                 ws["steps"][4]["prototypeImage"] = json!(1);
+                ws["steps"][4]["ready"] = json!(true);
                 ws["steps"][4]["canConfirm"] = json!(true);
+                if !note_str.is_empty() {
+                    ws["steps"][4]["fields"]["展示图说明"] = json!(format!("3D 实体建模原型 V{ver_num}（Forma + Sand3D · 含 GLB / STL 可 3D 打印文件）：{note_str}"));
+                } else {
+                    ws["steps"][4]["fields"]["展示图说明"] = json!(format!("3D 实体建模原型 V{ver_num}（Forma + Sand3D · 含四视图工程预览与 GLB / STL 交付文件）"));
+                }
                 if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                     notes.push(json!({
-                        "value": format!("选定 3D 实体原型 V{ver_num} 到右侧产物板"),
-                        "reply": format!("已将 3D 原型 V{ver_num} 四视图锁定至原型说明卡（5-1）！"),
+                        "value": format!("选定 3D 实体原型 V{ver_num} 作为最终交付产物"),
+                        "reply": format!("已将 3D 实体原型 V{ver_num} 锁定至右侧原型展示板（5-1）！核对无误后即可点击「确认本步成果」进入第 06 步测试。"),
                         "aiPowered": false,
                         "timestamp": chrono::Utc::now().to_rfc3339()
                     }));

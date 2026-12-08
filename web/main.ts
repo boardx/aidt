@@ -86,11 +86,12 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.13';
+let appVersion = '2.2.14';
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
 let storyboardUsePrevRef = true;
+let storyboardCountDraft: number | null = null;
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
 let imageStatus: ImageEngineStatus = {
@@ -4058,7 +4059,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       b.disabled = busy;
       b.onclick = () => {
         const nextStyle = sc.id === 'storyboard' ? 'storyboard' : curStyle;
-        void runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: nextStyle }, []);
+        void runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: nextStyle }, [6]);
       };
       scChips.append(b);
     });
@@ -4233,9 +4234,9 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           pickBtn.className = isSelected ? 'primary' : '';
           pickBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
           pickBtn.textContent = isSelected
-            ? t('✓ 已选为最终输出产物（5-1）', '✓ Selected for Card 5-1')
-            : t(`选用 3D V${ver.version} 到产物卡片`, `Use 3D V${ver.version} for Card 5-1`);
-          pickBtn.disabled = busy || isSelected;
+            ? t('✓ 已锁定为最终交付 3D 原型（点此重新同步 5-1）', '✓ Locked as Final 3D Deliverable (Sync 5-1)')
+            : t(`✓ 确认为最终交付 3D 原型 V${ver.version}（同步 5-1）`, `✓ Confirm 3D V${ver.version} as Final Deliverable (5-1)`);
+          pickBtn.disabled = busy;
           pickBtn.onclick = () => runStepAction(4, { action: 'select_forma_version', versionId: ver.id }, [6]);
           card.append(pickBtn);
           grid3d.append(card);
@@ -4295,10 +4296,65 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }));
       };
 
-      const countWrap = document.createElement('label');
+      const currentCount = storyboardCountDraft ?? frames.length;
+      const countWrap = document.createElement('div');
       countWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px';
-      countWrap.innerHTML = `<span>${t('故事步骤数', 'Steps')}</span><input id="sb-step-count" type="number" min="3" max="12" value="${frames.length}" style="width:52px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:center" />`;
+      countWrap.innerHTML = `
+        <span>${t('故事步骤数', 'Steps')}</span>
+        <button type="button" class="sb-preset-btn ${currentCount === 6 ? 'primary' : ''}" data-sb-preset="6" style="font-size:11.5px;padding:2px 8px">${t('6 步（六宫格）', '6 Steps')}</button>
+        <button type="button" class="sb-preset-btn ${currentCount === 9 ? 'primary' : ''}" data-sb-preset="9" style="font-size:11.5px;padding:2px 8px">${t('9 步（九宫格）', '9 Steps')}</button>
+        <input id="sb-step-count" type="number" min="3" max="12" value="${currentCount}" style="width:48px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:center" />
+      `;
+      const countInputEl = countWrap.querySelector('#sb-step-count') as HTMLInputElement;
+      countInputEl.addEventListener('input', () => {
+        const v = Number(countInputEl.value);
+        if (Number.isFinite(v) && v >= 3 && v <= 12) storyboardCountDraft = v;
+      });
+      countWrap.querySelectorAll<HTMLButtonElement>('.sb-preset-btn').forEach((pb) => {
+        pb.addEventListener('click', () => {
+          const v = Number(pb.dataset.sbPreset || 6);
+          storyboardCountDraft = v;
+          countInputEl.value = String(v);
+          countWrap.querySelectorAll<HTMLButtonElement>('.sb-preset-btn').forEach((x) => {
+            x.classList.toggle('primary', Number(x.dataset.sbPreset) === v);
+          });
+        });
+      });
       secGen.append(countWrap);
+
+      const triggerRegenStoryboardAsync = async (feedback: string) => {
+        if (!workshop || busy) return;
+        const count = Math.max(3, Math.min(12, Number(countInputEl.value) || storyboardCountDraft || 6));
+        storyboardCountDraft = count;
+        busy = true;
+        renderTopbar();
+        render();
+        showToast(t(`⏳ 正在按戏剧结构生成 ${count} 步分镜故事线与生图提示词…`, `⏳ Generating ${count}-step dramatic storyboard…`), 'ok');
+        try {
+          const done = await apiWithJobPoll<{ workshop: Workshop }>(
+            `/api/workshops/${workshop.id}/steps/4/action`,
+            {
+              action: 'regenerate_storyboard_frames',
+              count,
+              lang: isEn() ? 'en' : 'zh',
+              feedback,
+              engine: currentEnginePayload(),
+            }
+          );
+          if (done.workshop) {
+            workshop = done.workshop;
+          }
+          storyboardCountDraft = workshop.steps[4]?.storyboardFrames?.length || count;
+          await syncMaterializedArtifacts(4, [6]);
+          showToast(t(`✓ 已按戏剧结构生成 ${storyboardCountDraft} 步分镜故事线`, `✓ Generated ${storyboardCountDraft}-step dramatic storyboard`), 'ok');
+        } catch (err) {
+          showToast((err as Error).message || t('重新生成分镜故事线失败，请重试', 'Failed to regenerate storyboard'), 'error');
+        } finally {
+          busy = false;
+          renderTopbar();
+          render();
+        }
+      };
 
       const regenStoryBtn = document.createElement('button');
       regenStoryBtn.type = 'button';
@@ -4307,10 +4363,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       regenStoryBtn.disabled = busy;
       regenStoryBtn.textContent = t('🔄 重新生成分镜故事线', '🔄 Regenerate Storyline');
       regenStoryBtn.onclick = () => {
-        const countInput = countWrap.querySelector('#sb-step-count') as HTMLInputElement | null;
-        const count = Math.max(3, Math.min(12, Number(countInput?.value) || 9));
         const fb = iterDraftByKey.get(`step4-sb-${workshop?.id || ''}`) || '';
-        void runStepAction(4, { action: 'regenerate_storyboard_frames', count, lang: isEn() ? 'en' : 'zh', feedback: fb }, [6]);
+        void triggerRegenStoryboardAsync(fb);
       };
       secGen.append(regenStoryBtn);
       const sbIterWrap = createOptionIterationPanel({
@@ -4319,11 +4373,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         placeholder: t('输入或语音补充想突出的情节、人物动作、转折或结尾画面…', 'Type or speak story tweaks, character actions, or ending scenes…'),
         buttonLabel: t('🔄 按新想法重新规划故事线', '🔄 Iterate Storyline'),
         disabled: busy,
-        onSubmit: (feedback) => {
-          const countInput = countWrap.querySelector('#sb-step-count') as HTMLInputElement | null;
-          const count = Math.max(3, Math.min(12, Number(countInput?.value) || 9));
-          return runStepAction(4, { action: 'regenerate_storyboard_frames', count, lang: isEn() ? 'en' : 'zh', feedback }, [6]);
-        },
+        onSubmit: (feedback) => triggerRegenStoryboardAsync(feedback),
       });
       sbIterWrap.style.width = '100%';
       secGen.append(sbIterWrap);

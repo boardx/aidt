@@ -501,15 +501,25 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
     englishPrompt?: string;
     elapsedMs?: number;
   }> = Array.isArray((s5 as any)?.storyboardFrames) ? (s5 as any).storyboardFrames : [];
-  const hasIllustratedStoryboard = storyboardFrames.length > 0 && storyboardFrames.some((f) => Boolean(f?.dataUrl));
+  const forma3dList = s5?.forma3dGallery || [];
+  const selectedForma =
+    forma3dList.find((v) => v.id === s5?.selectedForma3dId) ||
+    (forma3dList.length ? forma3dList[forma3dList.length - 1] : null);
+  const is3dPrimary = s5?.prototypeScenario === '3d-forma' && Boolean(selectedForma?.previewDataUrl || s5?.customPrototypeImage);
+  const hasIllustratedStoryboard =
+    !is3dPrimary && storyboardFrames.length > 0 && storyboardFrames.some((f) => Boolean(f?.dataUrl));
   const selectedVer =
     gallery.find((v) => v.id === s5?.selectedPrototypeId) || (gallery.length ? gallery[gallery.length - 1] : null);
-  const heroProtoImg = selectedVer?.dataUrl || s5?.customPrototypeImage || '';
-  const heroProtoLabel = selectedVer
-    ? `V${selectedVer.version} · ${selectedVer.scenario || s5?.prototypeScenario || 'prototype'} · ${selectedVer.style || s5?.prototypeStyle || ''}`
-    : s5?.customPrototypeImage
-      ? t('小组上传手绘原型图', 'Team Uploaded Sketch Prototype')
-      : '';
+  const heroProtoImg = is3dPrimary
+    ? selectedForma?.previewDataUrl || s5?.customPrototypeImage || ''
+    : selectedVer?.dataUrl || s5?.customPrototypeImage || '';
+  const heroProtoLabel = is3dPrimary
+    ? `3D V${selectedForma?.version || 1} · Forma + Sand3D (GLB / STL)${selectedForma?.note ? ` · ${selectedForma.note}` : ''}`
+    : selectedVer
+      ? `V${selectedVer.version} · ${selectedVer.scenario || s5?.prototypeScenario || 'prototype'} · ${selectedVer.style || s5?.prototypeStyle || ''}`
+      : s5?.customPrototypeImage
+        ? t('小组上传手绘原型图', 'Team Uploaded Sketch Prototype')
+        : '';
 
   // Step 06 4-quadrant feedback grid
   const fg = s6?.feedbackGrid;
@@ -628,7 +638,7 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
         }
         ${
           fieldVal(ws, 1, '一句原话') || fieldVal(ws, 1, '用户原话')
-            ? `<blockquote class="rep-quote">“${esc(fieldVal(ws, 1, '一句原话') || fieldVal(ws, 1, '用户原话'))}”</blockquote>`
+            ? `<blockquote class="rep-quote">“${esc((fieldVal(ws, 1, '一句原话') || fieldVal(ws, 1, '用户原话')).replace(/^[“"「『]+|[”"」』]+$/g, ''))}”</blockquote>`
             : ''
         }
         <div class="rep-grid-2">
@@ -806,10 +816,10 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
             : ''
         }
         <div class="rep-fg-grid">
-          <div class="rep-fg pos"><strong>＋ ${t('亮点与认可 (Worked Well)', 'Likes / Worked Well')}</strong><p>${esc(fgPos)}</p></div>
-          <div class="rep-fg neg"><strong>－ ${t('问题与槽点 (Needs Change)', 'Constructive Criticism')}</strong><p>${esc(fgNeg)}</p></div>
-          <div class="rep-fg q"><strong>？ ${t('新疑问 (Questions)', 'Questions Raised')}</strong><p>${esc(fgQ)}</p></div>
-          <div class="rep-fg idea"><strong>✦ ${t('新点子与改进 (New Ideas)', 'New Ideas & Improvements')}</strong><p>${esc(fgIdea)}</p></div>
+          <div class="rep-fg pos"><strong>＋ ${t('亮点与认可 (Worked Well)', 'Likes / Worked Well')}</strong><p>${esc(fgPos).replaceAll('\n', '<br/>')}</p></div>
+          <div class="rep-fg neg"><strong>－ ${t('问题与槽点 (Needs Change)', 'Constructive Criticism')}</strong><p>${esc(fgNeg).replaceAll('\n', '<br/>')}</p></div>
+          <div class="rep-fg q"><strong>？ ${t('新疑问 (Questions)', 'Questions Raised')}</strong><p>${esc(fgQ).replaceAll('\n', '<br/>')}</p></div>
+          <div class="rep-fg idea"><strong>✦ ${t('新点子与改进 (New Ideas)', 'New Ideas & Improvements')}</strong><p>${esc(fgIdea).replaceAll('\n', '<br/>')}</p></div>
         </div>
         ${renderPhotosGrid(s6?.boardPhotos || [], t('第06步白板', 'Step 06 Board'))}
       </section>
