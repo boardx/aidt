@@ -37,7 +37,7 @@ async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "version": env!("CARGO_PKG_VERSION"),
         "uptimeSecs": state.started_at.elapsed().as_secs(),
         "sttReady": voice::find_sensevoice_runtime(&state.store.root_dir).is_some(),
-        "kokoroReady": voice::find_kokoro_runtime(&state.store.root_dir).is_some(),
+        "qwenReady": voice::find_qwen_runtime(&state.store.root_dir).is_some(),
         "formaReady": forma::find_forma_binary(&state.store.root_dir).is_some()
     }))
 }
@@ -99,12 +99,12 @@ async fn api_voice_tts(
     Json(body): Json<Value>,
 ) -> Response {
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let speed = body.get("speed").and_then(|v| v.as_f64()).unwrap_or(0.92) as f32;
+    let speaker = if body["voice"] == "vivian" { "vivian" } else { "dylan" };
     if text.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少朗读文本");
     }
     let root = state.store.root_dir.clone();
-    match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, speed)).await {
+    match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, speaker)).await {
         Ok(Ok(b64)) => Json(json!({ "audioBase64": b64, "mimeType": "audio/wav" })).into_response(),
         Ok(Err(e)) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
