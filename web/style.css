@@ -2250,11 +2250,14 @@ button.ghost:hover:not(:disabled) {
   font-size: 11.5px;
   color: var(--muted);
   line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.proto-ver-meta > small {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --- Round 2: Lobby IA, Stats Strip, Member Chips & Filter Bar --- */

@@ -126,7 +126,9 @@ class SD15LCMRuntime:
             import torch
             from diffusers import DiffusionPipeline, LCMScheduler, StableDiffusionPipeline
 
-            dtype = torch.float16 if self.device in ("mps", "cuda") else torch.float32
+            # Apple Silicon MPS frequently produces NaN / all-black images in float16
+            # for SD 1.5 + LCM UNet/VAE; use float32 on MPS for crisp, reliable output.
+            dtype = torch.float16 if self.device == "cuda" else torch.float32
             local_only = os.environ.get("SD15_LOCAL_FILES_ONLY", "").strip() in (
                 "1",
                 "true",
@@ -181,6 +183,11 @@ class SD15LCMRuntime:
                         pass
 
             pipe = pipe.to(self.device)
+            if self.device == "cuda" and hasattr(pipe, "upcast_vae"):
+                try:
+                    pipe.upcast_vae()
+                except Exception:
+                    pass
             if hasattr(pipe, "enable_attention_slicing"):
                 pipe.enable_attention_slicing()
             if hasattr(pipe, "enable_vae_slicing"):
@@ -254,12 +261,29 @@ class SD15LCMRuntime:
         if negative_prompt and self._supports_negative_prompt:
             call_kwargs["negative_prompt"] = negative_prompt
 
+        def _is_all_black(pil_img: Any) -> bool:
+            try:
+                extrema = pil_img.convert("RGB").getextrema()
+                return all(hi == 0 for (_, hi) in extrema)
+            except Exception:
+                return False
+
         with self._infer_lock:
             t0 = time.perf_counter()
             try:
                 with torch.inference_mode():
                     result = pipe(**call_kwargs)
                 image = result.images[0]
+                if _is_all_black(image):
+                    print(
+                        f"[sd15-lcm] Detected all-black output on {self.device}; retrying in float32...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    pipe = pipe.to(dtype=torch.float32)
+                    with torch.inference_mode():
+                        result = pipe(**call_kwargs)
+                    image = result.images[0]
             finally:
                 if self.device == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
                     try:
@@ -274,6 +298,7 @@ class SD15LCMRuntime:
 
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
+        is_black = _is_all_black(image)
         buf = io.BytesIO()
         image.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -283,6 +308,8 @@ class SD15LCMRuntime:
             "elapsed_ms": elapsed_ms,
             "steps": num_steps,
             "model": self.model_label,
+            "device": self.device,
+            "is_black": is_black,
         }
 
 

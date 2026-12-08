@@ -137,12 +137,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.5-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.6-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.5-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.6-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -150,24 +150,27 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.5-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.5-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.6-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.6-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.5
+      - name: Attach installer to GitHub Release v2.2.6
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.5-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.5-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.6-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.6-x64.exe.sha256"
           )
-          gh release view v2.2.5 *> $null
+          gh release view v2.2.6 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.5 @files --clobber
+            gh release upload v2.2.6 @files --clobber
           } else {
-            gh release create v2.2.5 @files --title "AIDT 七步工作坊 v2.2.5" --notes "AIDT 七步工作坊 v2.2.5：修复 diffusers 要求 torch>=2.6 导致的依赖版本不兼容问题（检测 DummyObject 并自动安装/回退兼容版 PyTorch + Diffusers）。"
+            gh release create v2.2.6 @files --title "AIDT 七步工作坊 v2.2.6" --notes "AIDT 七步工作坊 v2.2.6：
+- 修复 Apple Silicon MPS 下 SD 1.5 + LCM fp16 生成全黑图片的问题（MPS 默认改用 float32 + 全黑检测自动重试），并在模型配置抽屉新增「🧪 测试对话」与「🧪 测试生图」一键实测（实时展示测试图与耗时）；
+- 第 05 步分镜故事板默认改为 9 步，支持自定义步骤数（3–12 步）、一键「🔄 重新生成分镜故事线」、以及对每一步的增/删/改；
+- 修复 3D 原型卡片下载按钮被 CSS 裁切的问题，新增离线 Three.js 3D 交互场景预览弹窗（360° 拖拽旋转/缩放/线框/自动旋转）与 .GLB/.STL 直接下载。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

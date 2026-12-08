@@ -1,6 +1,7 @@
 import './style.css';
 import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, WorkshopSummary } from './types';
+import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage } from './academy';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
@@ -87,6 +88,8 @@ function getMaxComposerImages(): number {
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
+let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
+let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
 let imageStatus: ImageEngineStatus = {
   ok: false,
   port: 8090,
@@ -1324,7 +1327,9 @@ function renderDrawer() {
           </label>
           <button id="eng-start" class="accent" ${busy ? 'disabled' : ''}>${t('启动本地 Ollama', 'Start Local Ollama')}</button>
           <button id="eng-check" ${busy ? 'disabled' : ''}>${t('检查模型', 'Check Models')}</button>
+          <button id="eng-test" class="ghost" ${busy || llmTestState.testing ? 'disabled' : ''}>${llmTestState.testing ? t('⏳ 测试中…', '⏳ Testing…') : t('🧪 测试对话', '🧪 Test LLM')}</button>
         </div>
+        ${llmTestState.text ? `<p class="drawer-note" style="margin-top:6px;padding:6px 10px;border-radius:8px;background:${llmTestState.ok ? '#ecfdf5' : '#fef2f2'};color:${llmTestState.ok ? '#065f46' : '#991b1b'}">${escapeHtml(llmTestState.text)}</p>` : ''}
         <p class="drawer-note">${t('纯本地隐私架构：强制使用 127.0.0.1 回环地址与 OLLAMA_NO_CLOUD=1，不连接远程云端模型，工作坊数据全部保存在本机。', 'Local-first privacy architecture: uses 127.0.0.1 loopback with OLLAMA_NO_CLOUD=1. All workshop data stays on your device.')}</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
@@ -1360,7 +1365,16 @@ function renderDrawer() {
           </label>
           <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t('✓ SD 1.5 + LCM 运行中', '✓ SD 1.5 + LCM Running') : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t('启动 SD 1.5 + LCM', 'Start SD 1.5 + LCM')}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>${t('检查图片引擎', 'Check Image')}</button>
+          <button id="image-test" class="ghost" ${busy || imageTestState.testing || imageStatus.installing ? 'disabled' : ''}>${imageTestState.testing ? t('⏳ 测试生图中…', '⏳ Generating…') : t('🧪 测试生图', '🧪 Test Image')}</button>
         </div>
+        ${
+          imageTestState.text
+            ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:${imageTestState.ok ? '#ecfdf5' : '#fef2f2'};color:${imageTestState.ok ? '#065f46' : '#991b1b'};font-size:12px;display:flex;gap:10px;align-items:center">
+                ${imageTestState.dataUrl ? `<img src="${imageTestState.dataUrl}" alt="SD test" style="width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid rgba(0,0,0,0.12);flex-shrink:0" />` : ''}
+                <div>${escapeHtml(imageTestState.text)}</div>
+              </div>`
+            : ''
+        }
         <p class="drawer-note">${escapeHtml(imageStatus.message)}. ${t('支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见', 'Supports fast 4–6 step local prototype & storyboard generation. Setup guide:')} <code>image-engine/README.md</code>.</p>
         <details style="margin-top:10px">
           <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--ink)">${t('⚙️ 配置 SD 生成参数（步数 / CFG / 尺寸 / 种子 / 提示词）', '⚙️ Configure SD Parameters (Steps / CFG / Size / Seed / Prompts)')}</summary>
@@ -1439,6 +1453,64 @@ function renderDrawer() {
       body: JSON.stringify({ engine: workshop!.engine }),
     });
     renderTopbar();
+  });
+
+  drawerEl.querySelector('#eng-test')?.addEventListener('click', async () => {
+    const port = Number((drawerEl.querySelector('#eng-port') as HTMLInputElement)?.value) || 11434;
+    const model = (drawerEl.querySelector('#eng-model') as HTMLSelectElement)?.value || workshop?.engine.model || '';
+    llmTestState = { testing: true, text: t('正在向本地 Ollama 发送测试对话…', 'Testing local Ollama inference…') };
+    renderDrawer();
+    try {
+      const res = await api<{ ok: boolean; model: string; elapsedMs: number; reply: string }>('/api/engine/test', {
+        method: 'POST',
+        body: JSON.stringify({ port, model }),
+      });
+      llmTestState = {
+        testing: false,
+        ok: true,
+        text: t(
+          `✓ 模型正常（${res.model} · ${res.elapsedMs}ms）：${res.reply}`,
+          `✓ LLM OK (${res.model} · ${res.elapsedMs}ms): ${res.reply}`
+        ),
+      };
+    } catch (err) {
+      llmTestState = {
+        testing: false,
+        ok: false,
+        text: t(`✗ 模型测试失败：${(err as Error).message}`, `✗ LLM test failed: ${(err as Error).message}`),
+      };
+    }
+    renderDrawer();
+  });
+
+  drawerEl.querySelector('#image-test')?.addEventListener('click', async () => {
+    const port = Number((drawerEl.querySelector('#image-port') as HTMLInputElement)?.value) || imagePort || 8090;
+    imageTestState = { testing: true, text: t('正在生成 512×512 测试图（4步）…', 'Generating 512×512 test image (4 steps)…') };
+    renderDrawer();
+    try {
+      const res = await api<{ ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string }>('/api/image/test', {
+        method: 'POST',
+        body: JSON.stringify({ port }),
+      });
+      imageTestState = {
+        testing: false,
+        ok: res.ok && !res.isBlack,
+        dataUrl: res.dataUrl,
+        text: res.ok && !res.isBlack
+          ? t(
+              `✓ 生图正常（${res.device || 'local'} · ${(res.elapsedMs / 1000).toFixed(1)}s）：${res.message}`,
+              `✓ Image OK (${res.device || 'local'} · ${(res.elapsedMs / 1000).toFixed(1)}s): ${res.message}`
+            )
+          : t(`✗ ${res.message}`, `✗ ${res.message}`),
+      };
+    } catch (err) {
+      imageTestState = {
+        testing: false,
+        ok: false,
+        text: t(`✗ 生图测试失败：${(err as Error).message}`, `✗ Image test failed: ${(err as Error).message}`),
+      };
+    }
+    renderDrawer();
   });
 
   drawerEl.querySelector('#ws-save-title')?.addEventListener('click', async () => {
@@ -3807,10 +3879,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             </div>
             <div class="proto-ver-meta">
               <small>${escapeHtml(ver.note || ver.templateId || 'Forma + Sand3D')} · <span class="tabular-nums">${ver.elapsedMs || 20}ms</span></small>
-              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-                ${glbUrl ? `<a class="ghost" href="${glbUrl}" download="${escapeHtml(ver.glbFile || 'model.glb')}" style="font-size:11px;padding:3px 7px;text-decoration:none">📦 .GLB</a>` : ''}
-                ${stlUrl ? `<a class="ghost" href="${stlUrl}" download="${escapeHtml(ver.stlFile || 'model.stl')}" style="font-size:11px;padding:3px 7px;text-decoration:none">🖨️ .STL</a>` : ''}
-                ${svgUrl ? `<a class="ghost" href="${svgUrl}" target="_blank" style="font-size:11px;padding:3px 7px;text-decoration:none">📐 ${t('蓝图 SVG', 'Blueprint')}</a>` : ''}
+              <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+                ${(glbUrl || stlUrl) ? `<button type="button" class="primary btn-preview-3d" style="font-size:11px;padding:4px 8px">🧊 ${t('3D 交互预览', '3D Preview')}</button>` : ''}
+                ${glbUrl ? `<a class="ghost" href="${glbUrl}" download="${escapeHtml(ver.glbFile || 'model.glb')}" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">📦 ${t('下载 .GLB', '.GLB')}</a>` : ''}
+                ${stlUrl ? `<a class="ghost" href="${stlUrl}" download="${escapeHtml(ver.stlFile || 'model.stl')}" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">🖨️ ${t('下载 .STL', '.STL')}</a>` : ''}
+                ${svgUrl ? `<a class="ghost" href="${svgUrl}" target="_blank" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">📐 ${t('蓝图 SVG', 'Blueprint')}</a>` : ''}
               </div>
               <details class="proto-prompt-details" style="margin-top:6px">
                 <summary>${t('查看/微调 Forma 脚本', 'Edit Forma DSL')}</summary>
@@ -3819,9 +3892,22 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               </details>
             </div>
           `;
-          card.querySelector('img')?.addEventListener('click', () => {
-            openImageLightbox(ver.previewDataUrl, `3D V${ver.version} · ${ver.note || ver.templateId || 'Forma + Sand3D'}`);
-          });
+          const openViewer = () => {
+            if (glbUrl || stlUrl) {
+              open3DViewerModal({
+                glbUrl,
+                stlUrl,
+                glbFilename: ver.glbFile || `prototype-v${ver.version}.glb`,
+                stlFilename: ver.stlFile || `prototype-v${ver.version}.stl`,
+                title: `3D V${ver.version} · ${ver.note || ver.templateId || 'Forma + Sand3D'}`,
+                isEn: getLang() === 'en',
+              });
+            } else {
+              openImageLightbox(ver.previewDataUrl, `3D V${ver.version} · ${ver.note || ver.templateId || 'Forma + Sand3D'}`);
+            }
+          };
+          card.querySelector('img')?.addEventListener('click', openViewer);
+          card.querySelector('.btn-preview-3d')?.addEventListener('click', openViewer);
           card.querySelector('.btn-rerun-forma')?.addEventListener('click', () => {
             const ta = card.querySelector('.forma-dsl-edit') as HTMLTextAreaElement | null;
             if (ta?.value.trim()) {
@@ -3862,12 +3948,17 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       secSt.append(stChips);
       box.append(secSt);
 
-      // ③ Per-Step Storyboard Generator (4 individual frames)
+      // ③ Per-Step Storyboard Generator (default 9 steps, customizable 3-12, with regenerate/add/delete/edit)
       const defaultFrames: Array<{ index: number; title: string; desc: string; dataUrl?: string; elapsedMs?: number }> = [
         { index: 0, title: t('01 · 痛点场景', '01 · Pain Point'), desc: t('用户在日常情境中遇到核心痛点与不便', 'User encounters the core pain point in context') },
-        { index: 1, title: t('02 · 首次接触', '02 · First Discovery'), desc: t('用户发现并首次接触我们的新方案', 'User discovers and opens our new solution') },
-        { index: 2, title: t('03 · 核心体验', '03 · Core Action'), desc: t('用户顺畅使用核心功能完成关键步骤', 'User actively uses the key feature smoothly') },
-        { index: 3, title: t('04 · 满意成果', '04 · Positive Outcome'), desc: t('痛点化解，用户轻松达成目标并感到满意', 'Problem resolved with a delighted user outcome') },
+        { index: 1, title: t('02 · 触发契机', '02 · Trigger Moment'), desc: t('关键情境出现，用户意识到急需更高效的新方案', 'A trigger moment makes the user seek a better solution') },
+        { index: 2, title: t('03 · 首次接触', '03 · First Discovery'), desc: t('用户发现并首次接触我们的新方案，入口一目了然', 'User discovers and opens our new solution') },
+        { index: 3, title: t('04 · 快速上手', '04 · Onboarding'), desc: t('通过清晰引导，用户无需复杂学习即可完成初步设置', 'Guided onboarding lets the user start effortlessly') },
+        { index: 4, title: t('05 · 核心操作', '05 · Core Action'), desc: t('用户顺畅使用核心功能完成关键步骤', 'User actively uses the key feature smoothly') },
+        { index: 5, title: t('06 · 智能协同', '06 · Smart Assist'), desc: t('方案在关键节点提供贴心辅助，减轻用户决策负担', 'Solution provides helpful guidance at the key step') },
+        { index: 6, title: t('07 · 突破痛点', '07 · Breakthrough'), desc: t('原本卡顿耗时的痛点被顺利化解，阶段成果立即可见', 'Core friction is resolved with immediate visible results') },
+        { index: 7, title: t('08 · 满意成果', '08 · Positive Outcome'), desc: t('痛点化解，用户轻松达成目标并露出满意笑容', 'Problem resolved with a delighted user outcome') },
+        { index: 8, title: t('09 · 持续分享', '09 · Habit & Sharing'), desc: t('用户将方案融入日常习惯，并乐于分享推荐给同伴', 'User adopts the solution and recommends it to peers') },
       ];
       const frames = st.storyboardFrames && st.storyboardFrames.length > 0 ? st.storyboardFrames : defaultFrames;
 
@@ -3879,10 +3970,29 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         return cards.map((c, i) => ({
           ...frames[i],
           index: i,
-          title: (c.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frames[i]?.title || `0${i + 1}`,
+          title: (c.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frames[i]?.title || `${String(i + 1).padStart(2, '0')}`,
           desc: (c.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frames[i]?.desc || '',
         }));
       };
+
+      const countWrap = document.createElement('label');
+      countWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px';
+      countWrap.innerHTML = `<span>${t('故事步骤数', 'Steps')}</span><input id="sb-step-count" type="number" min="3" max="12" value="${frames.length}" style="width:52px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:center" />`;
+      secGen.append(countWrap);
+
+      const regenStoryBtn = document.createElement('button');
+      regenStoryBtn.type = 'button';
+      regenStoryBtn.className = 'primary';
+      regenStoryBtn.style.fontSize = '12px';
+      regenStoryBtn.disabled = busy;
+      regenStoryBtn.textContent = t('🔄 重新生成分镜故事线', '🔄 Regenerate Storyline');
+      regenStoryBtn.onclick = () => {
+        const countInput = countWrap.querySelector('#sb-step-count') as HTMLInputElement | null;
+        const count = Math.max(3, Math.min(12, Number(countInput?.value) || 9));
+        void runStepAction(4, { action: 'regenerate_storyboard_frames', count }, [6]);
+      };
+      secGen.append(regenStoryBtn);
+
       const genAllBtn = document.createElement('button');
       genAllBtn.type = 'button';
       genAllBtn.className = 'accent';
@@ -3905,17 +4015,18 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         secGen.append(stopBtn);
       }
 
-      if (frames.length < 6) {
+      if (frames.length < 12) {
         const addFrameBtn = document.createElement('button');
         addFrameBtn.type = 'button';
         addFrameBtn.className = 'ghost';
         addFrameBtn.style.fontSize = '12px';
         addFrameBtn.disabled = busy;
-        addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Frame');
+        addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Step');
         addFrameBtn.onclick = () => {
           const live = collectLiveFrames();
           const n = live.length + 1;
-          live.push({ index: n - 1, title: `0${n} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
+          const numStr = String(n).padStart(2, '0');
+          live.push({ index: n - 1, title: `${numStr} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
           void runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
         };
         secGen.append(addFrameBtn);
@@ -3955,6 +4066,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
                 : `<div style="font-size:12px;color:var(--muted);padding:16px;text-align:center">${t(`第 ${numLabel} 步待生成单场景分镜图`, `Frame ${numLabel} pending`)}</div>`
             }
             <span class="proto-ver-badge">${numLabel}</span>
+            ${frames.length > 1 ? `<button type="button" class="sb-del-btn" title="${t('删除此步骤', 'Delete step')}" style="position:absolute;top:6px;right:6px;background:rgba(24,24,27,0.72);color:#fff;border:0;border-radius:999px;width:22px;height:22px;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>` : ''}
           </div>
           <div class="proto-ver-meta">
             <input type="text" class="sb-frame-title" value="${escapeHtml(frame.title)}" style="width:100%;font-weight:700;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;margin-bottom:4px" />
@@ -3962,6 +4074,14 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             ${frame.elapsedMs ? `<small style="display:block;margin-top:2px;color:var(--muted)">SD 1.5 + LCM · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
           </div>
         `;
+        card.querySelector('.sb-del-btn')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const live = collectLiveFrames();
+          if (live.length <= 1) return;
+          live.splice(fIdx, 1);
+          const reindexed = live.map((item, idx2) => ({ ...item, index: idx2 }));
+          void runStepAction(4, { action: 'update_storyboard_frames', frames: reindexed }, [6]);
+        });
         if (frame.dataUrl) {
           card.querySelector('img')?.addEventListener('click', () => {
             openImageLightbox(frame.dataUrl!, `${frame.title} · ${frame.desc}`);

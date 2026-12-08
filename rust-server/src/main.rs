@@ -136,6 +136,133 @@ async fn api_forma_status(State(state): State<Arc<AppState>>) -> impl IntoRespon
     Json(status)
 }
 
+async fn api_engine_test(Json(body): Json<Value>) -> Response {
+    let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(11434) as u16;
+    let requested_model = body
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let status = ollama::check_engine(port, &requested_model).await;
+    if !status.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let msg = status
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("本地 Ollama 服务未就绪");
+        return json_err(StatusCode::BAD_GATEWAY, msg);
+    }
+    let model = if !requested_model.is_empty() {
+        requested_model
+    } else {
+        status
+            .get("activeModel")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    if model.is_empty() {
+        return json_err(StatusCode::BAD_REQUEST, "未找到可用的本地模型，请先在「模型管理」下载模型。");
+    }
+    let started = std::time::Instant::now();
+    match ollama::generate_text(
+        &model,
+        port,
+        "You are a concise health-check assistant. Reply in one short sentence.",
+        "请简短回复：AIDT 本地模型连接正常。",
+        None,
+        0.1,
+        40,
+    )
+    .await
+    {
+        Ok(reply) => Json(json!({
+            "ok": true,
+            "model": model,
+            "port": port,
+            "elapsedMs": started.elapsed().as_millis() as u64,
+            "reply": reply.trim()
+        }))
+        .into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("模型推理测试失败：{e}")),
+    }
+}
+
+async fn api_image_test(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
+    let status = image::check_image_engine(port).await;
+    if !status.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Err(e) = image::start_image_engine(&state.store.root_dir, port).await {
+            return json_err(StatusCode::BAD_GATEWAY, e);
+        }
+        let recheck = image::check_image_engine(port).await;
+        if !recheck.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let msg = recheck
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("图片引擎尚未就绪");
+            return json_err(StatusCode::BAD_GATEWAY, msg);
+        }
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let payload = json!({
+        "prompt": "bright sunlit ceramic coffee mug on a clean wooden desk, minimalist product photo, high key studio lighting, crisp sharp focus",
+        "negative_prompt": "black, dark, blurry, lowres, watermark",
+        "width": 512,
+        "height": 512,
+        "steps": 4,
+        "guidance_scale": 1.5
+    });
+    let started = std::time::Instant::now();
+    let res = match client
+        .post(format!("http://127.0.0.1:{port}/api/generate"))
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return json_err(StatusCode::BAD_GATEWAY, format!("连接图片引擎失败：{e}")),
+    };
+    if !res.status().is_success() {
+        return json_err(
+            StatusCode::BAD_GATEWAY,
+            format!("图片引擎返回 HTTP {}", res.status()),
+        );
+    }
+    let Ok(val) = res.json::<Value>().await else {
+        return json_err(StatusCode::BAD_GATEWAY, "图片引擎返回了无效 JSON");
+    };
+    let Some(b64) = val.get("image_base64").and_then(|v| v.as_str()) else {
+        return json_err(StatusCode::BAD_GATEWAY, "图片引擎未返回图像数据");
+    };
+    let mime = val
+        .get("mime_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("image/png");
+    let is_black = val.get("is_black").and_then(|v| v.as_bool()).unwrap_or(false);
+    Json(json!({
+        "ok": !is_black,
+        "isBlack": is_black,
+        "dataUrl": format!("data:{mime};base64,{b64}"),
+        "elapsedMs": val.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(started.elapsed().as_millis() as u64),
+        "model": val.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
+        "device": val.get("device").and_then(|v| v.as_str()).unwrap_or(""),
+        "message": if is_black {
+            "检测到测试生图结果全黑（可能是旧进程仍在使用 fp16），请重启应用以加载 float32 修复版。"
+        } else {
+            "本地生图测试通过，图像色彩与结构正常。"
+        }
+    }))
+    .into_response()
+}
+
 async fn api_image_status(Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
     let port: u16 = q.get("port").and_then(|s| s.parse().ok()).unwrap_or(8090);
     Json(image::check_image_engine(port).await)
@@ -704,7 +831,8 @@ async fn api_step4_generate_image(
     }
 }
 
-fn default_storyboard_frames(ws: &Value) -> Vec<Value> {
+fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
+    let target_count = count.clamp(3, 12);
     let idea = ws
         .pointer("/steps/3/fields/一句话点子")
         .and_then(|v| v.as_str())
@@ -733,28 +861,162 @@ fn default_storyboard_frames(ws: &Value) -> Vec<Value> {
     } else {
         "新设计方案"
     };
-    vec![
-        json!({
-            "index": 0,
-            "title": "01 · 痛点场景",
-            "desc": if !pain.is_empty() { format!("用户在日常情境中遇到痛点：{pain}") } else { format!("用户在原有流程中遇到困扰，急需更省心的体验") }
-        }),
-        json!({
-            "index": 1,
-            "title": "02 · 首次接触",
-            "desc": format!("用户在关键时刻发现并打开「{solution_label}」，界面/引导一目了然")
-        }),
-        json!({
-            "index": 2,
-            "title": "03 · 核心体验",
-            "desc": if !usage.is_empty() { format!("用户顺畅完成核心操作：{usage}") } else { format!("用户通过「{solution_label}」一键完成关键步骤，问题快速化解") }
-        }),
-        json!({
-            "index": 3,
-            "title": "04 · 满意成果",
-            "desc": format!("用户轻松达成目标、露出满意笑容，愿意持续使用并推荐给同伴")
-        }),
-    ]
+    let templates: Vec<(&str, String)> = vec![
+        (
+            "痛点场景",
+            if !pain.is_empty() {
+                format!("用户在日常情境中遇到核心痛点：{pain}")
+            } else {
+                "用户在原有流程中遇到困扰与阻力，急需更省心的体验".to_string()
+            },
+        ),
+        (
+            "触发契机",
+            format!("突发需求或关键场景出现，用户意识到需要寻找新工具来解决眼前问题"),
+        ),
+        (
+            "首次接触",
+            format!("用户在关键时刻发现并打开「{solution_label}」，入口清晰、一目了然"),
+        ),
+        (
+            "快速上手",
+            format!("通过简明引导，用户无需复杂学习即可完成首次配置或选择"),
+        ),
+        (
+            "核心操作",
+            if !usage.is_empty() {
+                format!("用户顺畅完成核心操作：{usage}")
+            } else {
+                format!("用户使用「{solution_label}」的核心功能，关键任务流畅推进")
+            },
+        ),
+        (
+            "智能协同",
+            format!("方案在关键节点给出贴心提示或实时辅助，显著降低用户的决策负担"),
+        ),
+        (
+            "突破痛点",
+            format!("原本耗时费力的卡点被顺利化解，用户直观看到立即可用的阶段成果"),
+        ),
+        (
+            "满意成果",
+            format!("用户轻松达成目标并露出满意笑容，整体体验顺畅、安心且有成就感"),
+        ),
+        (
+            "持续分享",
+            format!("用户将「{solution_label}」融入日常习惯，并乐于向同伴与社区推荐"),
+        ),
+        (
+            "延伸场景",
+            format!("用户在新的使用情境下再次调用「{solution_label}」，体验依然稳定"),
+        ),
+        (
+            "反馈迭代",
+            format!("用户记录使用感受并提出微调建议，帮助方案持续进化"),
+        ),
+        (
+            "长期价值",
+            format!("方案带来持续的效率与体验提升，成为用户信赖的日常伙伴"),
+        ),
+    ];
+
+    templates
+        .into_iter()
+        .take(target_count)
+        .enumerate()
+        .map(|(i, (title, desc))| {
+            let num = format!("{:02}", i + 1);
+            json!({
+                "index": i,
+                "title": format!("{num} · {title}"),
+                "desc": desc
+            })
+        })
+        .collect()
+}
+
+async fn generate_storyboard_frames_llm(
+    ws: &Value,
+    count: usize,
+    model: &str,
+    port: u16,
+) -> Vec<Value> {
+    let target_count = count.clamp(3, 12);
+    let fallback = default_storyboard_frames(ws, target_count);
+    if model.trim().is_empty() {
+        return fallback;
+    }
+    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
+    let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("");
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
+    let pain = ws.pointer("/steps/1/fields/发现").and_then(|v| v.as_str()).unwrap_or("");
+    let prompt = format!(
+        "请为以下设计思维项目规划一个恰好 {target_count} 步的连贯用户故事板分镜脚本（从痛点情境到首次接触、核心体验、问题解决到满意成果与分享）。\n\
+        痛点发现：{pain}\n\
+        HMW 命题：{hmw}\n\
+        核心点子：{idea}\n\
+        使用过程：{usage}\n\
+        原型用途：{purpose}\n\n\
+        严格只输出 JSON 数组，长度必须为 {target_count}，每项格式：{{\"title\":\"01 · 简短标题\",\"desc\":\"一句具体可视化的中文画面描述（20-45字）\"}}。不要输出任何解释或代码块标记。"
+    );
+    let Ok(raw) = ollama::generate_text(
+        model,
+        port,
+        "你是资深用户体验与设计思维分镜师。只输出合法的 JSON 数组，不要输出 markdown 代码块或多余说明。",
+        &prompt,
+        None,
+        0.55,
+        1400,
+    )
+    .await
+    else {
+        return fallback;
+    };
+    let trimmed = raw.trim();
+    let json_slice = if let (Some(s), Some(e)) = (trimmed.find('['), trimmed.rfind(']')) {
+        &trimmed[s..=e]
+    } else {
+        trimmed
+    };
+    let Ok(arr) = serde_json::from_str::<Vec<Value>>(json_slice) else {
+        return fallback;
+    };
+    if arr.is_empty() {
+        return fallback;
+    }
+    let mut out = Vec::with_capacity(target_count);
+    for i in 0..target_count {
+        let num = format!("{:02}", i + 1);
+        if let Some(item) = arr.get(i) {
+            let raw_title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let desc = item
+                .get("desc")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let title = if raw_title.is_empty() {
+                fallback[i]["title"].as_str().unwrap_or(&num).to_string()
+            } else if raw_title.starts_with(&num) {
+                raw_title.to_string()
+            } else {
+                format!("{num} · {raw_title}")
+            };
+            let final_desc = if desc.is_empty() {
+                fallback[i]["desc"].as_str().unwrap_or("").to_string()
+            } else {
+                desc.to_string()
+            };
+            out.push(json!({ "index": i, "title": title, "desc": final_desc }));
+        } else {
+            out.push(fallback[i].clone());
+        }
+    }
+    out
 }
 
 async fn api_step4_generate_storyboard_frame(
@@ -827,7 +1089,7 @@ async fn api_step4_generate_storyboard_frame(
         .map(|a| a.is_empty())
         .unwrap_or(true)
     {
-        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws));
+        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws, 9));
     }
 
     let existing_title = ws
@@ -1306,7 +1568,7 @@ async fn api_step_action(
                         .map(|a| a.is_empty())
                         .unwrap_or(true);
                     if is_empty {
-                        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws));
+                        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws, 9));
                     }
                 }
             }
@@ -1316,10 +1578,19 @@ async fn api_step_action(
         }
         ("update_storyboard_frames", 4) => {
             if let Some(frames) = body.get("frames").and_then(|v| v.as_array()) {
-                if !frames.is_empty() && frames.len() <= 9 {
+                if !frames.is_empty() && frames.len() <= 12 {
                     ws["steps"][4]["storyboardFrames"] = json!(frames);
                 }
             }
+        }
+        ("regenerate_storyboard_frames", 4) => {
+            let count = body
+                .get("count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(9) as usize;
+            let frames = generate_storyboard_frames_llm(&ws, count, &model, port).await;
+            ws["steps"][4]["storyboardFrames"] = json!(frames);
+            ws["steps"][4]["prototypeScenario"] = json!("storyboard");
         }
         ("select_forma_version", 4) => {
             let ver_id = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("");
@@ -2089,6 +2360,7 @@ async fn main() {
         .route("/api/health", get(api_health))
         .route("/api/engine/status", get(api_engine_status))
         .route("/api/engine/start", post(api_engine_start))
+        .route("/api/engine/test", post(api_engine_test))
         .route("/api/voice/status", get(api_voice_status))
         .route("/api/voice/start", post(api_voice_start))
         .route("/api/voice/tts", post(api_voice_tts))
@@ -2096,6 +2368,7 @@ async fn main() {
         .route("/api/forma/status", get(api_forma_status))
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))
+        .route("/api/image/test", post(api_image_test))
         .route("/api/models/catalog", get(api_models_catalog))
         .route("/api/models/download", post(api_models_download))
         .route("/api/models/pause", post(api_models_pause))

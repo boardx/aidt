@@ -11,9 +11,11 @@
     "start": "node server/index.mjs"
   },
   "dependencies": {
-    "marked": "^16.4.0"
+    "marked": "^16.4.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "typescript": "^5.8.3",
     "vite": "^7.0.0"
   }
