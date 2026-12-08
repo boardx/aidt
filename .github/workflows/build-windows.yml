@@ -152,12 +152,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.9-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.12-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.9-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.12-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -165,28 +165,26 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.9-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.9-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.12-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.12-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.9
+      - name: Attach installer to GitHub Release v2.2.12
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.9-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.9-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.12-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.12-x64.exe.sha256"
           )
-          gh release view v2.2.9 *> $null
+          gh release view v2.2.12 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.9 @files --clobber
+            gh release upload v2.2.12 @files --clobber
           } else {
-            gh release create v2.2.9 @files --title "AIDT 七步工作坊 v2.2.9" --notes "AIDT 七步工作坊 v2.2.9：
-- 全步骤产物卡片集成 WorkspaceX fabric-markdown 交互画板（支持双击编辑便利贴文字、6 色色板改便利贴颜色、增删拖拽与一键保存）；
-- 分镜故事板新增「故事→生图提示词」转化中间层（统一角色与场景视觉锚点 + 可编辑每格英文 Prompt），支持上一帧作为 Img2Img 视觉种子链式传入下一帧，修复分镜生图超时与 9 格上限 Bug；
-- Step 01/03/05 所有三选一候选环节均支持一键「重新生成三个选项」；
-- 第 04 步 Crazy 8s 之后优化「使用过程」为通俗易懂的步骤指引，并完整包含 v2.2.8 Qwen3-TTS Q5_K 本地播报。"
+            gh release create v2.2.12 @files --title "AIDT 七步工作坊 v2.2.12" --notes "AIDT 七步工作坊 v2.2.12：
+- 彻底修复所有卡片 PDF 导出排版问题（消除 WKWebView 导出时的灰底留白、2-1 访谈提纲黑条、3-1 A1 用户画像未铺满整页、以及 5-1 分镜故事板页脚重叠与溢出，全分镜自适应铺满单张横版 A4/A3）；
+- 客户端顶栏常驻醒目版本号徽章，并包含 Storyboard 拖拽排序、中英文匹配提示词、上传照片与保持原比例等全部改进。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

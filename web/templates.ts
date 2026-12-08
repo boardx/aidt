@@ -137,7 +137,7 @@ function buildCardTemplates(): string[] {
 export const TEMPLATE_CSS = `
 *{box-sizing:border-box}
 body{margin:0;background:#eeece9;color:#1b1d1f;font:15px/1.55 "PingFang SC",system-ui,sans-serif}
-article{width:min(1080px,96vw);aspect-ratio:297/210;margin:20px auto;background:#fff;padding:3.6%;display:flex;flex-direction:column;gap:16px}
+article{width:min(1080px,96vw);min-height:620px;height:auto;margin:20px auto;background:#fff;padding:3.6%;display:flex;flex-direction:column;gap:16px}
 header{display:flex;align-items:center;justify-content:space-between;gap:22px}
 .brand-pair{display:flex;align-items:center;gap:12px;flex:none}
 .brand-logo{height:48px;width:auto;object-fit:contain;flex:none}
@@ -164,8 +164,11 @@ footer{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#
 main.problem{grid-template-columns:repeat(3,1fr);grid-template-rows:2fr 1fr}
 .problem .hero{background:#f3f5f8;border-top:4px solid #222629}
 .problem .note:last-child{grid-column:span 2}
-main.guide-columns{grid-template-columns:1fr 1fr;grid-template-rows:1fr}
-.guide .field div{line-height:27px;background:repeating-linear-gradient(transparent 0 26px,#e0dcd4 26px 27px)}
+main.guide-columns{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:16px;min-height:0}
+.guide .field{background:#ffffff;border:1px solid #dfd9cf;border-left:4px solid #b83a3a;border-radius:10px;padding:16px 20px;min-height:0;overflow:hidden}
+.guide .field:nth-of-type(2){border-left-color:#2e6b52}
+.guide .field span{font-size:14.5px;font-weight:700;color:#1f2225;padding-bottom:6px;border-bottom:1px solid #ece8df}
+.guide .field div{background:#ffffff;color:#1f2225;font-size:14.5px;line-height:1.95;white-space:pre-wrap;min-height:0}
 main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:2fr 1fr 1fr}
 .discovery .photo{grid-row:1/4;border:1px dashed #98928d;background:#f4f2ed}
 .discovery .quote{border-left:5px solid #b83a3a;background:#fdf3f3}
@@ -208,10 +211,10 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
 .clean-grid figcaption{position:absolute;inset:0 0 auto;padding:6px 6px 12px;background:linear-gradient(to bottom,rgba(0,0,0,0.72) 0%,rgba(0,0,0,0.35) 68%,transparent 100%);color:#fff;text-align:center;font:500 clamp(8px,1.9cqw,14px)/1.25 "PingFang SC",sans-serif;text-shadow:0 1px 3px rgba(0,0,0,0.85);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .clean-grid figcaption b{display:block;font-weight:700}
 .clean-grid figcaption span{display:block;font:inherit;opacity:.94}
-.storyboard-frames-grid{width:min(100%,860px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.storyboard-frames-grid{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .storyboard-frame-card{margin:0;border:1px solid #dfd9cf;border-radius:10px;overflow:hidden;background:#faf9f6;display:flex;flex-direction:column;break-inside:avoid;page-break-inside:avoid}
-.storyboard-frame-media{position:relative;width:100%;aspect-ratio:3/2;background:#f1eee8;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.storyboard-frame-media img{width:100%;height:100%;object-fit:cover;display:block}
+.storyboard-frame-media{position:relative;width:100%;min-height:140px;background:#f1eee8;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.storyboard-frame-media img{width:100%;height:auto;max-height:260px;object-fit:contain;display:block}
 .storyboard-frame-placeholder{font-size:12px;color:#8a847b;padding:12px;text-align:center}
 .storyboard-frame-badge{position:absolute;top:6px;left:6px;background:rgba(24,24,27,0.82);color:#fff;font:700 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:999px;letter-spacing:.04em;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .storyboard-frame-cap{padding:7px 10px;border-top:1px solid #ece7df;background:#fff;display:flex;flex-direction:column;gap:2px}
@@ -251,7 +254,7 @@ export function numberQuestions(text: string): string {
     .map((line) => line.trim().replace(/^\d+[.、．)）]\s*/, ''))
     .filter(Boolean)
     .map((line, i) => `${i + 1}. ${line}`)
-    .join('\n');
+    .join('\n\n');
 }
 
 function drawIdeaSketch(fields: Record<string, string>): string {
@@ -379,7 +382,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       img.alt = st.discoveryPhoto
         ? t('访谈现场照片', 'Interview Field Photo')
         : t('访谈情境示意图', 'Interview Context Illustration');
-      img.style.cssText = 'display:block;width:100%;height:210px;object-fit:cover;border-radius:6px;margin-bottom:6px';
+      img.style.cssText = 'display:block;width:100%;height:auto;max-height:240px;object-fit:contain;border-radius:6px;margin-bottom:6px';
       const cap = doc.createElement('small');
       cap.style.cssText = 'display:block;color:#555;font-size:12px';
       cap.textContent = `${t('受访者角色', 'Interviewee')} · ${st.fields['访谈对象'] || t('受访用户', 'Participant')}${st.discoveryPhoto ? t('（现场照片）', ' (Field Photo)') : t('（情境示意）', ' (Illustration)')}`;
@@ -476,7 +479,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           const mediaHtml = frame.dataUrl
             ? `<img src="${escapeHtml(frame.dataUrl)}" alt="${escapeHtml(titleText)}" />`
             : `<div class="storyboard-frame-placeholder">${t('分镜场景待生成', 'Storyboard scene pending')}</div>`;
-          fig.innerHTML = `<div class="storyboard-frame-media"><span class="storyboard-frame-badge">${frameNum}</span>${mediaHtml}</div><figcaption class="storyboard-frame-cap"><b>${escapeHtml(titleText)}</b><span>${escapeHtml(descText)}</span></figcaption>`;
+          fig.innerHTML = `<div class="storyboard-frame-media"><span class="storyboard-frame-badge">${frameNum}</span>${mediaHtml}</div><figcaption class="storyboard-frame-cap"><b contenteditable="true">${escapeHtml(titleText)}</b><span contenteditable="true">${escapeHtml(descText)}</span></figcaption>`;
           grid.append(fig);
         });
         gallery.append(grid);
@@ -533,7 +536,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
         const img = doc.createElement('img');
         img.src = st.customPrototypeImage || sampleAssets[typeIdx] || sampleAssets[0];
         img.alt = protoAltNames[typeIdx] || t('原型展示图', 'Prototype Visual');
-        img.style.cssText = 'display:block;width:100%;max-height:360px;object-fit:contain;border-radius:8px;border:1px solid #e2ded7';
+        img.style.cssText = 'display:block;width:100%;height:auto;max-height:360px;object-fit:contain;border-radius:8px;border:1px solid #e2ded7';
         gallery.append(img);
       }
     }

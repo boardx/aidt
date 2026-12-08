@@ -656,10 +656,89 @@ async fn api_step_voice_duplex(
     }
 }
 
+static ASYNC_JOBS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::OnceLock::new();
+
+fn async_jobs_map() -> &'static std::sync::Mutex<HashMap<String, Value>> {
+    ASYNC_JOBS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn set_async_job(job_id: &str, val: Value) {
+    if let Ok(mut map) = async_jobs_map().lock() {
+        if map.len() > 64 {
+            let done_keys: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| v.get("status").and_then(|s| s.as_str()) != Some("running"))
+                .map(|(k, _)| k.clone())
+                .take(32)
+                .collect();
+            for k in done_keys {
+                map.remove(&k);
+            }
+        }
+        map.insert(job_id.to_string(), val);
+    }
+}
+
+async fn api_get_job(AxumPath(job_id): AxumPath<String>) -> Response {
+    let entry = {
+        if let Ok(mut map) = async_jobs_map().lock() {
+            let is_done = map
+                .get(&job_id)
+                .and_then(|v| v.get("status"))
+                .and_then(|s| s.as_str())
+                .map(|s| s != "running")
+                .unwrap_or(false);
+            if is_done {
+                map.remove(&job_id)
+            } else {
+                map.get(&job_id).cloned()
+            }
+        } else {
+            None
+        }
+    };
+    match entry {
+        Some(v) => Json(v).into_response(),
+        None => json_err(StatusCode::NOT_FOUND, "任务不存在或已过期"),
+    }
+}
+
 async fn api_step4_generate_image(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<Value>,
+) -> Response {
+    if body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        set_async_job(&job_id, json!({ "status": "running" }));
+        let job_id_bg = job_id.clone();
+        tokio::spawn(async move {
+            let resp = api_step4_generate_image_sync(state, id, body).await;
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 40 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            if status.is_success() {
+                set_async_job(&job_id_bg, json!({ "status": "done", "result": parsed }));
+            } else {
+                let err_msg = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("生图任务执行失败")
+                    .to_string();
+                set_async_job(&job_id_bg, json!({ "status": "error", "error": err_msg }));
+            }
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+    }
+    api_step4_generate_image_sync(state, id, body).await
+}
+
+async fn api_step4_generate_image_sync(
+    state: Arc<AppState>,
+    id: String,
+    body: Value,
 ) -> Response {
     let Some(mut ws) = state.store.load_workshop(&id) else {
         return json_err(StatusCode::NOT_FOUND, "未找到工作坊");
@@ -929,7 +1008,8 @@ fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
             json!({
                 "index": i,
                 "title": format!("{num} · {title}"),
-                "desc": desc
+                "desc": desc,
+                "imagePrompt": format!("第{num}格单场景画面：{title}，{desc}，人物外观与真实环境前后一致，自然明亮日光，电影感写实故事板插画")
             })
         })
         .collect()
@@ -1023,6 +1103,38 @@ async fn api_step4_generate_storyboard_frame(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<Value>,
+) -> Response {
+    if body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        set_async_job(&job_id, json!({ "status": "running" }));
+        let job_id_bg = job_id.clone();
+        tokio::spawn(async move {
+            let resp = api_step4_generate_storyboard_frame_sync(state, id, body).await;
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 40 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            if status.is_success() {
+                set_async_job(&job_id_bg, json!({ "status": "done", "result": parsed }));
+            } else {
+                let err_msg = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("分镜生图任务执行失败")
+                    .to_string();
+                set_async_job(&job_id_bg, json!({ "status": "error", "error": err_msg }));
+            }
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+    }
+    api_step4_generate_storyboard_frame_sync(state, id, body).await
+}
+
+async fn api_step4_generate_storyboard_frame_sync(
+    state: Arc<AppState>,
+    id: String,
+    body: Value,
 ) -> Response {
     let Some(mut ws) = state.store.load_workshop(&id) else {
         return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
@@ -1634,7 +1746,8 @@ async fn api_step_action(
             let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
             let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
             let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
-            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &model, port).await;
+            let lang = body.get("lang").and_then(|v| v.as_str()).unwrap_or("zh");
+            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, lang, &model, port).await;
             for (i, f) in frames.iter_mut().enumerate() {
                 if let Some(p) = prompts.get(i) {
                     f["imagePrompt"] = json!(p);
@@ -1675,7 +1788,8 @@ async fn api_step_action(
                 .or_else(|| ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()))
                 .unwrap_or("storyboard")
                 .to_string();
-            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, &idea, &purpose, &hmw, &style, &model, port).await;
+            let lang = body.get("lang").and_then(|v| v.as_str()).unwrap_or("zh");
+            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, &idea, &purpose, &hmw, &style, lang, &model, port).await;
             ws["steps"][4]["storyboardAnchor"] = json!(anchor);
             if let Some(arr) = ws["steps"][4]["storyboardFrames"].as_array_mut() {
                 for (i, f) in arr.iter_mut().enumerate() {
@@ -2501,6 +2615,7 @@ async fn main() {
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))
         .route("/api/image/test", post(api_image_test))
+        .route("/api/jobs/:job_id", get(api_get_job))
         .route("/api/models/catalog", get(api_models_catalog))
         .route("/api/models/download", post(api_models_download))
         .route("/api/models/pause", post(api_models_pause))

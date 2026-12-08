@@ -270,8 +270,8 @@ class SD15LCMRuntime:
 
         if use_img2img and init_img is not None:
             active_pipe = self._img2img_pipe
-            # Ensure img2img executes at least 4 actual denoising steps with LCM
-            eff_steps = max(num_steps, min(12, int(round(4.0 / eff_strength)) + 1))
+            # Keep LCM img2img fast (~4 denoising steps at strength ~0.72)
+            eff_steps = max(num_steps, 6)
             call_kwargs: dict[str, Any] = {
                 "prompt": prompt,
                 "image": init_img,

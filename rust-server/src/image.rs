@@ -1001,28 +1001,38 @@ pub async fn translate_storyboard_prompts(
     purpose: &str,
     hmw: &str,
     style: &str,
+    lang: &str,
     ollama_model: &str,
     ollama_port: u16,
 ) -> (String, Vec<String>) {
-    let style_tag = match style {
-        "wireframe" => "clean UX storyboard ink line art, crisp architectural sketch, subtle coral and blue highlights",
-        "modern-ui" => "clean modern editorial product storyboard illustration, bright daylight, crisp clear details",
-        "industrial" => "realistic industrial design storyboard concept art, clean studio daylight, sharp focus",
-        "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, sharp focus, 35mm lens",
-        _ => "clean modern cinematic storyboard illustration, consistent character design, clear environment, crisp details",
+    let is_en = lang.eq_ignore_ascii_case("en");
+    let style_tag = if is_en {
+        match style {
+            "wireframe" => "clean UX storyboard ink line art, crisp architectural sketch, subtle coral and blue highlights",
+            "modern-ui" => "clean modern editorial product storyboard illustration, bright daylight, crisp clear details",
+            "industrial" => "realistic industrial design storyboard concept art, clean studio daylight, sharp focus",
+            "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, sharp focus, 35mm lens",
+            _ => "clean modern cinematic storyboard illustration, consistent character design, clear environment, crisp details",
+        }
+    } else {
+        match style {
+            "wireframe" => "手绘线框分镜草图风格，清晰墨线，局部暖色高亮",
+            "modern-ui" => "现代极简产品分镜插画风格，自然明亮日光，构图清晰",
+            "industrial" => "写实工业设计概念分镜风格，柔和自然光，材质细节清晰",
+            "photorealistic" => "真实纪实摄影风格，自然日光，35mm镜头质感，焦点清晰",
+            _ => "电影感写实故事板插画风格，人物外观前后一致，环境真实清晰",
+        }
     };
 
     let mut fallback_prompts: Vec<String> = frames
         .iter()
         .enumerate()
         .map(|(i, (title, desc))| {
-            format!(
-                "storyboard scene {}: {}, {}, {}",
-                i + 1,
-                title,
-                desc,
-                style_tag
-            )
+            if is_en {
+                format!("storyboard scene {}: {}, {}, {}", i + 1, title, desc, style_tag)
+            } else {
+                format!("第{}格画面：{}，{}，{}", i + 1, title, desc, style_tag)
+            }
         })
         .collect();
 
@@ -1037,20 +1047,38 @@ pub async fn translate_storyboard_prompts(
         .collect::<Vec<_>>()
         .join("\n");
 
-    let user_msg = format!(
-        "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
-        Storyboard steps:\n{steps_list}\n\n\
-        Task:\n\
-        1. First define ONE concise English \"anchor\" (12-18 words) locking the SAME protagonist (age, gender, clothing color), SAME real-world location, and SAME key product/device across ALL frames.\n\
-        2. Then for EACH of the {} steps, write ONE literal, concrete English Stable Diffusion 1.5 prompt (22-38 words) that STARTS with the protagonist/setting anchor and describes the EXACT visible action, camera shot, and objects in that step. Avoid abstract words, avoid anime/fantasy clichés unless requested, NO Chinese, NO text/captions in image.\n\n\
-        Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
-        frames.len()
-    );
+    let (sys_prompt, user_msg) = if is_en {
+        (
+            "You are a Stable Diffusion 1.5 storyboard prompt director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
+            format!(
+                "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
+                Storyboard steps:\n{steps_list}\n\n\
+                Task:\n\
+                1. First define ONE concise English \"anchor\" (12-18 words) locking the SAME protagonist (age, gender, clothing color), SAME real-world location, and SAME key product/device across ALL frames.\n\
+                2. Then for EACH of the {} steps, write ONE literal, concrete English visual prompt (22-38 words) that STARTS with the protagonist/setting anchor and describes the EXACT visible action, camera shot, and objects in that step. NO Chinese, NO text/captions in image.\n\n\
+                Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
+                frames.len()
+            ),
+        )
+    } else {
+        (
+            "你是资深设计思维分镜画面导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（中文字符串数组，长度与分镜步数完全一致）。不要输出英文，不要输出 markdown 代码块或任何解释。",
+            format!(
+                "项目背景：\nHMW 命题：{hmw}\n核心方案：{idea}\n原型用途：{purpose}\n\n\
+                分镜步骤：\n{steps_list}\n\n\
+                任务：\n\
+                1. 先提炼 1 句简明的中文「角色与场景锚点」（anchor，15-28字），锁定所有分镜中同一个主角（年龄、性别、服装颜色）、同一个真实环境地点和同一个核心产品/道具。\n\
+                2. 再为全部 {} 个步骤分别撰写 1 条具体可视化的**纯中文**生图画面提示词（每条 25-45 字），开头包含主角与场景锚点，清楚写出本步的镜头景别、人物动作、表情与具体物品，不要出现英文、不要出现文字/字幕。\n\n\
+                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格中文画面提示词\",\"第2格中文画面提示词\",...]}}",
+                frames.len()
+            ),
+        )
+    };
 
     let llm_fut = ollama::generate_text(
         ollama_model,
         ollama_port,
-        "You are a Stable Diffusion 1.5 storyboard prompt director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
+        sys_prompt,
         &user_msg,
         None,
         0.3,
@@ -1085,10 +1113,12 @@ pub async fn translate_storyboard_prompts(
                 break;
             }
             if let Some(p) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                let with_anchor = if !anchor.is_empty() && !p.to_lowercase().contains(&anchor.to_lowercase()[..anchor.len().min(18)]) {
-                    format!("{p}, {anchor}, {style_tag}")
+                let sep = if is_en { ", " } else { "，" };
+                let anchor_prefix: String = anchor.chars().take(10).collect();
+                let with_anchor = if !anchor.is_empty() && !p.to_lowercase().contains(&anchor_prefix.to_lowercase()) {
+                    format!("{p}{sep}{anchor}{sep}{style_tag}")
                 } else {
-                    format!("{p}, {style_tag}")
+                    format!("{p}{sep}{style_tag}")
                 };
                 fallback_prompts[i] = with_anchor;
             }
@@ -1131,7 +1161,13 @@ pub async fn generate_storyboard_frame_image(
     let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, blurry, lowres, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face, dark, black";
 
     let explicit_clean = explicit_image_prompt.trim();
-    let english_prompt = if !explicit_clean.is_empty() {
+    let has_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+    let display_prompt = if !explicit_clean.is_empty() {
+        explicit_clean.to_string()
+    } else {
+        String::new()
+    };
+    let english_prompt = if !explicit_clean.is_empty() && !has_cjk(explicit_clean) {
         let tweak = iteration_note.trim();
         let prefix_clean = sd_params.prompt_prefix.trim();
         let mut parts: Vec<String> = Vec::new();
@@ -1153,8 +1189,13 @@ pub async fn generate_storyboard_frame_image(
             } else {
                 String::new()
             };
+            let source_hint = if !explicit_clean.is_empty() {
+                format!("Visual description to translate literally: {explicit_clean}")
+            } else {
+                format!("Frame title: {frame_title}\nFrame description: {frame_desc}\nSolution: {idea}\nPurpose: {purpose}")
+            };
             let user_msg = format!(
-                "Translate THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, concrete English Stable Diffusion 1.5 prompt (20-35 words). Put the exact real-world setting, protagonist appearance, specific objects/devices, and visible action FIRST. NO Chinese, NO panels/grids, NO text in image.{anchor_hint}\nFrame title: {frame_title}\nFrame description: {frame_desc}\nSolution: {idea}\nPurpose: {purpose}\nUser tweak: {iteration_note}"
+                "Translate THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, concrete English Stable Diffusion 1.5 prompt (20-35 words). Put the exact real-world setting, protagonist appearance, specific objects/devices, and visible action FIRST. NO Chinese, NO panels/grids, NO text in image.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
             );
             let fut = ollama::generate_text(
                 ollama_model,
@@ -1190,8 +1231,8 @@ pub async fn generate_storyboard_frame_image(
         format!("{base_negative}, {neg_extra}")
     };
 
-    let eff_width = clamp_dim(sd_params.width.unwrap_or(640));
-    let eff_height = clamp_dim(sd_params.height.unwrap_or(448));
+    let eff_width = clamp_dim(sd_params.width.unwrap_or(512));
+    let eff_height = clamp_dim(sd_params.height.unwrap_or(384));
     let eff_steps = sd_params.steps.clamp(4, 12);
     let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
     // Keep a consistent story seed across all frames so character & visual style stay coherent
@@ -1243,7 +1284,7 @@ pub async fn generate_storyboard_frame_image(
         "index": frame_index,
         "title": frame_title,
         "desc": frame_desc,
-        "imagePrompt": english_prompt,
+        "imagePrompt": if !display_prompt.is_empty() { display_prompt } else { english_prompt.clone() },
         "dataUrl": format!("data:{mime};base64,{b64}"),
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),
