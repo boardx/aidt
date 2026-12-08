@@ -191,7 +191,7 @@ fn python_has_image_deps(py: &str) -> bool {
     let mut cmd = Command::new(py);
     cmd.args([
         "-c",
-        "import torch, diffusers, transformers, accelerate, peft, PIL",
+        "import torch, diffusers, transformers, accelerate, peft, PIL; from diffusers import DiffusionPipeline, LCMScheduler; from diffusers.utils import is_torch_available; assert is_torch_available(); assert not getattr(DiffusionPipeline, '_backends', None), 'DiffusionPipeline is DummyObject (torch version incompatible)'",
     ])
     .stdin(Stdio::null())
     .stdout(Stdio::null())
@@ -545,6 +545,7 @@ fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
     set_bootstrap_stage(format!(
         "正在 Python {maj}.{min} 隔离环境中安装 PyTorch / Diffusers / Transformers（首次约需 2–5 分钟，请保持联网）..."
     ));
+    // Tier 1: Try modern torch>=2.6 + latest diffusers (Apple Silicon / CUDA / modern wheels)
     let mut pip_install = Command::new(&venv_py);
     pip_install
         .args([
@@ -552,7 +553,7 @@ fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
             "pip",
             "install",
             "--prefer-binary",
-            "torch",
+            "torch>=2.6",
             "diffusers",
             "transformers",
             "accelerate",
@@ -564,19 +565,48 @@ fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
     let out = pip_install
         .output()
         .map_err(|e| format!("调用 pip 安装依赖失败：{e}"))?;
-    if !out.status.success() {
-        let detail = summarize_cmd_stderr(&out.stderr, &out.stdout);
-        if detail.contains("No matching distribution found for torch") && min >= 13 {
-            return Err(format!(
-                "当前 Python {maj}.{min} 暂无 PyTorch 预编译包，请安装 Python 3.12（macOS 运行 brew install python@3.12）后重启 AIDT。"
-            ));
+
+    if !out.status.success() || !python_has_image_deps(&venv_py) {
+        // Tier 2: Fallback for environments without torch>=2.6 wheels (e.g. older macOS / Intel x86_64)
+        // Pin diffusers<0.33 so it works cleanly with torch 2.1-2.5
+        set_bootstrap_stage(format!(
+            "正在 Python {maj}.{min} 隔离环境中安装兼容版 PyTorch + Diffusers（适配当前系统架构）..."
+        ));
+        let mut pip_compat = Command::new(&venv_py);
+        pip_compat
+            .args([
+                "-m",
+                "pip",
+                "install",
+                "--prefer-binary",
+                "--upgrade",
+                "torch>=2.1,<2.6",
+                "diffusers>=0.27,<0.33",
+                "transformers>=4.38,<4.49",
+                "accelerate>=0.28,<1.4",
+                "peft>=0.10,<0.15",
+                "numpy<2",
+                "pillow",
+            ])
+            .stdin(Stdio::null());
+        configure_hidden_cmd(&mut pip_compat);
+        let compat_out = pip_compat
+            .output()
+            .map_err(|e| format!("调用 pip 安装兼容版依赖失败：{e}"))?;
+        if !compat_out.status.success() {
+            let detail = summarize_cmd_stderr(&compat_out.stderr, &compat_out.stdout);
+            if detail.contains("No matching distribution found for torch") && min >= 13 {
+                return Err(format!(
+                    "当前 Python {maj}.{min} 暂无 PyTorch 预编译包，请安装 Python 3.12（macOS 运行 brew install python@3.12）后重启 AIDT。"
+                ));
+            }
+            return Err(format!("安装 PyTorch/Diffusers 失败：{detail}"));
         }
-        return Err(format!("安装 PyTorch/Diffusers 失败：{detail}"));
     }
 
     if !python_has_image_deps(&venv_py) {
         return Err(format!(
-            "依赖安装完成但导入 torch/diffusers 仍失败（当前 Python {maj}.{min}，推荐 Python 3.12）。"
+            "依赖安装完成但 torch 与 diffusers 版本仍不兼容（当前 Python {maj}.{min}，推荐 Python 3.12）。"
         ));
     }
 
