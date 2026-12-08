@@ -910,94 +910,84 @@ async fn api_step4_generate_image_sync(
     }
 }
 
+fn trim_chars(s: &str, max_chars: usize) -> String {
+    let clean = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = clean.chars().count();
+    if count <= max_chars {
+        clean
+    } else {
+        format!("{}…", clean.chars().take(max_chars).collect::<String>())
+    }
+}
+
 fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
     let target_count = count.clamp(3, 12);
-    let idea = ws
-        .pointer("/steps/3/fields/一句话点子")
+    let who = ws
+        .pointer("/steps/2/personaDetails/姓名")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
+        .or_else(|| ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()))
+        .unwrap_or("主人公")
         .trim();
-    let usage = ws
-        .pointer("/steps/3/fields/使用过程")
+    let scene = ws
+        .pointer("/steps/0/fields/具体场景")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    let purpose = ws
-        .pointer("/steps/4/fields/原型用途")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
+        .or_else(|| ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()))
+        .unwrap_or("日常社区与生活场景")
         .trim();
     let pain = ws
         .pointer("/steps/1/fields/发现")
         .and_then(|v| v.as_str())
-        .or_else(|| ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()))
-        .unwrap_or("")
+        .or_else(|| ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()))
+        .unwrap_or("现实环境与需求之间的核心阻碍")
         .trim();
-    let solution_label = if !idea.is_empty() {
-        idea
-    } else if !purpose.is_empty() {
-        purpose
+    let idea = ws
+        .pointer("/steps/3/fields/一句话点子")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()))
+        .unwrap_or("创新解决方案")
+        .trim();
+    let outcome = ws
+        .pointer("/steps/2/fields/期望结果")
+        .and_then(|v| v.as_str())
+        .unwrap_or("更加从容、有尊严且充满活力的日常生活")
+        .trim();
+
+    let who_s = trim_chars(who, 14);
+    let scene_s = trim_chars(scene, 24);
+    let pain_s = trim_chars(pain, 32);
+    let idea_s = trim_chars(idea, 28);
+    let outcome_s = trim_chars(outcome, 28);
+
+    let visual_bible = format!(
+        "固定主人公（{who_s}，统一外貌、发型与服装）、固定环境（{scene_s}）、电影感暖色调写实故事板插画、16:9 宽屏构图、无画面文字水印"
+    );
+
+    // Dramatic pyramid structure: 6-step mode vs 9-step mode (adaptive for 3-12)
+    let templates: Vec<(&str, String)> = if target_count <= 6 {
+        vec![
+            ("故事背景", format!("在{scene_s}中，{who_s}怀着对美好日常的期待，开始新的一天。")),
+            ("触发事件", format!("突发情境打破原有平静，{who_s}直面「{pain_s}」带来的现实困扰。")),
+            ("冲突升级", format!("{who_s}尝试沿用旧方式应对，却屡屡受阻，挫败与无力感不断升级。")),
+            ("高潮与危机", format!("矛盾到达顶点，{who_s}陷入关键抉择，也由此看清问题背后的真实需求。")),
+            ("行动与转折", format!("{who_s}主动体验「{idea_s}」，通过具体行动一步步化解核心难题。")),
+            ("结局与升华", format!("问题迎刃而解，{who_s}收获{outcome_s}，与开篇形成温暖前后呼应。")),
+        ]
     } else {
-        "新设计方案"
+        vec![
+            ("人物与环境", format!("建立故事世界：在{scene_s}中，展现{who_s}的真实日常状态与空间氛围。")),
+            ("需求与目标", format!("通过具体生活细节，呈现{who_s}内心渴望实现{outcome_s}的真实愿望。")),
+            ("问题出现", format!("一次具体触发事件打破平衡，暴露出「{pain_s}」与期待之间的巨大落差。")),
+            ("尝试与失败", format!("{who_s}试图用现有办法自行克服，但障碍接踵而至，阻力越来越大。")),
+            ("高潮与危机", format!("困境升至最高点，{who_s}遭遇明显挫折与焦虑，站在放弃或改变的十字路口。")),
+            ("关键洞察", format!("在停顿与交流中，{who_s}意识到真正缺少的并非忍耐，而是更贴合需求的支撑。")),
+            ("解决方案与行动", format!("{who_s}开始使用「{idea_s}」，在清晰互动与同伴协作中迈出改变第一步。")),
+            ("结果与改变", format!("新方案发挥真实作用，{who_s}与身边人的体验发生直观而温暖的正向转变。")),
+            ("成长与未来", format!("{who_s}重拾从容与自信，享受{outcome_s}，与开篇场景形成动人呼应。")),
+            ("延伸场景", format!("在新的社区日常情境中，{who_s}自然复用「{idea_s}」，体验稳定流畅。")),
+            ("邻里共创", format!("{who_s}与同伴分享心得并共同微调细节，让好体验在社区持续扩散。")),
+            ("长期价值", format!("「{idea_s}」沉淀为可复制的温暖习惯，为更多人带来长久改变。")),
+        ]
     };
-    let templates: Vec<(&str, String)> = vec![
-        (
-            "痛点场景",
-            if !pain.is_empty() {
-                format!("用户在日常情境中遇到核心痛点：{pain}")
-            } else {
-                "用户在原有流程中遇到困扰与阻力，急需更省心的体验".to_string()
-            },
-        ),
-        (
-            "触发契机",
-            format!("突发需求或关键场景出现，用户意识到需要寻找新工具来解决眼前问题"),
-        ),
-        (
-            "首次接触",
-            format!("用户在关键时刻发现并打开「{solution_label}」，入口清晰、一目了然"),
-        ),
-        (
-            "快速上手",
-            format!("通过简明引导，用户无需复杂学习即可完成首次配置或选择"),
-        ),
-        (
-            "核心操作",
-            if !usage.is_empty() {
-                format!("用户顺畅完成核心操作：{usage}")
-            } else {
-                format!("用户使用「{solution_label}」的核心功能，关键任务流畅推进")
-            },
-        ),
-        (
-            "智能协同",
-            format!("方案在关键节点给出贴心提示或实时辅助，显著降低用户的决策负担"),
-        ),
-        (
-            "突破痛点",
-            format!("原本耗时费力的卡点被顺利化解，用户直观看到立即可用的阶段成果"),
-        ),
-        (
-            "满意成果",
-            format!("用户轻松达成目标并露出满意笑容，整体体验顺畅、安心且有成就感"),
-        ),
-        (
-            "持续分享",
-            format!("用户将「{solution_label}」融入日常习惯，并乐于向同伴与社区推荐"),
-        ),
-        (
-            "延伸场景",
-            format!("用户在新的使用情境下再次调用「{solution_label}」，体验依然稳定"),
-        ),
-        (
-            "反馈迭代",
-            format!("用户记录使用感受并提出微调建议，帮助方案持续进化"),
-        ),
-        (
-            "长期价值",
-            format!("方案带来持续的效率与体验提升，成为用户信赖的日常伙伴"),
-        ),
-    ];
 
     templates
         .into_iter()
@@ -1009,15 +999,52 @@ fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
                 "index": i,
                 "title": format!("{num} · {title}"),
                 "desc": desc,
-                "imagePrompt": format!("第{num}格单场景画面：{title}，{desc}，人物外观与真实环境前后一致，自然明亮日光，电影感写实故事板插画")
+                "imagePrompt": format!("{visual_bible}；第{num}格关键瞬间（{title}）：{desc}；人物表情与肢体动作清晰可辨，光影与景别随戏剧张力递进")
             })
         })
         .collect()
 }
 
+fn collect_step_iteration_context(ws: &Value, idx: usize, feedback: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let fb = feedback.trim();
+    if !fb.is_empty() {
+        parts.push(format!("【本次补充的新想法/调整要求】{fb}"));
+    }
+    if let Some(notes) = ws.pointer(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array()) {
+        let recent_user: Vec<String> = notes
+            .iter()
+            .rev()
+            .filter_map(|n| n.get("value").and_then(|v| v.as_str()).map(|s| s.trim().to_string()))
+            .filter(|s| {
+                !s.is_empty()
+                    && !s.starts_with("重新生成")
+                    && !s.starts_with("🔄")
+                    && !s.starts_with("📷")
+                    && !s.starts_with("🔍")
+            })
+            .take(6)
+            .collect();
+        if !recent_user.is_empty() {
+            let mut rev = recent_user;
+            rev.reverse();
+            parts.push(format!("【本步最近提交的消息上下文】\n{}", rev.join("\n")));
+        }
+    }
+    if let Some(tx) = ws.pointer(&format!("/steps/{idx}/liveTranscript")).and_then(|v| v.as_str()) {
+        let trimmed = tx.trim();
+        if !trimmed.is_empty() {
+            let snippet: String = trimmed.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
+            parts.push(format!("【小组语音讨论摘录】{snippet}"));
+        }
+    }
+    parts.join("\n")
+}
+
 async fn generate_storyboard_frames_llm(
     ws: &Value,
     count: usize,
+    extra_context: &str,
     model: &str,
     port: u16,
 ) -> Vec<Value> {
@@ -1026,77 +1053,168 @@ async fn generate_storyboard_frames_llm(
     if model.trim().is_empty() {
         return fallback;
     }
-    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
-    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
-    let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("");
-    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
-    let pain = ws.pointer("/steps/1/fields/发现").and_then(|v| v.as_str()).unwrap_or("");
-    let prompt = format!(
-        "请为以下设计思维项目规划一个恰好 {target_count} 步的连贯用户故事板分镜脚本（从痛点情境到首次接触、核心体验、问题解决到满意成果与分享）。\n\
-        痛点发现：{pain}\n\
-        HMW 命题：{hmw}\n\
-        核心点子：{idea}\n\
-        使用过程：{usage}\n\
-        原型用途：{purpose}\n\n\
-        严格只输出 JSON 数组，长度必须为 {target_count}，每项格式：{{\"title\":\"01 · 简短标题\",\"desc\":\"一句具体可视化的中文画面描述（20-45字）\"}}。不要输出任何解释或代码块标记。"
+
+    // Gather comprehensive workshop context across Steps 01-05 (inferring missing fields naturally)
+    let theme = ws.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let audience = ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let scenario = ws
+        .pointer("/steps/0/fields/具体场景")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    let persona_name = ws.pointer("/steps/2/personaDetails/姓名").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let persona_age = ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let persona_job = ws.pointer("/steps/2/personaDetails/职位").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let persona_summary = format!(
+        "{}{}{}",
+        persona_name,
+        if persona_age.is_empty() { String::new() } else { format!("，{persona_age}") },
+        if persona_job.is_empty() { String::new() } else { format!("，{persona_job}") }
     );
-    let Ok(raw) = ollama::generate_text(
+    let user_needs = ws.pointer("/steps/2/fields/核心需求").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let pain = ws
+        .pointer("/steps/1/fields/发现")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let expected_outcome = ws.pointer("/steps/2/fields/期望结果").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let visual_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("电影感写实故事板插画").trim();
+
+    let structure_guide = if target_count == 6 {
+        "严格采用【6 步戏剧金字塔结构】：\n\
+        01 · 故事背景（介绍主人公、生活环境、目标及潜在需求）\n\
+        02 · 触发事件（具体事件打破平衡，揭示核心问题与影响）\n\
+        03 · 冲突升级（主人公尝试现有方法但遇阻失败，张力上升）\n\
+        04 · 高潮与危机（冲突顶点、关键选择与重要洞察）\n\
+        05 · 行动与转折（采用新解决方案，通过具体行动解决核心问题）\n\
+        06 · 结局与升华（问题解决后的新场景、人物成长与前后呼应）"
+    } else if target_count == 9 {
+        "严格采用【9 步戏剧金字塔结构】：\n\
+        01 · 人物与环境（建立故事世界，介绍主人公身份、生活状态与环境）\n\
+        02 · 需求与目标（通过具体行为展示主人公的真实需求与目标）\n\
+        03 · 问题出现（触发事件揭示现实与期望差距，引发核心冲突）\n\
+        04 · 尝试与失败（尝试现有方法未奏效，困难逐渐升级）\n\
+        05 · 高潮与危机（矛盾最高点，遭遇重大挫折与艰难选择）\n\
+        06 · 关键洞察（获得新认知，看清真实需求并重新定义问题）\n\
+        07 · 解决方案与行动（使用新方案，通过具体互动与协作推动改变）\n\
+        08 · 结果与改变（展示方案发挥作用后的具体结果与体验变化）\n\
+        09 · 成长与未来（展示改变后的长期价值与未来，与开头形成呼应）"
+    } else {
+        "采用完整【戏剧金字塔结构】（开篇人物与环境 → 触发冲突 → 尝试遇阻 → 高潮危机与洞察 → 新方案行动转折 → 解决改变与开篇呼应），按目标场景数自然分配每一幕。"
+    };
+
+    let extra_block = if extra_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n- additional_context（用户最新补充想法，请务必融入故事）：{}\n", extra_context.trim())
+    };
+
+    let schema = json!({
+        "type": "object",
+        "required": ["visualBible", "frames"],
+        "additionalProperties": false,
+        "properties": {
+            "visualBible": { "type": "string" },
+            "frames": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["title", "desc", "imagePrompt"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "title": { "type": "string" },
+                        "desc": { "type": "string" },
+                        "imagePrompt": { "type": "string" }
+                    }
+                }
+            }
+        }
+    });
+
+    let prompt = format!(
+        "你是一位专业电影编剧、戏剧叙事专家、视觉故事板设计师和 AI 图像提示词工程师。\n\
+        请根据以下设计思维工作坊输入（缺失字段请基于已有信息合理推理补全，但不得将虚构情节表述为已验证真实测试事实），生成恰好 {target_count} 格以人为中心、具有情感张力与因果逻辑的连贯故事板。\n\n\
+        【输入参数】\n\
+        - story_theme：{theme}\n\
+        - step_count：{target_count}\n\
+        - target_audience：{audience}\n\
+        - user_persona：{persona_summary}\n\
+        - scenario：{scenario}\n\
+        - user_needs：{user_needs}\n\
+        - design_challenge（HMW）：{hmw}\n\
+        - pain_points：{pain}\n\
+        - solution：{idea}；使用过程：{usage}；原型用途：{purpose}\n\
+        - expected_outcome：{expected_outcome}\n\
+        - visual_style：{visual_style}\n\
+        - image_aspect_ratio：16:9{extra_block}\n\n\
+        【叙事结构要求】\n\
+        {structure_guide}\n\n\
+        【视觉一致性与输出规范】\n\
+        1. 先在 visualBible 中明确固定主人公外貌（年龄、发型、面部特征、服装配饰）、核心环境与统一艺术风格。\n\
+        2. frames 长度必须严格等于 {target_count}：\n\
+           - title：格式为「01 · 阶段名」（简洁有画面感）\n\
+           - desc：简洁旁白/画面说明（30-55 个中文字，交代人物行动、情感变化与因果，禁止粘贴大段方案说明书）\n\
+           - imagePrompt：完整可独立生图的中文画面提示词，必须重复固定主人公外貌与服装特征、场景环境与时间、人物具体动作与表情、关键物品/方案细节、景别构图与光影色彩、统一艺术风格与 16:9，且明确禁止画面内出现文字或水印；严禁写“与上一张相同的人物”。"
+    );
+
+    if let Ok(res) = ollama::generate_json(
         model,
         port,
-        "你是资深用户体验与设计思维分镜师。只输出合法的 JSON 数组，不要输出 markdown 代码块或多余说明。",
+        "你是专业电影编剧与视觉故事板设计师。严格输出符合 JSON Schema 的结果，不输出多余解释。",
         &prompt,
-        None,
+        schema,
         0.55,
-        1400,
+        2800,
     )
     .await
-    else {
-        return fallback;
-    };
-    let trimmed = raw.trim();
-    let json_slice = if let (Some(s), Some(e)) = (trimmed.find('['), trimmed.rfind(']')) {
-        &trimmed[s..=e]
-    } else {
-        trimmed
-    };
-    let Ok(arr) = serde_json::from_str::<Vec<Value>>(json_slice) else {
-        return fallback;
-    };
-    if arr.is_empty() {
-        return fallback;
-    }
-    let mut out = Vec::with_capacity(target_count);
-    for i in 0..target_count {
-        let num = format!("{:02}", i + 1);
-        if let Some(item) = arr.get(i) {
-            let raw_title = item
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let desc = item
-                .get("desc")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let title = if raw_title.is_empty() {
-                fallback[i]["title"].as_str().unwrap_or(&num).to_string()
-            } else if raw_title.starts_with(&num) {
-                raw_title.to_string()
-            } else {
-                format!("{num} · {raw_title}")
-            };
-            let final_desc = if desc.is_empty() {
-                fallback[i]["desc"].as_str().unwrap_or("").to_string()
-            } else {
-                desc.to_string()
-            };
-            out.push(json!({ "index": i, "title": title, "desc": final_desc }));
-        } else {
-            out.push(fallback[i].clone());
+    {
+        if let Some(arr) = res.get("frames").and_then(|v| v.as_array()) {
+            if !arr.is_empty() {
+                let mut out = Vec::with_capacity(target_count);
+                for i in 0..target_count {
+                    let num = format!("{:02}", i + 1);
+                    if let Some(item) = arr.get(i) {
+                        let raw_title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let desc = item.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let img_p = item.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let title = if raw_title.is_empty() {
+                            fallback[i]["title"].as_str().unwrap_or(&num).to_string()
+                        } else if raw_title.starts_with(&num) {
+                            raw_title.to_string()
+                        } else {
+                            format!("{num} · {raw_title}")
+                        };
+                        let final_desc = if desc.is_empty() {
+                            fallback[i]["desc"].as_str().unwrap_or("").to_string()
+                        } else {
+                            trim_chars(desc, 75)
+                        };
+                        let final_prompt = if img_p.is_empty() {
+                            fallback[i]["imagePrompt"].as_str().unwrap_or("").to_string()
+                        } else {
+                            img_p.to_string()
+                        };
+                        out.push(json!({
+                            "index": i,
+                            "title": title,
+                            "desc": final_desc,
+                            "imagePrompt": final_prompt
+                        }));
+                    } else {
+                        out.push(fallback[i].clone());
+                    }
+                }
+                return out;
+            }
         }
     }
-    out
+    fallback
 }
 
 async fn api_step4_generate_storyboard_frame(
@@ -1342,10 +1460,27 @@ async fn api_step4_forma_options(
     let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let base_desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let extra = collect_step_iteration_context(&ws, 4, feedback);
+    let desc = if extra.is_empty() {
+        base_desc
+    } else {
+        format!("{base_desc}\n{extra}")
+    };
 
     let options = forma::generate_contextual_3d_options(&title, &hmw, &idea, &purpose, &desc, &model, port).await;
     ws["steps"][4]["forma3dOptions"] = json!(options);
+    if !feedback.is_empty() {
+        if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+            notes.push(json!({
+                "value": format!("🔄 迭代 3D 原型方向：{feedback}"),
+                "reply": "已结合你的新想法重新生成 3D 原型构想选项，请在下方挑选并生成模型。",
+                "aiPowered": true,
+                "timestamp": chrono::Utc::now().to_rfc3339()
+            }));
+        }
+    }
     let _ = state.store.save_workshop(&mut ws);
     Json(json!({ "workshop": ws, "options": options })).into_response()
 }
@@ -1712,7 +1847,8 @@ async fn api_step_action(
                         .map(|a| a.is_empty())
                         .unwrap_or(true);
                     if is_empty {
-                        ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws, 9));
+                        let init_frames = generate_storyboard_frames_llm(&ws, 6, "", &model, port).await;
+                        ws["steps"][4]["storyboardFrames"] = json!(init_frames);
                     }
                 }
             }
@@ -1731,31 +1867,49 @@ async fn api_step_action(
             let count = body
                 .get("count")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(9) as usize;
-            let mut frames = generate_storyboard_frames_llm(&ws, count, &model, port).await;
-            let pairs: Vec<(String, String)> = frames
-                .iter()
-                .map(|f| {
-                    (
-                        f.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        f.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    )
-                })
-                .collect();
-            let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
-            let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
-            let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
-            let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+                .unwrap_or(6) as usize;
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let extra = collect_step_iteration_context(&ws, 4, feedback);
+            let mut frames = generate_storyboard_frames_llm(&ws, count, &extra, &model, port).await;
             let lang = body.get("lang").and_then(|v| v.as_str()).unwrap_or("zh");
-            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, lang, &model, port).await;
-            for (i, f) in frames.iter_mut().enumerate() {
-                if let Some(p) = prompts.get(i) {
-                    f["imagePrompt"] = json!(p);
+            let needs_prompt_fill = lang == "en"
+                || frames.iter().any(|f| f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty());
+            if needs_prompt_fill {
+                let pairs: Vec<(String, String)> = frames
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            f.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        )
+                    })
+                    .collect();
+                let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
+                let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
+                let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
+                let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+                let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, lang, &model, port).await;
+                for (i, f) in frames.iter_mut().enumerate() {
+                    if let Some(p) = prompts.get(i) {
+                        if lang == "en" || f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
+                            f["imagePrompt"] = json!(p);
+                        }
+                    }
                 }
+                ws["steps"][4]["storyboardAnchor"] = json!(anchor);
             }
-            ws["steps"][4]["storyboardAnchor"] = json!(anchor);
             ws["steps"][4]["storyboardFrames"] = json!(frames);
             ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+            if !feedback.is_empty() {
+                if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("🔄 迭代分镜故事线：{feedback}"),
+                        "reply": format!("已结合你的新想法重新规划了 {} 格故事板分镜与生图提示词。", frames.len()),
+                        "aiPowered": true,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
         }
         ("translate_storyboard_prompts", 4) => {
             if let Some(incoming) = body.get("frames").and_then(|v| v.as_array()) {
@@ -1801,6 +1955,8 @@ async fn api_step_action(
         }
         ("regenerate_hmw", 2) => {
             let fields = ws["steps"][2]["fields"].clone();
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let extra = collect_step_iteration_context(&ws, 2, feedback);
             let orig = ws["steps"][2]
                 .get("hmwOriginal")
                 .and_then(|v| v.as_str())
@@ -1818,13 +1974,101 @@ async fn api_step_action(
                     fields.get("期望结果").and_then(|v| v.as_str()).unwrap_or("期望结果")
                 )
             };
-            let (rewrites, ai) = workflow::generate_hmw_rewrites(&fields, &seed_hmw, &model, port).await;
+            let (rewrites, ai) = workflow::generate_hmw_rewrites_with_context(&fields, &seed_hmw, &extra, &model, port).await;
             ws["steps"][2]["hmwOriginal"] = json!(seed_hmw);
             ws["steps"][2]["hmwRewrites"] = json!(rewrites);
             if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                let user_label = if feedback.is_empty() {
+                    "🔄 重新生成三个 HMW 改写选项".to_string()
+                } else {
+                    format!("🔄 结合新想法迭代三个 HMW 选项：{feedback}")
+                };
                 notes.push(json!({
-                    "value": "🔄 重新生成三个 HMW 改写选项",
-                    "reply": "已为你重新生成 3 个不同切入角度的开放式 HMW 改写版本，请在上方挑选最贴合的一条（或保留学生原稿）。",
+                    "value": user_label,
+                    "reply": "已结合最新上下文为你重新生成 3 个不同切入角度的开放式 HMW 改写版本，请在上方挑选最贴合的一条（或保留学生原稿）。",
+                    "aiPowered": ai,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("regenerate_interview_guide", 1) => {
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let extra = collect_step_iteration_context(&ws, 1, feedback);
+            let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("");
+            let interviewee = ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("");
+            let goal = ws.pointer("/steps/1/fields/想了解什么").and_then(|v| v.as_str()).unwrap_or("");
+            let student_q = ws.pointer("/steps/1/fields/想问的问题").and_then(|v| v.as_str()).unwrap_or("");
+            let combined_goal = if extra.is_empty() {
+                goal.to_string()
+            } else {
+                format!("{goal}\n{extra}")
+            };
+            let (guide, ai) = workflow::generate_step2_guide(topic, interviewee, &combined_goal, student_q, &model, port).await;
+            ws["steps"][1]["guideDraft"] = guide;
+            let ver = ws["steps"][1].get("guideVersion").and_then(|v| v.as_u64()).unwrap_or(1);
+            ws["steps"][1]["guideVersion"] = json!(ver + 1);
+            if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
+                let user_label = if feedback.is_empty() {
+                    "🔄 重新生成访谈提纲问题".to_string()
+                } else {
+                    format!("🔄 结合新想法迭代访谈提纲：{feedback}")
+                };
+                notes.push(json!({
+                    "value": user_label,
+                    "reply": "已结合你的新想法与上下文重新优化访谈提纲（主要问题与扩展问题），右侧 2-1 访谈提纲已同步更新。",
+                    "aiPowered": ai,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("regenerate_idea_suggestions", 3) => {
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let extra = collect_step_iteration_context(&ws, 3, feedback);
+            let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
+            let sketches: Vec<String> = ws
+                .pointer("/steps/3/ideas/sketches")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let fallback = vec![
+                format!("轻量化社区互助服务：围绕「{hmw}」设计低门槛的线下触点与明确指引"),
+                format!("陪伴式数字+实体融合工具：把复杂流程拆成 3 步直观反馈"),
+                format!("邻里共创激励机制：让用户与家人/志愿者共同参与并实时可见进展"),
+            ];
+            let (proposals, ai) = if model.trim().is_empty() {
+                (fallback, false)
+            } else {
+                let schema = json!({
+                    "type": "object",
+                    "required": ["proposals"],
+                    "additionalProperties": false,
+                    "properties": { "proposals": { "type": "array", "items": { "type": "string" } } }
+                });
+                let prompt = format!(
+                    "请围绕以下 HMW 问题与已有创意草图，结合用户补充的新想法，提出 3 个差异化的、落地可执行的创新方案点子（每条 20-55 字，说明帮谁、怎么做）：\n- HMW：{hmw}\n- 已有草图：{}\n- 补充上下文与新想法：{extra}",
+                    sketches.join("；")
+                );
+                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.65, 500).await {
+                    let list: Vec<String> = res
+                        .get("proposals")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).take(3).collect())
+                        .unwrap_or_default();
+                    if list.len() == 3 { (list, true) } else { (fallback, false) }
+                } else {
+                    (fallback, false)
+                }
+            };
+            ws["steps"][3]["ideaProposals"] = json!(proposals);
+            if let Some(notes) = ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
+                let user_label = if feedback.is_empty() {
+                    "🔄 生成三个创意方案选项".to_string()
+                } else {
+                    format!("🔄 结合新想法迭代三个创意方案：{feedback}")
+                };
+                notes.push(json!({
+                    "value": user_label,
+                    "reply": "已结合最新想法生成 3 个不同方向的创意方案选项，你可以一键加入速写池或继续迭代。",
                     "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -1968,8 +2212,8 @@ async fn api_step_action(
             if data_url.is_empty() {
                 return json_err(StatusCode::BAD_REQUEST, "缺少照片数据");
             }
-            if data_url.len() > 8 * 1024 * 1024 {
-                return json_err(StatusCode::PAYLOAD_TOO_LARGE, "照片体积超过 8 MB，请压缩后重试");
+            if data_url.len() > 16 * 1024 * 1024 {
+                return json_err(StatusCode::PAYLOAD_TOO_LARGE, "照片体积超过 16 MB，请压缩后重试");
             }
             let name = body
                 .get("name")
@@ -1984,31 +2228,13 @@ async fn api_step_action(
                 .trim()
                 .to_string();
             let photo_id = uuid::Uuid::new_v4().to_string();
-            let vision_prompt = match idx {
-                0 => "请仔细识别这张白板或便利贴照片中的所有手写或打印文字，逐条完整转写出来。重点提取其中关于「目标用户」「具体场景」「遇到的问题」的三要素信息，不要遗漏任何一张便利贴。",
-                1 => "请仔细识别这张访谈笔记/白板便利贴照片中的所有文字，提取访谈发现、用户原话与关键行为。",
-                2 => "请仔细识别这张白板照片中的用户画像、核心需求、阻碍与 HMW 问题草稿文字。",
-                3 => "请仔细识别这张头脑风暴/Crazy 8s/便利贴照片中的所有创意点子与投票标记。",
-                4 => "请仔细识别这张手绘原型/故事板草图照片中的界面元素、步骤文字与交互说明。",
-                _ => "请仔细识别这张测试反馈网格/白板照片中的所有正面反馈、负面问题、疑问与新点子。",
-            };
-            let ocr_text = ollama::analyze_image(
-                &model,
-                port,
-                "你是设计思维工作坊的视觉助教。请准确、完整地识别图片中的每一张便利贴或白板手写文字，按条目清晰输出中文纯文本，不要编造图片中没有的内容。",
-                vision_prompt,
-                data_url,
-                500,
-            )
-            .await
-            .unwrap_or_default();
 
             let photo_entry = json!({
                 "id": photo_id,
                 "dataUrl": data_url,
                 "name": name,
                 "caption": caption,
-                "ocrText": ocr_text,
+                "ocrText": "",
                 "uploadedAt": chrono::Utc::now().to_rfc3339()
             });
             if ws["steps"][idx].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
@@ -2024,34 +2250,80 @@ async fn api_step_action(
                 ws["steps"][4]["customPrototypeImage"] = json!(data_url);
             }
 
-            let mut filled_keys: Vec<String> = Vec::new();
-            if !ocr_text.trim().is_empty() {
-                filled_keys = workflow::backfill_fields_from_activity_transcript(
-                    &mut ws,
-                    idx,
-                    &ocr_text,
-                    &model,
-                    port,
-                )
-                .await;
-            }
             if let Some(notes) = ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
-                let reply_msg = if !ocr_text.trim().is_empty() {
-                    let fill_hint = if !filled_keys.is_empty() {
-                        format!("\n\n✓ 已自动根据照片内容提取并回填字段：{}", filled_keys.join("、"))
-                    } else {
-                        String::new()
-                    };
-                    format!("已识别白板/便利贴照片中的文字内容：\n\n{ocr_text}{fill_hint}")
-                } else {
-                    "已归档小组线下白板与便利贴照片！你可以继续补充语音或文字讨论要点，或核对后确认本步产物。".to_string()
-                };
                 notes.push(json!({
                     "value": format!("📷 已上传线下白板/便利贴照片：{name}"),
-                    "reply": reply_msg,
-                    "aiPowered": !ocr_text.trim().is_empty(),
+                    "reply": "已归档小组线下白板与便利贴照片！AI 正在后台识别照片中的文字与便利贴要点，你可以继续上传或进入下一步。",
+                    "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
+            }
+
+            // Run Vision OCR + field backfill asynchronously in the background so photo upload
+            // returns immediately (<200ms) and never hits macOS WKWebView's 60s request timeout.
+            if !model.trim().is_empty() {
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_photo_id = photo_id.clone();
+                let bg_name = name.clone();
+                let bg_data_url = data_url.to_string();
+                let bg_model = model.clone();
+                let vision_prompt = match idx {
+                    0 => "请仔细识别这张白板或便利贴照片中的所有手写或打印文字，逐条完整转写出来。重点提取其中关于「目标用户」「具体场景」「遇到的问题」的三要素信息，不要遗漏任何一张便利贴。",
+                    1 => "请仔细识别这张访谈笔记/白板便利贴照片中的所有文字，提取访谈发现、用户原话与关键行为。",
+                    2 => "请仔细识别这张白板照片中的用户画像、核心需求、阻碍与 HMW 问题草稿文字。",
+                    3 => "请仔细识别这张头脑风暴/Crazy 8s/便利贴照片中的所有创意点子与投票标记。",
+                    4 => "请仔细识别这张手绘原型/故事板草图照片中的界面元素、步骤文字与交互说明。",
+                    _ => "请仔细识别这张测试反馈网格/白板照片中的所有正面反馈、负面问题、疑问与新点子。",
+                };
+                tokio::spawn(async move {
+                    let ocr_text = ollama::analyze_image(
+                        &bg_model,
+                        port,
+                        "你是设计思维工作坊的视觉助教。请准确、完整地识别图片中的每一张便利贴或白板手写文字，按条目清晰输出中文纯文本，不要编造图片中没有的内容。",
+                        vision_prompt,
+                        &bg_data_url,
+                        500,
+                    )
+                    .await
+                    .unwrap_or_default();
+                    if ocr_text.trim().is_empty() {
+                        return;
+                    }
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        return;
+                    };
+                    if let Some(arr) = latest_ws["steps"][idx].get_mut("boardPhotos").and_then(|v| v.as_array_mut()) {
+                        for item in arr.iter_mut() {
+                            if item.get("id").and_then(|v| v.as_str()) == Some(bg_photo_id.as_str()) {
+                                item["ocrText"] = json!(ocr_text);
+                                break;
+                            }
+                        }
+                    }
+                    let filled_keys = workflow::backfill_fields_from_activity_transcript(
+                        &mut latest_ws,
+                        idx,
+                        &ocr_text,
+                        &bg_model,
+                        port,
+                    )
+                    .await;
+                    if let Some(notes) = latest_ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
+                        let fill_hint = if !filled_keys.is_empty() {
+                            format!("\n\n✓ 已自动根据照片内容提取并回填字段：{}", filled_keys.join("、"))
+                        } else {
+                            String::new()
+                        };
+                        notes.push(json!({
+                            "value": format!("🔍 已自动识别白板照片文字：{bg_name}"),
+                            "reply": format!("已识别白板/便利贴照片中的文字内容：\n\n{ocr_text}{fill_hint}"),
+                            "aiPowered": true,
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                });
             }
         }
         ("delete_board_photo", _) => {
@@ -2272,16 +2544,23 @@ async fn api_step_action(
         }
         ("regenerate_candidates", 0) => {
             let fields = ws.pointer("/steps/0/fields").cloned().unwrap_or_else(|| json!({}));
-            let (cands, ai) = workflow::generate_step1_candidates(&fields, &model, port).await;
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let extra = collect_step_iteration_context(&ws, 0, feedback);
+            let (cands, ai) = workflow::generate_step1_candidates_with_context(&fields, &extra, &model, port).await;
             ws["steps"][0]["candidates"] = json!(cands);
             if let Some(notes) = ws.pointer_mut("/steps/0/notes").and_then(|v| v.as_array_mut()) {
+                let user_label = if feedback.is_empty() {
+                    "🔄 重新生成三个候选命题".to_string()
+                } else {
+                    format!("🔄 结合新想法迭代三个候选命题：{feedback}")
+                };
                 let reply = if ai {
-                    "已由本地模型重新生成 3 个候选命题，请从下方重新挑选或继续补充自拟命题。"
+                    "已结合最新上下文与你的想法重新生成 3 个候选命题，请从下方挑选或继续迭代。"
                 } else {
                     "已根据当前信息重新生成 3 个候选命题，请从下方重新挑选或继续补充自拟命题。"
                 };
                 notes.push(json!({
-                    "value": "重新生成候选命题",
+                    "value": user_label,
                     "reply": reply,
                     "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()
@@ -2305,16 +2584,27 @@ async fn api_step_action(
             ws["steps"][4]["storyApproved"] = json!(false);
         }
         ("resynthesize_feedback", 5) => {
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !feedback.is_empty() {
+                if let Some(notes) = ws.pointer_mut("/steps/5/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("补充测试反馈想法：{feedback}"),
+                        "reply": "已记录你的补充想法，正在重新归纳四格测试反馈表。",
+                        "aiPowered": false,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
             let (grid, ai) = workflow::generate_feedback_synthesis(&ws, &model, port).await;
             ws["steps"][5]["feedbackGrid"] = grid;
             if let Some(notes) = ws.pointer_mut("/steps/5/notes").and_then(|v| v.as_array_mut()) {
                 let reply = if ai {
-                    "已由本地模型重新整理四格反馈表，右侧卡片已同步更新。"
+                    "已结合最新想法与现场反馈重新整理四格反馈表，右侧卡片已同步更新。"
                 } else {
                     "已根据当前现场反馈重新整理四格反馈表，右侧卡片已同步更新。"
                 };
                 notes.push(json!({
-                    "value": "重新整理四格反馈表",
+                    "value": "🔄 重新整理四格反馈表",
                     "reply": reply,
                     "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()

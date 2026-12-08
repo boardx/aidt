@@ -104,6 +104,7 @@ export interface StepState {
   hmwRewrites: string[];
   hmwChoice: string | null;
   ideas: IdeasFlow;
+  ideaProposals?: string[];
   prototypeImage: number | null;
   customPrototypeImage: string | null;
   prototypeScenario?: string;

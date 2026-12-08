@@ -30,6 +30,7 @@ import {
   SCAMPER_METHODS,
   STEP_META,
   TEMPLATE_CSS,
+  buildCardPdfHtml,
   materializeCard,
   numberQuestions,
 } from './templates';
@@ -85,7 +86,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.12';
+let appVersion = '2.2.13';
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
@@ -873,6 +874,16 @@ function launchStepActivityTimer(stepIdx: number, customSeconds?: number, autoTr
     },
     onUploadPhoto: async (file) => {
       return await uploadBoardPhotoForStep(stepIdx, file);
+    },
+    onDeletePhoto: async (photoId) => {
+      if (!workshop) return [];
+      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'delete_board_photo', photoId }),
+      });
+      workshop = res.workshop;
+      render();
+      return workshop.steps[stepIdx]?.boardPhotos || [];
     },
     onSummarize: async (transcript, elapsedSeconds, actTitle) => {
       if (!workshop) return '';
@@ -1740,60 +1751,13 @@ function mountArtifactIframes() {
           (workshop!.steps[4]?.prototypeScenario === 'storyboard' &&
             (workshop!.steps[4]?.storyboardFrames?.length || 0) > 0));
       const sbCount = isStoryboardProto ? (workshop!.steps[4]?.storyboardFrames?.length || 6) : 0;
-      const isPortraitCard = idx === 1 || idx === 7 || idx === 9;
-      const format: 'a4-landscape' | 'a4-portrait' | 'a1-landscape' =
-        idx === 3 ? 'a1-landscape' : isPortraitCard ? 'a4-portrait' : 'a4-landscape';
-
-      // Unconditional PDF-viewport CSS (WKWebView.createPDF renders screen CSS, not @media print)
-      let pdfViewportCss = '';
-      if (format === 'a1-landscape') {
-        pdfViewportCss = `
-          html,body{margin:0!important;padding:0!important;background:#fff!important;width:1684px!important}
-          article{width:1684px!important;max-width:none!important;min-height:1190px!important;height:1190px!important;aspect-ratio:auto!important;margin:0!important;padding:36px 46px!important;background:#fff!important;gap:18px!important}
-          .brand-logo{height:64px!important}.partner-logo{height:40px!important}h1{font-size:44px!important}
-          .identity-grid .field{padding:12px!important}.identity-grid .field span{font-size:15px!important}.identity-grid .field div{font-size:16px!important}
-          .persona-wall section{padding:14px!important}.persona-wall h2{font-size:20px!important;margin-bottom:10px!important}
-          .notes-grid{gap:10px!important}.notes-grid div{font-size:15px!important;padding:10px!important;line-height:1.45!important}
-          footer{font-size:15px!important;padding-top:10px!important}
-        `;
-      } else if (format === 'a4-portrait') {
-        pdfViewportCss = `
-          html,body{margin:0!important;padding:0!important;background:#fff!important;width:794px!important}
-          article{width:794px!important;max-width:none!important;min-height:1122px!important;height:1122px!important;aspect-ratio:auto!important;margin:0!important;padding:28px 34px!important;background:#fff!important;gap:14px!important;overflow:hidden!important}
-          main{flex:1!important;min-height:0!important}
-          footer{flex:none!important;margin-top:0!important}
-          @page{size:A4 portrait;margin:0}
-        `;
-      } else if (isStoryboardProto) {
-        // Fit all storyboard frames cleanly on ONE single A4 Landscape sheet (2x2 for <=4, 3x2/3x3 for 5-9, 4x3 for 10-12)
-        const cols = sbCount <= 4 ? 2 : sbCount <= 9 ? 3 : 4;
-        const imgMaxH = sbCount <= 4 ? 210 : sbCount <= 6 ? 175 : 118;
-        pdfViewportCss = `
-          html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
-          article{width:1122px!important;max-width:none!important;min-height:794px!important;height:auto!important;aspect-ratio:auto!important;margin:0!important;padding:18px 24px!important;background:#fff!important;gap:8px!important}
-          .brand-logo{height:36px!important}.partner-logo{height:24px!important}h1{font-size:24px!important}
-          .gallery-purpose{font-size:14px!important}
-          .storyboard-frames-grid{width:100%!important;grid-template-columns:repeat(${cols},minmax(0,1fr))!important;gap:8px!important}
-          .storyboard-frame-media{min-height:80px!important;background:#f4f2ec!important}
-          .storyboard-frame-media img{width:100%!important;height:auto!important;max-height:${imgMaxH}px!important;object-fit:contain!important}
-          .storyboard-frame-cap{padding:5px 7px!important}
-          .storyboard-frame-cap b{font-size:11px!important;line-height:1.25!important}
-          .storyboard-frame-cap span{font-size:10px!important;line-height:1.3!important}
-          footer{font-size:11px!important;padding-top:6px!important}
-          @page{size:A4 landscape;margin:0}
-        `;
-      } else {
-        pdfViewportCss = `
-          html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
-          article{width:1122px!important;max-width:none!important;min-height:794px!important;height:794px!important;aspect-ratio:auto!important;margin:0!important;padding:24px 32px!important;background:#fff!important}
-          @page{size:A4 landscape;margin:0}
-        `;
-      }
-
-      const fullHtml =
-        `<!doctype html><meta charset="utf-8"><title>${escapeHtml(cardTitle)} · ${t('中国传媒大学设计思维学院', 'CUC School of Design Thinking')}</title>` +
-        `<style>${TEMPLATE_CSS}${pdfViewportCss}</style>` +
-        savedHtml.replaceAll('contenteditable="true"', 'contenteditable="false"');
+      const { html: fullHtml, format } = buildCardPdfHtml({
+        cardIndex: idx,
+        cardTitle,
+        articleHtml: savedHtml,
+        isStoryboardProto,
+        storyboardCount: sbCount,
+      });
       const filename = `${cardTitle}.pdf`;
       if (btn) btn.disabled = true;
       try {
@@ -2533,7 +2497,7 @@ function renderStage() {
         </div>
         ${fieldPillsHtml}
         <div class="conversation" id="conversation">
-          <div class="table-action-card">
+          <div class="table-action-card" id="step-table-action-card">
             <div class="table-action-text">${escapeHtml(stepTableAction)}</div>
             <div class="table-action-btns">
               <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
@@ -2548,13 +2512,13 @@ function renderStage() {
                         )
                 }
               </button>
-              <label class="table-act-btn" for="step-board-photo-input" style="cursor:pointer">
-                ${t('📷 上传白板/便利贴', '📷 Upload Whiteboard')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
-              </label>
+              <button type="button" class="table-act-btn" id="btn-step-board-photo-upload" title="${t('点击选择照片，或直接将照片拖拽到此黄色提示栏', 'Click to select photos, or drag & drop photos onto this bar')}">
+                ${t('📷 上传/拖入白板照片', '📷 Upload/Drop Photos')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
+              </button>
               <button type="button" class="table-act-btn" id="btn-step-method-guide">
                 ${t('💡 本步方法微课', '💡 Method Guide')}
               </button>
-              <input type="file" id="step-board-photo-input" accept="image/*" multiple hidden />
+              <input type="file" id="step-board-photo-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
             </div>
             ${
               st.boardPhotos?.length
@@ -2676,9 +2640,16 @@ function renderStage() {
     openStepMethodModal(idx, () => void go(9));
   });
   const boardPhotoInput = appEl.querySelector('#step-board-photo-input') as HTMLInputElement | null;
-  boardPhotoInput?.addEventListener('change', async () => {
-    const files = Array.from(boardPhotoInput.files || []);
-    if (!files.length) return;
+  const boardPhotoBtn = appEl.querySelector('#btn-step-board-photo-upload') as HTMLButtonElement | null;
+  const tableActionCard = appEl.querySelector('#step-table-action-card') as HTMLElement | null;
+  const uploadStepBoardFiles = async (rawFiles: File[]) => {
+    const files = rawFiles.filter(
+      (f) => (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i.test(f.name || '')
+    );
+    if (!files.length) {
+      if (rawFiles.length) showToast(t('请上传图片文件（JPG / PNG / WebP / HEIC）', 'Please upload image files'), 'error');
+      return;
+    }
     for (const f of files) {
       try {
         await uploadBoardPhotoForStep(idx, f);
@@ -2686,8 +2657,39 @@ function renderStage() {
         showToast((err as Error).message || t('上传照片失败', 'Failed to upload photo'), 'error');
       }
     }
+  };
+  boardPhotoBtn?.addEventListener('click', () => boardPhotoInput?.click());
+  boardPhotoInput?.addEventListener('change', async () => {
+    const files = Array.from(boardPhotoInput.files || []);
+    if (!files.length) return;
+    await uploadStepBoardFiles(files);
     boardPhotoInput.value = '';
   });
+  if (tableActionCard) {
+    let barDragDepth = 0;
+    tableActionCard.addEventListener('dragenter', (ev) => {
+      ev.preventDefault();
+      barDragDepth += 1;
+      tableActionCard.classList.add('is-dragover');
+    });
+    tableActionCard.addEventListener('dragover', (ev) => {
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      tableActionCard.classList.add('is-dragover');
+    });
+    tableActionCard.addEventListener('dragleave', (ev) => {
+      ev.preventDefault();
+      barDragDepth = Math.max(0, barDragDepth - 1);
+      if (barDragDepth === 0) tableActionCard.classList.remove('is-dragover');
+    });
+    tableActionCard.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      barDragDepth = 0;
+      tableActionCard.classList.remove('is-dragover');
+      const files = Array.from(ev.dataTransfer?.files || []);
+      if (files.length) void uploadStepBoardFiles(files);
+    });
+  }
   appEl.querySelectorAll<HTMLImageElement>('.board-photo-chip img').forEach((img) => {
     img.style.cursor = 'zoom-in';
     img.addEventListener('click', () => {
@@ -2990,6 +2992,189 @@ function renderStage() {
   conv.scrollTop = conv.scrollHeight;
 }
 
+// Prevent accidental Finder/browser file drops from navigating away in macOS WKWebView
+window.addEventListener('dragover', (ev) => {
+  if (ev.dataTransfer?.types?.includes('Files')) ev.preventDefault();
+});
+window.addEventListener('drop', (ev) => {
+  if (ev.dataTransfer?.types?.includes('Files')) ev.preventDefault();
+});
+
+// Reusable inline text + voice iteration panel for regenerating/iterating options across all steps
+const iterDraftByKey = new Map<string, string>();
+let activeIterSpeechStop: (() => void) | null = null;
+
+function createOptionIterationPanel(opts: {
+  draftKey: string;
+  title?: string;
+  placeholder: string;
+  buttonLabel: string;
+  disabled?: boolean;
+  onSubmit: (feedback: string) => void | Promise<void>;
+}): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'iter-panel';
+
+  if (opts.title) {
+    const head = document.createElement('div');
+    head.className = 'iter-panel-head';
+    head.textContent = opts.title;
+    wrap.append(head);
+  }
+
+  const ta = document.createElement('textarea');
+  ta.className = 'iter-textarea';
+  ta.rows = 2;
+  ta.placeholder = opts.placeholder;
+  ta.value = iterDraftByKey.get(opts.draftKey) || '';
+  ta.disabled = Boolean(opts.disabled);
+  ta.addEventListener('input', () => {
+    iterDraftByKey.set(opts.draftKey, ta.value);
+  });
+
+  const actions = document.createElement('div');
+  actions.className = 'iter-actions';
+
+  const micBtn = document.createElement('button');
+  micBtn.type = 'button';
+  micBtn.className = 'iter-mic-btn';
+  micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
+  micBtn.disabled = Boolean(opts.disabled);
+
+  let localRec = false;
+  let webRec: any = null;
+  let prevNativeCb: any = null;
+  let baseText = '';
+
+  const stopLocalSpeech = () => {
+    if (!localRec) return;
+    localRec = false;
+    micBtn.classList.remove('is-recording');
+    micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
+    if (activeIterSpeechStop === stopLocalSpeech) activeIterSpeechStop = null;
+    if ((window as any).webkit?.messageHandlers?.aidtSpeech) {
+      try {
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'stop' });
+      } catch {}
+      if (prevNativeCb) {
+        (window as any).__aidtNativeSpeechEvent = prevNativeCb;
+      } else {
+        try {
+          delete (window as any).__aidtNativeSpeechEvent;
+        } catch {}
+      }
+      prevNativeCb = null;
+    }
+    if (webRec) {
+      try {
+        webRec.onend = null;
+        webRec.stop();
+      } catch {}
+      webRec = null;
+    }
+  };
+
+  micBtn.addEventListener('click', () => {
+    if (localRec) {
+      stopLocalSpeech();
+      return;
+    }
+    activeIterSpeechStop?.();
+    voiceController.stopSpeaking();
+    if (voiceController.isActive()) voiceController.stop();
+
+    baseText = ta.value.trim();
+    const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
+    if (hasNative) {
+      localRec = true;
+      activeIterSpeechStop = stopLocalSpeech;
+      micBtn.classList.add('is-recording');
+      micBtn.textContent = t('⏹ 停止录音', '⏹ Stop');
+      prevNativeCb = (window as any).__aidtNativeSpeechEvent || null;
+      (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
+        if (!localRec) return;
+        if (ev.type === 'interim' && typeof ev.text === 'string') {
+          const joined = baseText ? `${baseText} ${ev.text.trim()}` : ev.text.trim();
+          ta.value = joined;
+          iterDraftByKey.set(opts.draftKey, joined);
+        } else if (ev.type === 'final' && typeof ev.text === 'string') {
+          const clean = ev.text.trim();
+          if (clean) {
+            baseText = baseText ? `${baseText} ${clean}` : clean;
+            ta.value = baseText;
+            iterDraftByKey.set(opts.draftKey, baseText);
+          }
+        } else if (ev.type === 'error') {
+          showToast(ev.message || t('语音识别未就绪，可直接打字输入', 'Speech unavailable, please type instead'), 'error');
+          stopLocalSpeech();
+        }
+      };
+      try {
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start', locale: getSpeechLocale() });
+        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
+      } catch {
+        stopLocalSpeech();
+      }
+      return;
+    }
+
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      showToast(t('当前浏览器不支持语音输入，请直接打字补充想法', 'Speech input not supported here; please type your idea'), 'warn');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = getSpeechLocale();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (event: any) => {
+        if (!localRec) return;
+        let interim = '';
+        let finalStr = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const r = event.results[i];
+          const txt = String(r?.[0]?.transcript || '');
+          if (r.isFinal) finalStr += txt;
+          else interim += txt;
+        }
+        if (finalStr.trim()) {
+          baseText = baseText ? `${baseText} ${finalStr.trim()}` : finalStr.trim();
+        }
+        const combined = interim.trim() ? (baseText ? `${baseText} ${interim.trim()}` : interim.trim()) : baseText;
+        ta.value = combined;
+        iterDraftByKey.set(opts.draftKey, combined);
+      };
+      rec.onerror = () => stopLocalSpeech();
+      rec.onend = () => stopLocalSpeech();
+      rec.start();
+      webRec = rec;
+      localRec = true;
+      activeIterSpeechStop = stopLocalSpeech;
+      micBtn.classList.add('is-recording');
+      micBtn.textContent = t('⏹ 停止录音', '⏹ Stop');
+    } catch {
+      showToast(t('无法启动语音录音，请检查麦克风权限', 'Unable to start voice recording'), 'error');
+    }
+  });
+
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'primary';
+  submitBtn.textContent = opts.buttonLabel;
+  submitBtn.disabled = Boolean(opts.disabled);
+  submitBtn.addEventListener('click', () => {
+    stopLocalSpeech();
+    const feedback = ta.value.trim();
+    iterDraftByKey.delete(opts.draftKey);
+    void opts.onSubmit(feedback);
+  });
+
+  actions.append(micBtn, submitBtn);
+  wrap.append(ta, actions);
+  return wrap;
+}
+
 function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState) {
   if (!workshop) return;
 
@@ -3024,20 +3209,30 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         await runStepAction(0, { action: 'choose_topic', index: i }, [0]);
       };
       box.append(btn);
+      box.append(
+        createOptionIterationPanel({
+          draftKey: `step1-guide-${workshop?.id || ''}`,
+          title: t('💡 补充新想法并迭代访谈问题', '💡 Add New Ideas & Iterate Interview Questions'),
+          placeholder: t('输入或语音补充想追问的方向、受访者背景或调整要求…', 'Type or speak new angles or adjustments for the interview guide…'),
+          buttonLabel: t('🔄 根据新想法迭代访谈提纲', '🔄 Iterate Interview Guide'),
+          disabled: busy,
+          onSubmit: (feedback) => runStepAction(1, { action: 'regenerate_interview_guide', feedback }, [1]),
+        })
+      );
       container.append(box);
     });
     const tip = document.createElement('div');
     tip.className = 'card-box';
-    tip.innerHTML = `<strong>${t('调整命题', 'Refine Propositions')}</strong><p>${t('也可在下方发送「修改命题 2：……」或「自拟命题：……」，保留原始用户、场景与问题。', 'You can also refine an option or write your own proposition in the chat below.')}</p>`;
-    const regenActions = document.createElement('div');
-    regenActions.className = 'actions';
-    const regenBtn = document.createElement('button');
-    regenBtn.type = 'button';
-    regenBtn.textContent = t('🔄 重新生成三个候选命题', '🔄 Regenerate 3 Options');
-    regenBtn.disabled = busy;
-    regenBtn.onclick = () => runStepAction(0, { action: 'regenerate_candidates' }, []);
-    regenActions.append(regenBtn);
-    tip.append(regenActions);
+    tip.innerHTML = `<strong>${t('迭代与调整三个候选命题', 'Iterate & Refine 3 Propositions')}</strong><p>${t('输入或语音补充新的想法、限定条件或更多上下文，再点击重新生成三个全新选项；也可在下方发送「自拟命题：……」。', 'Type or speak new ideas/context below, then regenerate 3 refined options — or write your own in chat.')}</p>`;
+    tip.append(
+      createOptionIterationPanel({
+        draftKey: `step0-cand-${workshop?.id || ''}`,
+        placeholder: t('输入或语音说出新的想法、侧重点或限制条件（留空则结合上方最近消息重新生成）…', 'Type or speak new ideas, focus, or constraints…'),
+        buttonLabel: t('🔄 重新生成三个候选命题', '🔄 Regenerate 3 Options'),
+        disabled: busy,
+        onSubmit: (feedback) => runStepAction(0, { action: 'regenerate_candidates', feedback }, []),
+      })
+    );
     container.append(tip);
   }
 
@@ -3102,6 +3297,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         await runStepAction(1, { action: 'confirm_guide' }, [1]);
       };
       box.append(btn);
+      box.append(
+        createOptionIterationPanel({
+          draftKey: `step1-guide-${workshop?.id || ''}`,
+          title: t('💡 补充新想法并迭代访谈问题', '💡 Add New Ideas & Iterate Interview Questions'),
+          placeholder: t('输入或语音补充想追问的方向、受访者背景或调整要求…', 'Type or speak new angles or adjustments for the interview guide…'),
+          buttonLabel: t('🔄 根据新想法迭代访谈提纲', '🔄 Iterate Interview Guide'),
+          disabled: busy,
+          onSubmit: (feedback) => runStepAction(1, { action: 'regenerate_interview_guide', feedback }, [1]),
+        })
+      );
       container.append(box);
     } else if (activeSubStage === 'guide') {
       const tip = document.createElement('div');
@@ -3558,16 +3763,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           row.append(b);
           box.append(row);
         });
-        const hmwRegenWrap = document.createElement('div');
-        hmwRegenWrap.className = 'actions';
-        hmwRegenWrap.style.marginTop = '8px';
-        const hmwRegenBtn = document.createElement('button');
-        hmwRegenBtn.type = 'button';
-        hmwRegenBtn.textContent = t('🔄 重新生成三个 HMW 改写选项', '🔄 Regenerate 3 HMW Options');
-        hmwRegenBtn.disabled = busy;
-        hmwRegenBtn.onclick = () => runStepAction(2, { action: 'regenerate_hmw' }, []);
-        hmwRegenWrap.append(hmwRegenBtn);
-        box.append(hmwRegenWrap);
+        box.append(
+          createOptionIterationPanel({
+            draftKey: `step2-hmw-${workshop?.id || ''}`,
+            title: t('💡 补充新想法并迭代三个 HMW 选项', '💡 Add New Ideas & Iterate 3 HMW Options'),
+            placeholder: t('输入或语音补充希望强化的切入角度、约束或更具体的用户诉求…', 'Type or speak new angles, constraints, or user goals…'),
+            buttonLabel: t('🔄 重新生成三个 HMW 改写选项', '🔄 Regenerate 3 HMW Options'),
+            disabled: busy,
+            onSubmit: (feedback) => runStepAction(2, { action: 'regenerate_hmw', feedback }, []),
+          })
+        );
       }
       if (st.hmwChoice) {
         const chosenP = document.createElement('p');
@@ -3673,6 +3878,35 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         row.append(b);
         box.append(row);
       });
+      if (st.ideaProposals && st.ideaProposals.length > 0) {
+        const propWrap = document.createElement('div');
+        propWrap.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)';
+        propWrap.innerHTML = `<strong style="font-size:13px">${t('✨ AI 启发方案（点击一键选为改造起点）', '✨ AI Idea Options (Click to Pick as Seed)')}</strong>`;
+        st.ideaProposals.forEach((ideaText, idxOpt) => {
+          const row = document.createElement('div');
+          row.style.cssText = 'margin:6px 0;padding:8px 10px;background:var(--surface);border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px';
+          row.innerHTML = `<span style="font-size:13px"><strong>${t(`方案 ${idxOpt + 1}：`, `Option ${idxOpt + 1}: `)}</strong>${escapeHtml(ideaText)}</span>`;
+          const pickB = document.createElement('button');
+          pickB.type = 'button';
+          pickB.className = 'primary';
+          pickB.textContent = t('选用此点子', 'Use Idea');
+          pickB.disabled = busy;
+          pickB.onclick = () => runStepAction(3, { action: 'ideas_seed', seed: ideaText }, []);
+          row.append(pickB);
+          propWrap.append(row);
+        });
+        box.append(propWrap);
+      }
+      box.append(
+        createOptionIterationPanel({
+          draftKey: `step3-ideas-${workshop?.id || ''}`,
+          title: t('💡 补充新想法并让 AI 生成 / 迭代三个创意方案选项', '💡 Add New Ideas & Generate / Iterate 3 Idea Options'),
+          placeholder: t('输入或语音说出你们的新灵感、想结合的技术/服务形式或场景约束…', 'Type or speak new inspirations, formats, or constraints…'),
+          buttonLabel: t('🔄 生成 / 迭代三个创意方案', '🔄 Generate 3 Idea Options'),
+          disabled: busy,
+          onSubmit: (feedback) => runStepAction(3, { action: 'regenerate_idea_suggestions', feedback }, []),
+        })
+      );
     } else if (flow.phase === 'scamper') {
       box.innerHTML = `
         <strong>${t('SCAMPER 深化改造', 'SCAMPER Idea Evolution')}</strong>
@@ -3860,7 +4094,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         </div>
       `;
       sec3d.querySelector('#btn-refresh-forma-opts')?.addEventListener('click', () => {
-        void fetchStep5FormaOptions(true);
+        const fb = iterDraftByKey.get(`step4-3d-${workshop?.id || ''}`) || '';
+        void fetchStep5FormaOptions(true, fb);
       });
 
       if (isLoadingOpts) {
@@ -3894,6 +4129,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           sec3d.append(optInfo);
         }
       }
+      sec3d.append(
+        createOptionIterationPanel({
+          draftKey: `step4-3d-${workshop?.id || ''}`,
+          title: t('💡 补充新想法并迭代 3D 原型选项', '💡 Add New Ideas & Iterate 3D Prototype Options'),
+          placeholder: t('输入或语音说出新的造型、交互结构、材质或使用环境，再重新生成 3D 选项…', 'Type or speak new form, structure, material, or environment ideas…'),
+          buttonLabel: t('🔄 根据新想法重新生成 3D 选项', '🔄 Regenerate 3D Options'),
+          disabled: Boolean(busy || isLoadingOpts),
+          onSubmit: (feedback) => fetchStep5FormaOptions(true, feedback),
+        })
+      );
 
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
@@ -4064,9 +4309,24 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       regenStoryBtn.onclick = () => {
         const countInput = countWrap.querySelector('#sb-step-count') as HTMLInputElement | null;
         const count = Math.max(3, Math.min(12, Number(countInput?.value) || 9));
-        void runStepAction(4, { action: 'regenerate_storyboard_frames', count, lang: isEn() ? 'en' : 'zh' }, [6]);
+        const fb = iterDraftByKey.get(`step4-sb-${workshop?.id || ''}`) || '';
+        void runStepAction(4, { action: 'regenerate_storyboard_frames', count, lang: isEn() ? 'en' : 'zh', feedback: fb }, [6]);
       };
       secGen.append(regenStoryBtn);
+      const sbIterWrap = createOptionIterationPanel({
+        draftKey: `step4-sb-${workshop?.id || ''}`,
+        title: t('💡 补充剧情新想法并迭代故事板分镜', '💡 Add Story Ideas & Iterate Storyboard'),
+        placeholder: t('输入或语音补充想突出的情节、人物动作、转折或结尾画面…', 'Type or speak story tweaks, character actions, or ending scenes…'),
+        buttonLabel: t('🔄 按新想法重新规划故事线', '🔄 Iterate Storyline'),
+        disabled: busy,
+        onSubmit: (feedback) => {
+          const countInput = countWrap.querySelector('#sb-step-count') as HTMLInputElement | null;
+          const count = Math.max(3, Math.min(12, Number(countInput?.value) || 9));
+          return runStepAction(4, { action: 'regenerate_storyboard_frames', count, lang: isEn() ? 'en' : 'zh', feedback }, [6]);
+        },
+      });
+      sbIterWrap.style.width = '100%';
+      secGen.append(sbIterWrap);
 
       const translatePromptBtn = document.createElement('button');
       translatePromptBtn.type = 'button';
@@ -4536,15 +4796,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const box = document.createElement('div');
     box.className = 'card-box';
     box.innerHTML = `<strong>${t('四格反馈 AI 汇总', 'AI Feedback Grid Synthesis')}</strong><p>${t('如果补充或修改了现场反馈记录，可让本地模型重新归类提炼「亮点 / 改进 / 疑问 / 新想法」并同步至右侧卡片。', 'If you updated live feedback, let local AI re-cluster +, −, ?, and ✦ insights and sync them to the cards.')}</p>`;
-    const act = document.createElement('div');
-    act.className = 'actions';
-    const resynthBtn = document.createElement('button');
-    resynthBtn.type = 'button';
-    resynthBtn.textContent = t('🔄 重新用 AI 汇总四格反馈', '🔄 Re-Synthesize Feedback Grid with AI');
-    resynthBtn.disabled = busy;
-    resynthBtn.onclick = () => runStepAction(5, { action: 'resynthesize_feedback' }, [8, 9]);
-    act.append(resynthBtn);
-    box.append(act);
+    box.append(
+      createOptionIterationPanel({
+        draftKey: `step5-fb-${workshop?.id || ''}`,
+        title: t('💡 补充新反馈想法并重新归纳四格反馈表', '💡 Add New Feedback & Re-Synthesize Grid'),
+        placeholder: t('输入或语音补充新的测试观察、用户原话或改进方向…', 'Type or speak new test observations or improvement ideas…'),
+        buttonLabel: t('🔄 重新用 AI 汇总四格反馈', '🔄 Re-Synthesize Feedback Grid with AI'),
+        disabled: busy,
+        onSubmit: (feedback) => runStepAction(5, { action: 'resynthesize_feedback', feedback }, [8, 9]),
+      })
+    );
     container.append(box);
   }
 }
@@ -4803,7 +5064,7 @@ async function triggerStep5StoryboardGenerateAll(
   }
 }
 
-async function fetchStep5FormaOptions(force = false) {
+async function fetchStep5FormaOptions(force = false, feedback = '') {
   if (!workshop) return;
   const wsId = workshop.id;
   if (loadingFormaOptionsForWs === wsId) return;
@@ -4814,7 +5075,7 @@ async function fetchStep5FormaOptions(force = false) {
       `/api/workshops/${wsId}/steps/4/forma-options`,
       {
         method: 'POST',
-        body: JSON.stringify({ force, engine: currentEnginePayload() }),
+        body: JSON.stringify({ force, feedback, engine: currentEnginePayload() }),
       }
     );
     if (workshop?.id === wsId) {

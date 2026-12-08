@@ -291,8 +291,8 @@ function drawIdeaSketch(fields: Record<string, string>): string {
 
   const usage = fields['使用过程'] || '';
   const actions = usage
-    .split(/→|[，,、；;。]|然后|再(?=选|由|确|提)/)
-    .map((x) => x.trim())
+    .split(/\r?\n|→|[；;]/)
+    .map((x) => x.trim().replace(/^\d+[.、．)）]\s*/, ''))
     .filter(Boolean)
     .slice(0, 3);
   const items = actions.length ? actions : [usage || t('用户操作流程', 'User Flow')];
@@ -311,8 +311,11 @@ function drawIdeaSketch(fields: Record<string, string>): string {
     }
   });
 
-  ctx.fillStyle = '#3a3d40';
-  wrap(t('验证目标 · ', 'Validation Goal · ') + (fields['最想验证什么'] || ''), 42, 535, 910, 24, 2);
+  const valGoal = fields['最想验证什么'] || fields['怎么测试'] || fields['解决什么问题'] || '';
+  if (valGoal) {
+    ctx.fillStyle = '#3a3d40';
+    wrap(t('验证目标 · ', 'Validation Goal · ') + valGoal, 42, 535, 910, 24, 2);
+  }
   return canvas.toDataURL('image/png');
 }
 
@@ -330,6 +333,7 @@ const ALIASES: Record<string, string> = {
   用户会怎样使用: '使用过程',
   本轮唯一测试目标: '测试目标',
   当前要改进的列表: '本轮改进',
+  最想验证什么: '怎么测试',
   '＋ 有效的地方': '现场反馈',
   测试发现与证据: '现场反馈',
 };
@@ -361,9 +365,29 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       el.textContent = st.fields[mapped];
     }
     if (cardIndex === 1) {
+      if (!el.textContent?.trim() && st.guideDraft) {
+        const draftVal = (st.guideDraft as Record<string, string>)[label] || '';
+        if (draftVal.trim()) el.textContent = draftVal;
+      }
       el.textContent = numberQuestions(el.textContent || '');
     }
+    if (cardIndex === 9 && label === '当前要改进的列表' && !el.textContent?.trim()) {
+      el.textContent = st.fields['结论与下一步'] || '';
+    }
   });
+
+  // Card 2-1: Add interviewee & goal context strip above the question sections
+  if (cardIndex === 1) {
+    const interviewee = st.fields['访谈对象'] || '';
+    const goal = st.fields['想了解什么'] || '';
+    if (interviewee || goal) {
+      const meta = doc.createElement('div');
+      meta.className = 'interview-meta-bar';
+      meta.style.cssText = 'display:grid;grid-template-columns:1fr 1.4fr;gap:12px;padding:10px 14px;background:#faf8f4;border:1px solid #e6e2da;border-radius:8px;font-size:13px;line-height:1.5';
+      meta.innerHTML = `<div><strong style="color:#b83a3a;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈对象', 'Interviewee')}</strong><span>${escapeHtml(interviewee || '—')}</span></div><div><strong style="color:#0a7a61;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈目标', 'Interview Goal')}</strong><span>${escapeHtml(goal || '—')}</span></div>`;
+      doc.querySelector('.rule')?.after(meta);
+    }
+  }
 
   // Card 1-1: Highlight chosen proposition
   if (cardIndex === 0 && (st.chosen || st.fields['本轮命题'])) {
@@ -400,9 +424,11 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
     const details = st.personaDetails;
     if (details) {
-      for (const k of ['职位', '行业', '区域']) {
+      for (const k of ['姓名', '性别', '年龄', '职位', '行业', '区域', '教育水平', '家庭情况', '收入水平']) {
         const el = getFieldEl(k);
-        if (el && typeof details[k] === 'string') el.textContent = details[k] as string;
+        if (el && typeof details[k] === 'string' && (details[k] as string).trim()) {
+          el.textContent = details[k] as string;
+        }
       }
       const sections = ['用户描述', '目标和需求', '行为与偏好', '痛点和挑战', '动机', '影响因素'];
       for (const sec of sections) {
@@ -438,7 +464,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       const img = doc.createElement('img');
       img.src = drawIdeaSketch(st.fields);
       img.alt = t('点子概念草图', 'Idea Concept Sketch');
-      img.style.cssText = 'display:block;width:100%;height:auto;border-radius:6px';
+      img.style.cssText = 'display:block;width:100%;height:100%;max-height:360px;object-fit:contain;border-radius:6px';
       slot.replaceChildren(img);
     }
   }
@@ -580,6 +606,79 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
   }
 
   return doc.querySelector('article')?.outerHTML || templates[cardIndex];
+}
+
+export type PdfExportFormat = 'a4-landscape' | 'a4-portrait' | 'a1-landscape';
+
+export function getCardPdfFormat(cardIndex: number): PdfExportFormat {
+  if (cardIndex === 3) return 'a1-landscape';
+  if (cardIndex === 1 || cardIndex === 7 || cardIndex === 9) return 'a4-portrait';
+  return 'a4-landscape';
+}
+
+export function buildCardPdfHtml(opts: {
+  cardIndex: number;
+  cardTitle: string;
+  articleHtml: string;
+  isStoryboardProto?: boolean;
+  storyboardCount?: number;
+}): { html: string; format: PdfExportFormat } {
+  const { cardIndex, cardTitle, articleHtml, isStoryboardProto = false, storyboardCount = 6 } = opts;
+  const format = getCardPdfFormat(cardIndex);
+
+  let pdfViewportCss = '';
+  if (format === 'a1-landscape') {
+    pdfViewportCss = `
+      html,body{margin:0!important;padding:0!important;background:#fff!important;width:1684px!important}
+      article{width:1684px!important;max-width:none!important;min-height:1190px!important;height:1190px!important;aspect-ratio:auto!important;margin:0!important;padding:36px 46px!important;background:#fff!important;gap:18px!important;overflow:hidden!important}
+      .brand-logo{height:64px!important}.partner-logo{height:40px!important}h1{font-size:44px!important}
+      .identity-grid .field{padding:12px!important}.identity-grid .field span{font-size:15px!important}.identity-grid .field div{font-size:16px!important}
+      .persona-wall section{padding:14px!important}.persona-wall h2{font-size:20px!important;margin-bottom:10px!important}
+      .notes-grid{gap:10px!important}.notes-grid div{font-size:15px!important;padding:10px!important;line-height:1.45!important}
+      footer{font-size:15px!important;padding-top:10px!important}
+    `;
+  } else if (format === 'a4-portrait') {
+    pdfViewportCss = `
+      html,body{margin:0!important;padding:0!important;background:#fff!important;width:794px!important}
+      article{width:794px!important;max-width:none!important;min-height:1080px!important;height:1080px!important;aspect-ratio:auto!important;margin:0!important;padding:24px 30px!important;background:#fff!important;gap:14px!important;overflow:hidden!important}
+      main{flex:1!important;min-height:0!important}
+      footer{flex:none!important;margin-top:0!important}
+      @page{size:A4 portrait;margin:0}
+    `;
+  } else if (isStoryboardProto) {
+    const sbCount = Math.max(1, storyboardCount || 6);
+    const cols = sbCount <= 4 ? 2 : sbCount <= 9 ? 3 : 4;
+    const imgMaxH = sbCount <= 4 ? 220 : sbCount <= 6 ? 215 : 124;
+    pdfViewportCss = `
+      html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
+      article{width:1122px!important;max-width:none!important;min-height:794px!important;height:auto!important;aspect-ratio:auto!important;margin:0!important;padding:18px 24px!important;background:#fff!important;gap:8px!important}
+      .brand-logo{height:36px!important}.partner-logo{height:24px!important}h1{font-size:24px!important}
+      .gallery-purpose{font-size:14px!important}
+      .storyboard-frames-grid{width:100%!important;grid-template-columns:repeat(${cols},minmax(0,1fr))!important;gap:10px!important}
+      .storyboard-frame-media{min-height:80px!important;background:#f4f2ec!important}
+      .storyboard-frame-media img{width:100%!important;height:auto!important;max-height:${imgMaxH}px!important;object-fit:contain!important}
+      .storyboard-frame-cap{padding:6px 8px!important}
+      .storyboard-frame-cap b{font-size:11.5px!important;line-height:1.28!important}
+      .storyboard-frame-cap span{font-size:10.5px!important;line-height:1.35!important}
+      footer{font-size:11px!important;padding-top:6px!important}
+      @page{size:A4 landscape;margin:0}
+    `;
+  } else {
+    pdfViewportCss = `
+      html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
+      article{width:1122px!important;max-width:none!important;min-height:794px!important;height:794px!important;aspect-ratio:auto!important;margin:0!important;padding:24px 32px!important;background:#fff!important;overflow:hidden!important}
+      .sketch{min-height:0!important;overflow:hidden!important}
+      .sketch [role=textbox]{min-height:0!important;overflow:hidden!important;display:flex!important;align-items:center!important;justify-content:center!important}
+      @page{size:A4 landscape;margin:0}
+    `;
+  }
+
+  const html =
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(cardTitle)} · ${t('中国传媒大学设计思维学院', 'CUC School of Design Thinking')}</title>` +
+    `<style>${TEMPLATE_CSS}${pdfViewportCss}</style>` +
+    articleHtml.replaceAll('contenteditable="true"', 'contenteditable="false"');
+
+  return { html, format };
 }
 
 function escapeHtml(s: string): string {

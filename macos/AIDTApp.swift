@@ -562,12 +562,26 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping ([URL]?) -> Void
     ) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.beginSheetModal(for: window) { resp in
-            completionHandler(resp == .OK ? panel.urls : nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                completionHandler(nil)
+                return
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            self.window.makeKeyAndOrderFront(nil)
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.resolvesAliases = true
+            if self.window.attachedSheet != nil {
+                let resp = panel.runModal()
+                completionHandler(resp == .OK ? panel.urls : nil)
+            } else {
+                panel.beginSheetModal(for: self.window) { resp in
+                    completionHandler(resp == .OK ? panel.urls : nil)
+                }
+            }
         }
     }
 
@@ -627,6 +641,11 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
     ) {
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download)
+            return
+        }
+        // Prevent accidental Finder file drops from navigating the WebView away from the app
+        if navigationAction.request.url?.scheme?.lowercased() == "file" {
+            decisionHandler(.cancel)
             return
         }
         decisionHandler(.allow)

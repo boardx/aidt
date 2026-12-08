@@ -1,0 +1,79 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>AIDT 编译与发布说明</title>
+<style>
+body{font-family:"PingFang SC","Helvetica Neue",sans-serif;font-size:13px;line-height:1.7;color:#222;margin:0}
+h1{font-size:24px;border-bottom:3px solid #2b5fd9;padding-bottom:6px}
+h2{font-size:17px;color:#2b5fd9;margin-top:22px}
+code,pre{font-family:Menlo,monospace;background:#f3f4f6;border-radius:4px}
+code{padding:1px 4px;font-size:12px}pre{padding:8px 12px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}th{background:#eef2fb}
+.warn{background:#fff4e5;border-left:4px solid #f59e0b;padding:6px 10px;margin:8px 0}
+</style></head><body>
+<h1>AIDT 编译与发布说明(给 DevOps)</h1>
+
+<h2>1. 技术栈</h2><ul>
+<li>前端:Vite + TypeScript(源码 <code>web/</code>,产物 <code>dist/</code>)。</li>
+<li>后端:原生 Rust 服务 <code>rust-server/</code>,二进制 <code>aidt-server</code>。旧 Node 后端 <code>server/index.mjs</code> 仅用于开发和 <code>start.sh</code>。</li>
+<li>macOS 外壳:Swift(<code>macos/AIDTApp.swift</code>、<code>PDFExporter.swift</code>)。</li>
+<li>Windows 安装器:Inno Setup(<code>windows/aidt-installer.iss</code>)。</li>
+<li>推理:本机 Ollama,随安装包内置。语音为 SenseVoice STT,3D 建模为 Forma。</li>
+<li>环境:Node 22+、Rust stable。macOS 另需 Xcode 命令行工具(swiftc、hdiutil、codesign)和 Python3 + Pillow。</li></ul>
+
+<h2>2. 前端构建(通用)</h2>
+<pre>npm ci
+npm run build    # tsc --noEmit &amp;&amp; vite build,产物 dist/</pre>
+
+<h2>3. 本地开发运行</h2><pre>./start.sh       # 默认端口 3456,可用 AIDT_PORT 修改</pre>
+
+<h2>4. macOS(arm64)发布:DMG</h2>
+<p>执行 <code>bash macos/build-dmg.sh [输出目录]</code>,默认输出 <code>output/aidt-macos/</code>。共 6 步:</p>
+<ol><li>构建前端。</li><li>用 <code>public/assets/logo-icon.png</code> 生成 AppIcon.icns。</li>
+<li><code>cargo build --release</code> 并组装 AIDT.app。</li>
+<li>swiftc 编译应用壳与 aidt-pdf(目标 arm64-apple-macosx13.0)。</li>
+<li>ad-hoc 签名(<code>codesign --sign -</code>)。</li>
+<li>hdiutil 生成 <code>AIDT-&lt;版本&gt;-arm64.dmg</code> 与 .sha256。</li></ol>
+<p>版本号来自 <code>macos/Info.plist</code> 的 CFBundleShortVersionString。</p>
+<table><tr><th>环境变量</th><th>默认路径(不存在则跳过)</th></tr>
+<tr><td>AIDT_OLLAMA_RESOURCES</td><td>/Applications/Ollama.app/Contents/Resources</td></tr>
+<tr><td>AIDT_STT_RUNTIME</td><td>third_party/stt-runtime-macos</td></tr>
+<tr><td>AIDT_FORMA_BIN</td><td>third_party/forma-macos/forma</td></tr>
+<tr><td>AIDT_SPEECH_RUNTIME</td><td>/Applications/FutureLab.app/Contents/Resources/speech-output</td></tr></table>
+<div class="warn">构建机上必须存在这些路径,否则对应功能缺失。可复现的 CI 构建需把它们固化到制品库。</div>
+<div class="warn">目前仅 ad-hoc 签名,无 Developer ID 签名和公证,对外分发会被 Gatekeeper 拦截。正式发布建议补上 Developer ID 签名和 notarytool。</div>
+
+<h2>5. Windows x64 发布:安装包</h2>
+<p>CI 文件 <code>.github/workflows/build-windows.yml</code>,运行在 windows-latest。触发条件:手动(workflow_dispatch),或推送到 main 且改动了 <code>windows/**</code>、<code>rust-server/**</code>、<code>web/**</code>、该 workflow 文件。</p>
+<ol><li>安装 Node 22,执行 <code>npm ci &amp;&amp; npm run build</code>。</li>
+<li>在 rust-server 下执行 <code>cargo build --release</code>。</li>
+<li>下载并打包 Ollama Windows 运行时(v0.40.19,排除 CUDA,安装包约 50MB)。</li>
+<li>下载 sherpa-onnx 和 SenseVoice INT8 模型。</li>
+<li>构建并打包 Forma。</li>
+<li>Inno Setup 生成安装包:<code>iscc windows/aidt-installer.iss</code>。</li>
+<li>生成 SHA256,上传 artifact <code>aidt-windows-installer</code>。</li>
+<li>用 <code>gh release</code> 创建或更新 Release 并上传安装包。</li></ol>
+<div class="warn">版本号 2.2.3 硬编码在 workflow 的文件名、tag、release notes 中。每次发版要同步修改 workflow 和 .iss,建议改为由 tag 或参数传入。</div>
+
+<h2>6. WorkspaceX · AIDT 发布</h2>
+<p>产品对外名称为「中国传媒大学设计思维学院 · AIDT 七步工作坊」,界面、报告和 PDF 封面均署名 <b>Powered by WorkspaceX</b>(见 <code>web/main.ts</code>、<code>web/i18n.ts</code>、<code>rust-server/src/workflow.rs</code>,Logo 资源 <code>LOGO_WORKSPACEX</code>)。发布渠道是 GitHub 仓库 <code>https://github.com/boardx/aidt</code> 的 Release。</p>
+<table><tr><th>平台</th><th>发布方式</th><th>产物</th></tr>
+<tr><td>Windows x64</td><td>GitHub Actions 自动构建,并通过 <code>gh release</code> 上传到 Release(tag 形如 v2.2.3)。使用内置 <code>GITHUB_TOKEN</code>,workflow 需要 <code>contents: write</code> 权限。</td><td>AIDT-Setup-&lt;版本&gt;-x64.exe 和 .sha256</td></tr>
+<tr><td>macOS arm64</td><td>本机运行 <code>macos/build-dmg.sh</code> 构建,然后手动上传到同一个 Release。</td><td>AIDT-&lt;版本&gt;-arm64.dmg 和 .sha256</td></tr></table>
+<p><b>发布步骤建议:</b></p>
+<ol><li>确认 <code>macos/Info.plist</code>、<code>windows/aidt-installer.iss</code>、workflow 里的版本号一致。</li>
+<li>合并到 main,触发 Windows 构建,或手动触发 workflow_dispatch。</li>
+<li>在 macOS 构建机执行 <code>bash macos/build-dmg.sh</code>。</li>
+<li>用 <code>gh release upload vX.Y.Z output/aidt-macos/AIDT-X.Y.Z-arm64.dmg output/aidt-macos/AIDT-X.Y.Z-arm64.dmg.sha256 --clobber</code> 上传 DMG。</li>
+<li>核对 Release 说明和 SHA-256,再在干净机器上安装验证。</li></ol>
+<div class="warn">仓库里没有发现 WorkspaceX 平台或服务器的专用部署配置(地址、账号、上传接口)。如需分发到 WorkspaceX 自有平台,需要提供对应信息后再补充。</div>
+
+<h2>7. 运行时说明</h2><ul>
+<li>本地部署测试:<code>macos/deploy-and-test.sh</code>,会覆盖 /Applications/AIDT.app 并重启 13456 端口服务。</li>
+<li>应用仅通过 127.0.0.1 调用 Ollama,设置 <code>OLLAMA_NO_CLOUD=1</code>。</li>
+<li>用户数据在本机:<code>data/workshops/&lt;id&gt;.json</code> 和 <code>output/&lt;id&gt;/</code>。</li></ul>
+
+<h2>8. 建议 DevOps 改进</h2><ul>
+<li>为 macOS 增加 CI(self-hosted Apple Silicon runner),接入 Developer ID 签名与公证。</li>
+<li>第三方二进制(Ollama、STT、Forma、Kokoro)放入制品库,固定版本和校验和。</li>
+<li>版本号统一来源,避免硬编码。</li>
+<li>Windows 安装包加代码签名。</li>
+<li>目前无自动化测试步骤,可把 <code>tests/</code> 接入 CI。</li></ul>
+</body></html>

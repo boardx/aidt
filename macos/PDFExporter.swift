@@ -169,7 +169,8 @@ func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
 
         let scale = printableWidth / srcBox.width
         let scaledTotalHeight = srcBox.height * scale
-        let pageCount = max(1, Int(ceil((scaledTotalHeight - 0.5) / printableHeight)))
+        // Guard against 1-18pt rounding/border slivers creating a ghost blank trailing page
+        let pageCount = max(1, Int(ceil((scaledTotalHeight - 20.0) / printableHeight)))
 
         var mediaBox = CGRect(origin: .zero, size: targetSize)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
@@ -320,6 +321,73 @@ final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
     }
 
     private func exportPDF(webView: WKWebView) {
+        guard !hasFinished else { return }
+
+        if options.format.isPaginatedPortrait {
+            // Smart DOM pagination: align atomic cards/sections/images to exact A4 portrait
+            // slice boundaries so WKWebView.createPDF never chops a card or image in half!
+            let targetSize = options.format.targetPageSize
+            let printableW = targetSize.width - 68.0
+            let printableH = targetSize.height - 72.0
+            let vpW = options.format.viewportSize.width
+            let cssPageH = vpW * printableH / printableW
+
+            let paginateJS = """
+            (function() {
+                var pageH = \(String(format: "%.2f", cssPageH));
+                var docH = document.documentElement.scrollHeight || document.body.scrollHeight || 0;
+                if (docH <= pageH + 10) return true;
+
+                // 1. If there is a cover page (.rep-cover), start the first chapter cleanly on Page 2
+                var cover = document.querySelector('.rep-cover');
+                if (cover) {
+                    var cRect = cover.getBoundingClientRect();
+                    var cBottom = cRect.bottom + window.scrollY;
+                    if (cBottom < pageH) {
+                        var nextEl = cover.nextElementSibling;
+                        if (nextEl) {
+                            var pad = Math.ceil(pageH - cBottom) + 8;
+                            nextEl.style.marginTop = (parseFloat(getComputedStyle(nextEl).marginTop || '0') + pad) + 'px';
+                        }
+                    }
+                }
+
+                // 2. Prevent atomic blocks from being sliced across page boundaries
+                var sel = '.rep-sec-head, .rep-spotlight, .rep-quote, .rep-grid-2, .rep-grid-3, .rep-proto-hero, .rep-sb-card, .rep-feedback-grid, .rep-photo-grid, .rep-vote-list, .rep-md-card, .rep-md-body h2, .rep-md-body h3, .rep-md-body p';
+                var els = Array.from(document.querySelectorAll(sel));
+                for (var pass = 0; pass < 2; pass++) {
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        var r = el.getBoundingClientRect();
+                        if (!r || r.height <= 0 || r.height > pageH * 0.88) continue;
+                        var top = r.top + window.scrollY;
+                        var bottom = r.bottom + window.scrollY;
+                        var startPage = Math.floor((top + 2) / pageH);
+                        var endPage = Math.floor((bottom - 2) / pageH);
+                        if (endPage > startPage) {
+                            var targetTop = (startPage + 1) * pageH + 6;
+                            var delta = Math.ceil(targetTop - top);
+                            if (delta > 0 && delta < pageH) {
+                                var curMt = parseFloat(getComputedStyle(el).marginTop || '0') || 0;
+                                el.style.marginTop = (curMt + delta) + 'px';
+                            }
+                        }
+                    }
+                }
+                return true;
+            })();
+            """
+            webView.evaluateJavaScript(paginateJS) { [weak self] _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    self?.capturePDF(webView: webView)
+                }
+            }
+        } else {
+            capturePDF(webView: webView)
+        }
+    }
+
+    private func capturePDF(webView: WKWebView) {
         guard !hasFinished else { return }
 
         // Omit rect (leave nil) so WKWebView captures full scrollable content without clipping.

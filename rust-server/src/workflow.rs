@@ -20,7 +20,7 @@ pub const STEP_ARTIFACT_INDEXES: [&[usize]; 6] = [
     &[7, 8, 9],
 ];
 
-const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 七步工作坊的「现场引导师」。\
+pub const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 七步工作坊的「现场引导师」。\
 学生小组正围坐在实体工作桌旁，手边有便利贴和大白板，这台电脑放在桌面上作为你们的实时语音引导师。\
 在每个环节中，请引导小组进行限时线下白板/便利贴共创（明确给出几分钟的限时建议，如「请小组进行 5 分钟头脑风暴」），并在讨论结束后提醒大家拍照上传白板与便利贴成果。\
 请只使用自然、亲切、适合现场口头播报的中文回复（每次 2-4 句，简洁有力）。\
@@ -300,6 +300,15 @@ async fn understand_and_reply_with_llm(
 }
 
 pub async fn generate_step1_candidates(fields: &Value, model: &str, port: u16) -> (Vec<String>, bool) {
+    generate_step1_candidates_with_context(fields, "", model, port).await
+}
+
+pub async fn generate_step1_candidates_with_context(
+    fields: &Value,
+    extra_context: &str,
+    model: &str,
+    port: u16,
+) -> (Vec<String>, bool) {
     let who = fields.get("目标用户").and_then(|v| v.as_str()).unwrap_or("");
     let scene = fields.get("具体场景").and_then(|v| v.as_str()).unwrap_or("");
     let prob = fields.get("遇到的问题").and_then(|v| v.as_str()).unwrap_or("");
@@ -319,10 +328,15 @@ pub async fn generate_step1_candidates(fields: &Value, model: &str, port: u16) -
             "candidates": { "type": "array", "items": { "type": "string" } }
         }
     });
+    let extra_block = if extra_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n- 用户补充的最新想法与对话上下文（请务必充分吸收并迭代出更精准的 3 个全新角度）：\n{}", extra_context.trim())
+    };
     let prompt = format!(
-        "请根据以下小组讨论材料，从三个不同的设计研究角度，生成 3 个简洁、可实地研究的设计思维候选命题（每个 18-40 字，以问号结尾）：\n- 目标用户：{who}\n- 具体场景：{scene}\n- 遇到的问题：{prob}"
+        "请根据以下小组讨论材料，从三个不同的设计研究角度，生成 3 个简洁、可实地研究的设计思维候选命题（每个 18-45 字，以问号结尾）：\n- 目标用户：{who}\n- 具体场景：{scene}\n- 遇到的问题：{prob}{extra_block}"
     );
-    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.4, 400).await {
+    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.5, 450).await {
         let list: Vec<String> = res
             .get("candidates")
             .and_then(|v| v.as_array())
@@ -522,6 +536,16 @@ pub async fn generate_persona_details(ws: &Value, focus: &str, model: &str, port
 }
 
 pub async fn generate_hmw_rewrites(fields: &Value, original: &str, model: &str, port: u16) -> (Vec<String>, bool) {
+    generate_hmw_rewrites_with_context(fields, original, "", model, port).await
+}
+
+pub async fn generate_hmw_rewrites_with_context(
+    fields: &Value,
+    original: &str,
+    extra_context: &str,
+    model: &str,
+    port: u16,
+) -> (Vec<String>, bool) {
     let who = fields.get("目标用户").and_then(|v| v.as_str()).unwrap_or("目标用户");
     let scene = fields.get("具体场景").and_then(|v| v.as_str()).unwrap_or("关键场景");
     let barrier = fields.get("核心阻碍").and_then(|v| v.as_str()).unwrap_or("核心阻碍");
@@ -553,22 +577,32 @@ pub async fn generate_hmw_rewrites(fields: &Value, original: &str, model: &str, 
         "additionalProperties": false,
         "properties": { "rewrites": { "type": "array", "items": { "type": "string" } } }
     });
+    let extra_en = if extra_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nAdditional user ideas & context to incorporate:\n{}", extra_context.trim())
+    };
+    let extra_zh = if extra_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n用户补充的最新想法与对话上下文（请务必结合这些新信息迭代 3 个更有针对性的改写）：\n{}", extra_context.trim())
+    };
     let (sys, prompt) = if is_en {
         (
             system_prompt_for_lang("en"),
             format!(
-                "The student submitted this HMW draft: \"{original}\"\nContext: User={who}; Scene={scene}; Barrier={barrier}; Desired outcome={result}.\nProvide 3 open-ended English \"How might we...\" rewrites ending with a question mark."
+                "The student submitted this HMW draft: \"{original}\"\nContext: User={who}; Scene={scene}; Barrier={barrier}; Desired outcome={result}.{extra_en}\nProvide 3 open-ended English \"How might we...\" rewrites ending with a question mark."
             ),
         )
     } else {
         (
             AIDT_SYSTEM.to_string(),
             format!(
-                "学生提交了 HMW 原稿：「{original}」\n要素：用户={who}；场景={scene}；阻碍={barrier}；期望={result}。\n请提供 3 个开放式 HMW 改写版本（以问号结尾）。"
+                "学生提交了 HMW 原稿：「{original}」\n要素：用户={who}；场景={scene}；阻碍={barrier}；期望={result}。{extra_zh}\n请提供 3 个开放式 HMW 改写版本（以问号结尾）。"
             ),
         )
     };
-    if let Ok(res) = ollama::generate_json(model, port, &sys, &prompt, schema, 0.4, 400).await {
+    if let Ok(res) = ollama::generate_json(model, port, &sys, &prompt, schema, 0.5, 450).await {
         let list: Vec<String> = res
             .get("rewrites")
             .and_then(|v| v.as_array())

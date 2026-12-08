@@ -150,6 +150,7 @@ export interface ActivityModalOptions {
   onBeforeStartRecording?: () => void;
   onSaveTranscript?: (transcript: string) => Promise<void>;
   onUploadPhoto: (file: File) => Promise<BoardPhoto[]>;
+  onDeletePhoto?: (photoId: string) => Promise<BoardPhoto[]>;
   onSummarize: (transcript: string, elapsedSeconds: number, title: string) => Promise<string>;
   onSpeakReminder?: (text: string) => void;
   onClose?: () => void;
@@ -231,10 +232,12 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             <span id="act-photo-count" class="activity-photo-count">${t(`已上传 ${photos.length} 张`, `${photos.length} uploaded`)}</span>
           </div>
           <p class="activity-photo-prompt">${spec.photoPrompt}</p>
-          <label class="activity-upload-btn">
-            <input type="file" id="act-photo-input" accept="image/*" multiple hidden />
-            <span>${t('📷 选择或拍摄白板 / 便利贴照片', '📷 Upload Whiteboard / Sticky-Note Photos')}</span>
-          </label>
+          <div class="activity-upload-dropzone" id="act-photo-dropzone" role="button" tabindex="0">
+            <input type="file" id="act-photo-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
+            <div class="activity-upload-title">${t('📷 点击选择照片，或直接拖拽图片到此处', '📷 Click to select photos, or drag & drop here')}</div>
+            <div class="activity-upload-sub">${t('支持 JPG / PNG / WebP / HEIC · 可一次拖入多张', 'Supports JPG / PNG / WebP / HEIC · Multiple files allowed')}</div>
+          </div>
+          <div id="act-photo-status" class="activity-photo-status" hidden></div>
           <div class="activity-photo-grid" id="act-photo-grid"></div>
         </section>
       </div>
@@ -259,6 +262,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   }
   const summaryBoxEl = overlay.querySelector('#act-summary-box') as HTMLElement;
   const photoCardEl = overlay.querySelector('#act-photo-card') as HTMLElement;
+  const photoDropzoneEl = overlay.querySelector('#act-photo-dropzone') as HTMLElement;
+  const photoStatusEl = overlay.querySelector('#act-photo-status') as HTMLElement;
   const photoCountEl = overlay.querySelector('#act-photo-count') as HTMLElement;
   const photoGridEl = overlay.querySelector('#act-photo-grid') as HTMLElement;
   const photoInputEl = overlay.querySelector('#act-photo-input') as HTMLInputElement;
@@ -269,22 +274,50 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const closeBtn = overlay.querySelector('#act-btn-close') as HTMLButtonElement;
   const footHintEl = overlay.querySelector('#act-foot-hint') as HTMLElement;
 
+  const setPhotoStatus = (msg: string, kind: 'info' | 'ok' | 'error' = 'info') => {
+    if (!msg) {
+      photoStatusEl.hidden = true;
+      photoStatusEl.textContent = '';
+      photoStatusEl.className = 'activity-photo-status';
+      return;
+    }
+    photoStatusEl.hidden = false;
+    photoStatusEl.textContent = msg;
+    photoStatusEl.className = `activity-photo-status is-${kind}`;
+  };
+
   const renderPhotos = () => {
     photoCountEl.textContent = t(`已上传 ${photos.length} 张`, `${photos.length} uploaded`);
     if (!photos.length) {
-      photoGridEl.innerHTML = `<div class="activity-photo-empty">${t('暂未上传照片 · 讨论结束后记得拍下白板与便利贴哦', 'No photos yet · Remember to snap your whiteboard & sticky notes when done')}</div>`;
+      photoGridEl.innerHTML = `<div class="activity-photo-empty">${t('暂未上传照片 · 可直接把照片拖拽到此卡片内，或点击上方按钮选择上传', 'No photos yet · Drag & drop photos onto this card or click above to select')}</div>`;
       return;
     }
     photoGridEl.innerHTML = photos
       .map(
         (p) => `
       <figure class="activity-photo-thumb">
+        ${opts.onDeletePhoto ? `<button type="button" class="activity-photo-del" data-act-del-photo="${p.id}" title="${t('移除照片', 'Remove photo')}">×</button>` : ''}
         <img src="${p.dataUrl}" alt="${p.name}" />
         <figcaption title="${p.name}">${p.name}</figcaption>
       </figure>
     `
       )
       .join('');
+    if (opts.onDeletePhoto) {
+      photoGridEl.querySelectorAll<HTMLButtonElement>('[data-act-del-photo]').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const pid = btn.dataset.actDelPhoto || '';
+          if (!pid || !opts.onDeletePhoto) return;
+          try {
+            photos = await opts.onDeletePhoto(pid);
+            renderPhotos();
+          } catch (err) {
+            setPhotoStatus((err as Error).message || t('移除照片失败', 'Failed to remove photo'), 'error');
+          }
+        });
+      });
+    }
   };
   renderPhotos();
 
@@ -583,21 +616,122 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   doneBtn.addEventListener('click', cleanupAndClose);
   closeBtn.addEventListener('click', cleanupAndClose);
 
-  photoInputEl.addEventListener('change', async () => {
+  const isImageFile = (file: File) => {
+    if (file.type && file.type.startsWith('image/')) return true;
+    return /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i.test(file.name || '');
+  };
+
+  let uploadingPhotos = false;
+  const handlePhotoFiles = async (rawFiles: File[]) => {
+    const files = rawFiles.filter(isImageFile);
+    if (!files.length) {
+      if (rawFiles.length > 0) {
+        setPhotoStatus(t('请选择或拖入图片文件（JPG / PNG / WebP / HEIC）', 'Please select or drop image files (JPG / PNG / WebP / HEIC)'), 'error');
+      }
+      return;
+    }
+    if (uploadingPhotos) return;
+    uploadingPhotos = true;
+    let okCount = 0;
+    let lastErr = '';
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setPhotoStatus(
+          t(`⏳ 正在上传照片 (${i + 1}/${files.length})：${file.name}…`, `⏳ Uploading photo (${i + 1}/${files.length}): ${file.name}…`),
+          'info'
+        );
+        try {
+          photos = await opts.onUploadPhoto(file);
+          okCount += 1;
+          renderPhotos();
+        } catch (err) {
+          lastErr = (err as Error).message || t('上传失败，请重试', 'Upload failed, please retry');
+        }
+      }
+      if (okCount > 0 && !lastErr) {
+        setPhotoStatus(
+          t(`✓ 已成功上传 ${okCount} 张照片（AI 正在后台识别文字）`, `✓ Uploaded ${okCount} photo(s) (AI OCR running in background)`),
+          'ok'
+        );
+      } else if (okCount > 0 && lastErr) {
+        setPhotoStatus(
+          t(`已上传 ${okCount} 张，部分失败：${lastErr}`, `Uploaded ${okCount}, some failed: ${lastErr}`),
+          'error'
+        );
+      } else if (lastErr) {
+        setPhotoStatus(t(`⚠ 上传失败：${lastErr}`, `⚠ Upload failed: ${lastErr}`), 'error');
+      }
+      if (finished && photos.length > 0) {
+        footHintEl.textContent = t(
+          `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击「完成并返回工作坊」继续。`,
+          `✓ ${photos.length} whiteboard photo(s) uploaded and summary complete. Click "Done & Return" to continue.`
+        );
+      }
+    } finally {
+      uploadingPhotos = false;
+      photoInputEl.value = '';
+    }
+  };
+
+  // Click / keyboard activation for file picker (works reliably in macOS WKWebView & all browsers)
+  photoDropzoneEl.addEventListener('click', (ev) => {
+    if (ev.target === photoInputEl) return;
+    photoInputEl.click();
+  });
+  photoDropzoneEl.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      photoInputEl.click();
+    }
+  });
+
+  photoInputEl.addEventListener('change', () => {
     const files = Array.from(photoInputEl.files || []);
     if (!files.length) return;
-    for (const file of files) {
-      try {
-        photos = await opts.onUploadPhoto(file);
-        renderPhotos();
-      } catch {}
-    }
-    photoInputEl.value = '';
-    if (finished && photos.length > 0) {
-      footHintEl.textContent = t(
-        `✓ 已上传 ${photos.length} 张白板照片并完成总结，点击「完成并返回工作坊」继续。`,
-        `✓ ${photos.length} whiteboard photo(s) uploaded and summary complete. Click "Done & Return" to continue.`
-      );
+    void handlePhotoFiles(files);
+  });
+
+  // Prevent accidental WKWebView file navigation anywhere on the modal overlay
+  overlay.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+  });
+  overlay.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+  });
+
+  // Drag & drop directly onto the entire photo card or dropzone
+  let dragDepth = 0;
+  const setDragActive = (active: boolean) => {
+    photoCardEl.classList.toggle('is-dragover', active);
+    photoDropzoneEl.classList.toggle('is-dragover', active);
+  };
+  photoCardEl.addEventListener('dragenter', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepth += 1;
+    setDragActive(true);
+  });
+  photoCardEl.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+    setDragActive(true);
+  });
+  photoCardEl.addEventListener('dragleave', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDragActive(false);
+  });
+  photoCardEl.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepth = 0;
+    setDragActive(false);
+    const files = Array.from(ev.dataTransfer?.files || []);
+    if (files.length) {
+      void handlePhotoFiles(files);
     }
   });
 

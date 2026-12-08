@@ -57,7 +57,13 @@ export function computeReportStats(ws: Workshop) {
     (ws.steps[1]?.discoveryPhoto ? 1 : 0) +
     (ws.steps[4]?.customPrototypeImage && !gallery.length ? 1 : 0) +
     boardPhotos.length;
-  return { confirmedSteps, savedCards, prototypeCount: gallery.length, photoCount: boardPhotos.length, imageCount };
+  const forma3d = ws.steps[4]?.forma3dGallery || [];
+  const prototypeCount =
+    gallery.length +
+    forma3d.length +
+    (sbFrameImageCount > 0 ? 1 : 0) +
+    (gallery.length === 0 && forma3d.length === 0 && sbFrameImageCount === 0 && ws.steps[4]?.customPrototypeImage ? 1 : 0);
+  return { confirmedSteps, savedCards, prototypeCount, photoCount: boardPhotos.length, imageCount };
 }
 
 export const REPORT_PDF_CSS = `
@@ -610,7 +616,7 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
         </div>
         <div class="rep-grid-2">
           <div class="rep-card"><strong>${t('访谈对象', 'Interviewee')}</strong><p>${esc(fieldVal(ws, 1, '访谈对象') || '—')}</p></div>
-          <div class="rep-card"><strong>${t('访谈目标', 'Interview Goal')}</strong><p>${esc(fieldVal(ws, 1, '访谈目标') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('访谈目标', 'Interview Goal')}</strong><p>${esc(fieldVal(ws, 1, '想了解什么') || fieldVal(ws, 1, '访谈目标') || '—')}</p></div>
         </div>
         ${
           s2?.guideDraft
@@ -621,13 +627,13 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
             : ''
         }
         ${
-          fieldVal(ws, 1, '用户原话')
-            ? `<blockquote class="rep-quote">“${esc(fieldVal(ws, 1, '用户原话'))}”</blockquote>`
+          fieldVal(ws, 1, '一句原话') || fieldVal(ws, 1, '用户原话')
+            ? `<blockquote class="rep-quote">“${esc(fieldVal(ws, 1, '一句原话') || fieldVal(ws, 1, '用户原话'))}”</blockquote>`
             : ''
         }
         <div class="rep-grid-2">
-          <div class="rep-card"><strong>${t('观察到的关键行为', 'Observed Behavior')}</strong><p>${esc(fieldVal(ws, 1, '主要行为') || fieldVal(ws, 1, '行为描述') || '—')}</p></div>
-          <div class="rep-card"><strong>${t('核心痛点洞察', 'Core Pain Insight')}</strong><p>${esc(fieldVal(ws, 1, '核心痛点') || fieldVal(ws, 1, '场景描述') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('当时情境与观察', 'Observed Context & Behavior')}</strong><p>${esc(fieldVal(ws, 1, '当时情境') || fieldVal(ws, 1, '主要行为') || fieldVal(ws, 1, '行为描述') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('核心痛点洞察', 'Core Pain Insight')}</strong><p>${esc(fieldVal(ws, 1, '发现') || fieldVal(ws, 1, '核心痛点') || fieldVal(ws, 1, '场景描述') || '—')}</p></div>
         </div>
         ${
           s2?.discoveryPhoto
@@ -668,8 +674,8 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
           <p class="rep-spotlight-text">${esc(winnerIdea || '—')}</p>
         </div>
         <div class="rep-grid-2">
-          <div class="rep-card"><strong>${t('核心特点与使用流程', 'Core Features & Flow')}</strong><p>${esc(fieldVal(ws, 3, '核心特点') || fieldVal(ws, 3, '使用流程') || (s4?.ideas?.variants?.[0]?.detail) || '—')}</p></div>
-          <div class="rep-card"><strong>${t('预期测试目标', 'Target Test Goal')}</strong><p>${esc(fieldVal(ws, 3, '测试目标') || fieldVal(ws, 5, '测试目标') || '—')}</p></div>
+          <div class="rep-card"><strong>${t('核心特点与使用流程', 'Core Features & Flow')}</strong><p>${esc(fieldVal(ws, 3, '使用过程') || fieldVal(ws, 3, '核心特点') || fieldVal(ws, 3, '使用流程') || (s4?.ideas?.variants?.[0]?.detail) || '—').replaceAll('\n', '<br/>')}</p></div>
+          <div class="rep-card"><strong>${t('预期测试目标', 'Target Test Goal')}</strong><p>${esc(fieldVal(ws, 3, '怎么测试') || fieldVal(ws, 3, '测试目标') || fieldVal(ws, 5, '测试目标') || '—')}</p></div>
         </div>
         ${
           voteEntries.length
