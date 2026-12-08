@@ -182,6 +182,8 @@ export interface EngineStatus {
 
 export interface ImageEngineStatus {
   ok: boolean;
+  installing?: boolean;
+  loadError?: string;
   port: number;
   model: string;
   device: string;

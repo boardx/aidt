@@ -973,12 +973,44 @@ async function startMiniCpmVoice() {
   }
 }
 
+let imageBootstrapPollTimer: number | null = null;
+
+function ensureImageBootstrapPoll() {
+  if (!imageStatus.installing) {
+    if (imageBootstrapPollTimer !== null) {
+      window.clearInterval(imageBootstrapPollTimer);
+      imageBootstrapPollTimer = null;
+    }
+    return;
+  }
+  if (imageBootstrapPollTimer !== null) return;
+  imageBootstrapPollTimer = window.setInterval(async () => {
+    try {
+      const st = await api<ImageEngineStatus>(`/api/image/status?port=${encodeURIComponent(imagePort)}`);
+      imageStatus = st;
+      renderTopbar();
+      if (drawerOpen) renderDrawer();
+      if (page === 4 && !editingCard && !dirtyCard) render();
+      if (!st.installing) {
+        if (imageBootstrapPollTimer !== null) {
+          window.clearInterval(imageBootstrapPollTimer);
+          imageBootstrapPollTimer = null;
+        }
+        if (st.ok) {
+          showToast(t('本地图片引擎已自动配置并就绪', 'Local image engine configured and ready'), 'ok');
+        }
+      }
+    } catch {}
+  }, 3000);
+}
+
 async function refreshImageEngine() {
   try {
     imageStatus = await api<ImageEngineStatus>(`/api/image/status?port=${encodeURIComponent(imagePort)}`);
   } catch {
     imageStatus = {
       ok: false,
+      installing: false,
       port: imagePort,
       model: 'SD 1.5 + LCM-LoRA',
       device: '',
@@ -988,6 +1020,7 @@ async function refreshImageEngine() {
       ),
     };
   }
+  ensureImageBootstrapPoll();
   renderTopbar();
   if (drawerOpen) renderDrawer();
   if (page === 4 && !editingCard && !dirtyCard) render();
@@ -1003,6 +1036,16 @@ async function startLocalImageEngine() {
       method: 'POST',
       body: JSON.stringify({ port: imagePort }),
     });
+    if (imageStatus.installing) {
+      ensureImageBootstrapPoll();
+      showToast(
+        t(
+          '正在后台自动创建隔离环境并安装图片引擎依赖，请稍候…',
+          'Auto-installing local image engine dependencies in background…'
+        ),
+        'ok'
+      );
+    }
   } catch (err) {
     showToast((err as Error).message, 'error');
   } finally {
@@ -1304,7 +1347,7 @@ function renderDrawer() {
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
           <span>${t('本地图片引擎 · SD 1.5 + LCM 加速', 'Local Image Engine · SD 1.5 + LCM')}</span>
-          <small style="color:${imageStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${imageStatus.ok ? `${t('已连接', 'Connected')}${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : t('未启动', 'Offline')}</small>
+          <small style="color:${imageStatus.ok ? 'var(--ok)' : imageStatus.installing ? 'var(--accent)' : 'var(--muted)'}">${imageStatus.ok ? `${t('已连接', 'Connected')}${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : imageStatus.installing ? t('自动配置中…', 'Auto-installing…') : t('未启动', 'Offline')}</small>
         </h3>
         <div class="form-row">
           <label>
@@ -1315,7 +1358,7 @@ function renderDrawer() {
             ${t('图片端口', 'Image Port')}
             <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
           </label>
-          <button id="image-start" class="${imageStatus.ok ? '' : 'primary'}" ${busy || imageStatus.ok ? 'disabled' : ''}>${imageStatus.ok ? t('✓ SD 1.5 + LCM 运行中', '✓ SD 1.5 + LCM Running') : t('启动 SD 1.5 + LCM', 'Start SD 1.5 + LCM')}</button>
+          <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t('✓ SD 1.5 + LCM 运行中', '✓ SD 1.5 + LCM Running') : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t('启动 SD 1.5 + LCM', 'Start SD 1.5 + LCM')}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>${t('检查图片引擎', 'Check Image')}</button>
         </div>
         <p class="drawer-note">${escapeHtml(imageStatus.message)}. ${t('支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见', 'Supports fast 4–6 step local prototype & storyboard generation. Setup guide:')} <code>image-engine/README.md</code>.</p>
@@ -5611,28 +5654,36 @@ async function init() {
 
   await Promise.all([refreshEngine(), refreshVoiceEngine(), refreshImageEngine(), refreshModelsCatalog(false)]);
 
-  // Auto-start local Ollama in background if installed but not yet running
-  if (!engineStatus.ok && engineStatus.installed) {
+  // Auto-start local Ollama in background if not yet running (no manual start needed)
+  if (!engineStatus.ok) {
     try {
       const st = await api<EngineStatus>('/api/engine/start', {
         method: 'POST',
         body: JSON.stringify({ port: workshop?.engine.port || 11434 }),
       });
       engineStatus = st;
+      if (workshop && engineStatus.activeModel && !engineStatus.models.some((m) => m.name === workshop!.engine.model)) {
+        workshop.engine.model = engineStatus.activeModel;
+      }
       await refreshModelsCatalog(false);
     } catch {}
   }
 
-  // Auto-start local SD 1.5 + LCM image engine in background if already downloaded
-  if (!imageStatus.ok && modelCatalog.some((m) => m.id === 'sd15-lcm' && (m.installed || m.status === 'completed'))) {
-    void api<typeof imageStatus>('/api/image/start', {
+  // Always auto-start local SD 1.5 + LCM image engine in background (auto-bootstraps venv if needed)
+  if (!imageStatus.ok && !imageStatus.installing) {
+    void api<ImageEngineStatus>('/api/image/start', {
       method: 'POST',
       body: JSON.stringify({ port: imagePort }),
     })
       .then((st) => {
         imageStatus = st;
+        ensureImageBootstrapPoll();
+        renderTopbar();
+        if (drawerOpen) renderDrawer();
       })
       .catch(() => {});
+  } else {
+    ensureImageBootstrapPoll();
   }
 
   const hasLocalLlm =

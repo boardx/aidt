@@ -137,12 +137,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.3-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.4-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.3-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.4-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -150,24 +150,24 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.3-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.3-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.4-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.4-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.3
+      - name: Attach installer to GitHub Release v2.2.4
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.3-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.3-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.4-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.4-x64.exe.sha256"
           )
-          gh release view v2.2.3 *> $null
+          gh release view v2.2.4 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.3 @files --clobber
+            gh release upload v2.2.4 @files --clobber
           } else {
-            gh release create v2.2.3 @files --title "AIDT 七步工作坊 v2.2.3" --notes "AIDT 七步工作坊 v2.2.3：全站工作坊进度计数、百分比、筛选条件、报告页与 PDF 封面统一为七步口径（已完成 X / 7 步），并包含 v2.2.2 动态 3D 建模选项、本地多模态识图回填与输入框多图附件暂存。"
+            gh release create v2.2.4 @files --title "AIDT 七步工作坊 v2.2.4" --notes "AIDT 七步工作坊 v2.2.4：应用启动时自动拉起本地 Ollama 与 SD 1.5 + LCM 图片引擎（免手工启动）；图片引擎缺少 PyTorch 依赖时自动优先选用 Python 3.10–3.12 创建隔离环境并安装依赖（解决 Python 3.13 找不到 torch 包及旧进程占端口问题）。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

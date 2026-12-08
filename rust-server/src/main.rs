@@ -2065,6 +2065,26 @@ async fn main() {
         started_at: std::time::Instant::now(),
     });
 
+    // Auto-start local engines (Ollama LLM, SD 1.5 + LCM image engine, and optional MiniCPM-o voice)
+    // in the background on app boot so users do not have to manually start them.
+    {
+        let root_for_img = state.store.root_dir.clone();
+        let root_for_voice = state.store.root_dir.clone();
+        let models_for_voice = state.store.models_dir.clone();
+        tokio::spawn(async move {
+            let _ = ollama::start_local_engine(11434).await;
+        });
+        tokio::spawn(async move {
+            let _ = image::start_image_engine(&root_for_img, 8090).await;
+        });
+        tokio::spawn(async move {
+            let minicpm_dir = models_for_voice.join("minicpm-o-4_5");
+            if minicpm_dir.join(".complete.json").is_file() || minicpm_dir.is_dir() {
+                let _ = voice::start_minicpm_voice(&root_for_voice, 8088).await;
+            }
+        });
+    }
+
     let app = Router::new()
         .route("/api/health", get(api_health))
         .route("/api/engine/status", get(api_engine_status))

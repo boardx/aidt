@@ -1,12 +1,61 @@
 use crate::ollama;
 use reqwest::Client;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
 static MANAGED_IMAGE: Mutex<Option<(u16, Child)>> = Mutex::new(None);
+
+struct BootstrapState {
+    running: bool,
+    stage: String,
+    error: Option<String>,
+}
+
+static IMAGE_BOOTSTRAP: Mutex<BootstrapState> = Mutex::new(BootstrapState {
+    running: false,
+    stage: String::new(),
+    error: None,
+});
+
+fn set_bootstrap_stage(stage: impl Into<String>) {
+    if let Ok(mut guard) = IMAGE_BOOTSTRAP.lock() {
+        guard.running = true;
+        guard.stage = stage.into();
+        guard.error = None;
+    }
+}
+
+fn finish_bootstrap(error: Option<String>) {
+    if let Ok(mut guard) = IMAGE_BOOTSTRAP.lock() {
+        guard.running = false;
+        guard.stage.clear();
+        guard.error = error;
+    }
+}
+
+fn bootstrap_snapshot() -> (bool, String, Option<String>) {
+    if let Ok(guard) = IMAGE_BOOTSTRAP.lock() {
+        (guard.running, guard.stage.clone(), guard.error.clone())
+    } else {
+        (false, String::new(), None)
+    }
+}
+
+fn configure_hidden_cmd(cmd: &mut Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cmd;
+    }
+}
 
 fn loopback_client(timeout_secs: u64) -> Client {
     Client::builder()
@@ -17,9 +66,13 @@ fn loopback_client(timeout_secs: u64) -> Client {
         .unwrap_or_else(|_| Client::new())
 }
 
-pub async fn check_image_engine(port: u16) -> Value {
+async fn probe_image_health(port: u16) -> Option<Value> {
     let client = loopback_client(3);
-    if let Ok(res) = client.get(format!("http://127.0.0.1:{port}/health")).send().await {
+    if let Ok(res) = client
+        .get(format!("http://127.0.0.1:{port}/health"))
+        .send()
+        .await
+    {
         if res.status().is_success() {
             if let Ok(info) = res.json::<Value>().await {
                 let model = info
@@ -33,27 +86,67 @@ pub async fn check_image_engine(port: u16) -> Value {
                     .unwrap_or("")
                     .trim();
                 if !load_error.is_empty() {
-                    return json!({
+                    return Some(json!({
                         "ok": false,
+                        "installing": false,
                         "port": port,
                         "model": model,
                         "device": device,
                         "loadError": load_error,
-                        "message": format!("图片引擎依赖异常：{load_error}（点击「启动 SD 1.5 + LCM」将尝试使用隔离环境重启）")
-                    });
+                        "message": format!("图片引擎依赖异常：{load_error}（点击「启动 SD 1.5 + LCM」将自动创建隔离环境并安装依赖）")
+                    }));
                 }
-                return json!({
+                return Some(json!({
                     "ok": true,
+                    "installing": false,
                     "port": port,
                     "model": model,
                     "device": device,
                     "message": format!("本地图片引擎就绪 · {model} ({device})")
-                });
+                }));
             }
         }
     }
+    None
+}
+
+pub async fn check_image_engine(port: u16) -> Value {
+    let (running, stage, last_error) = bootstrap_snapshot();
+    if running {
+        return json!({
+            "ok": false,
+            "installing": true,
+            "port": port,
+            "model": "SD 1.5 + LCM (4-6步加速)",
+            "device": "",
+            "message": if stage.is_empty() {
+                "正在自动创建图片引擎隔离环境并安装依赖（首次约需 2–5 分钟）...".to_string()
+            } else {
+                stage
+            }
+        });
+    }
+    if let Some(st) = probe_image_health(port).await {
+        if st.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            if let Ok(mut guard) = IMAGE_BOOTSTRAP.lock() {
+                guard.error = None;
+            }
+        }
+        return st;
+    }
+    if let Some(err) = last_error {
+        return json!({
+            "ok": false,
+            "installing": false,
+            "port": port,
+            "model": "SD 1.5 + LCM (4-6步加速)",
+            "device": "",
+            "message": format!("图片引擎隔离环境安装失败：{err}")
+        });
+    }
     json!({
         "ok": false,
+        "installing": false,
         "port": port,
         "model": "SD 1.5 + LCM (4-6步加速)",
         "device": "",
@@ -61,81 +154,446 @@ pub async fn check_image_engine(port: u16) -> Value {
     })
 }
 
-fn resolve_image_python(root_dir: &Path) -> String {
-    if let Ok(env_py) = std::env::var("AIDT_IMAGE_PYTHON") {
-        if !env_py.trim().is_empty() && Path::new(&env_py).is_file() {
-            return env_py;
-        }
-    }
+fn user_image_venv_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            let venv_py = Path::new(&appdata)
-                .join("AIDT")
-                .join("image-venv")
-                .join("Scripts")
-                .join("python.exe");
-            if venv_py.is_file() {
-                return venv_py.to_string_lossy().to_string();
-            }
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|appdata| PathBuf::from(appdata).join("AIDT").join("image-venv"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|home| PathBuf::from(home).join("Library/Application Support/AIDT/image-venv"))
+    }
+}
+
+fn venv_python_path(venv_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        venv_dir.join("Scripts").join("python.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let py = venv_dir.join("bin").join("python");
+        if py.is_file() {
+            py
+        } else {
+            venv_dir.join("bin").join("python3")
         }
-        let local_venv = root_dir
-            .join("image-engine")
-            .join(".venv")
-            .join("Scripts")
-            .join("python.exe");
-        if local_venv.is_file() {
-            return local_venv.to_string_lossy().to_string();
+    }
+}
+
+fn python_has_image_deps(py: &str) -> bool {
+    let mut cmd = Command::new(py);
+    cmd.args([
+        "-c",
+        "import torch, diffusers, transformers, accelerate, peft, PIL",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    configure_hidden_cmd(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+fn find_base_python_candidates() -> Vec<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    let mut push_unique = |s: String| {
+        if !candidates.contains(&s) {
+            candidates.push(s);
         }
+    };
+    #[cfg(target_os = "windows")]
+    {
         if let Some(path_os) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&path_os) {
                 let dir_lower = dir.to_string_lossy().to_lowercase();
                 if dir_lower.contains("windowsapps") {
                     continue;
                 }
-                let cand = dir.join("python.exe");
-                if cand.is_file() {
-                    return cand.to_string_lossy().to_string();
+                for name in ["python3.12.exe", "python3.11.exe", "python3.10.exe", "python.exe"] {
+                    let cand = dir.join(name);
+                    if cand.is_file() {
+                        push_unique(cand.to_string_lossy().to_string());
+                    }
                 }
             }
         }
-        "python".to_string()
+        push_unique("python".to_string());
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(home) = std::env::var("HOME") {
-            let app_support_py = Path::new(&home)
-                .join("Library/Application Support/AIDT/image-venv/bin/python");
-            if app_support_py.is_file() {
-                return app_support_py.to_string_lossy().to_string();
+        // Strongly prefer Python 3.12 / 3.11 / 3.10 because PyTorch wheels often lag behind 3.13+
+        for p in [
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/opt/python@3.12/bin/python3.12",
+            "/usr/local/bin/python3.12",
+            "/usr/local/opt/python@3.12/bin/python3.12",
+            "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12",
+            "/opt/homebrew/bin/python3.11",
+            "/opt/homebrew/opt/python@3.11/bin/python3.11",
+            "/usr/local/bin/python3.11",
+            "/usr/local/opt/python@3.11/bin/python3.11",
+            "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11",
+            "/opt/homebrew/bin/python3.10",
+            "/opt/homebrew/opt/python@3.10/bin/python3.10",
+            "/usr/local/bin/python3.10",
+            "/usr/local/opt/python@3.10/bin/python3.10",
+            "/Library/Frameworks/Python.framework/Versions/3.10/bin/python3.10",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+            "/usr/bin/python3",
+        ] {
+            if Path::new(p).is_file() {
+                push_unique(p.to_string());
             }
         }
-        let venv_py = root_dir.join("image-engine").join(".venv").join("bin").join("python3");
-        if venv_py.is_file() {
-            return venv_py.to_string_lossy().to_string();
+        if let Some(path_os) = std::env::var_os("PATH") {
+            for name in ["python3.12", "python3.11", "python3.10", "python3"] {
+                for dir in std::env::split_paths(&path_os) {
+                    let cand = dir.join(name);
+                    if cand.is_file() {
+                        push_unique(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
         }
-        "python3".to_string()
+        for name in ["python3.12", "python3.11", "python3.10", "python3"] {
+            push_unique(name.to_string());
+        }
     }
+    candidates
 }
 
-pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, String> {
-    let existing = check_image_engine(port).await;
-    if existing.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return Ok(existing);
+fn python_version_tuple(py: &str) -> Option<(u32, u32)> {
+    let mut cmd = Command::new(py);
+    cmd.args([
+        "-c",
+        "import sys, venv; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
+    configure_hidden_cmd(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
     }
-    let script = root_dir.join("image-engine").join("sd15_lcm_server.py");
-    if !script.is_file() {
-        return Err("缺少 image-engine/sd15_lcm_server.py 启动脚本。".to_string());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut parts = text.trim().split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+fn find_usable_base_python() -> Option<(String, (u32, u32))> {
+    let mut fallback: Option<(String, (u32, u32))> = None;
+    for cand in find_base_python_candidates() {
+        if let Some((maj, min)) = python_version_tuple(&cand) {
+            if maj == 3 && (10..=12).contains(&min) {
+                return Some((cand, (maj, min)));
+            }
+            if maj == 3 && min >= 9 && fallback.is_none() {
+                fallback = Some((cand, (maj, min)));
+            }
+        }
     }
-    let py = resolve_image_python(root_dir);
+    #[cfg(target_os = "macos")]
     {
-        let mut guard = MANAGED_IMAGE.lock().map_err(|_| "锁异常".to_string())?;
+        // If only Python 3.13+ (or none) is installed and Homebrew is available, install python@3.12 automatically
+        for brew in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+            if Path::new(brew).is_file() {
+                set_bootstrap_stage("检测到本机缺少 Python 3.10–3.12，正在通过 Homebrew 自动安装 python@3.12...");
+                let status = Command::new(brew)
+                    .args(["install", "python@3.12"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                if status.map(|s| s.success()).unwrap_or(false) {
+                    for p in [
+                        "/opt/homebrew/bin/python3.12",
+                        "/opt/homebrew/opt/python@3.12/bin/python3.12",
+                        "/usr/local/bin/python3.12",
+                        "/usr/local/opt/python@3.12/bin/python3.12",
+                    ] {
+                        if Path::new(p).is_file() {
+                            if let Some(ver) = python_version_tuple(p) {
+                                return Some((p.to_string(), ver));
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    fallback
+}
+
+fn find_ready_image_python(root_dir: &Path) -> Option<String> {
+    if let Ok(env_py) = std::env::var("AIDT_IMAGE_PYTHON") {
+        let trimmed = env_py.trim();
+        if !trimmed.is_empty() && Path::new(trimmed).is_file() && python_has_image_deps(trimmed) {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(venv_dir) = user_image_venv_dir() {
+        let py = venv_python_path(&venv_dir);
+        if py.is_file() {
+            let s = py.to_string_lossy().to_string();
+            if python_has_image_deps(&s) {
+                return Some(s);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let local_venv = root_dir
+        .join("image-engine")
+        .join(".venv")
+        .join("Scripts")
+        .join("python.exe");
+    #[cfg(not(target_os = "windows"))]
+    let local_venv = root_dir
+        .join("image-engine")
+        .join(".venv")
+        .join("bin")
+        .join("python3");
+    if local_venv.is_file() {
+        let s = local_venv.to_string_lossy().to_string();
+        if python_has_image_deps(&s) {
+            return Some(s);
+        }
+    }
+    for cand in find_base_python_candidates() {
+        if python_has_image_deps(&cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn cleanup_stale_image_server(port: u16) {
+    if let Ok(mut guard) = MANAGED_IMAGE.lock() {
         if let Some((_, child)) = guard.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
             *guard = None;
         }
-        let mut cmd = Command::new(&py);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let out = Command::new("lsof")
+            .args([&format!("-tiTCP:{port}"), "-sTCP:LISTEN"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        if let Ok(out) = out {
+            let pids = String::from_utf8_lossy(&out.stdout);
+            let mut killed_any = false;
+            for pid in pids.split_whitespace() {
+                if !pid.chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                let ps_out = Command::new("ps")
+                    .args(["-p", pid, "-o", "command="])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output();
+                if let Ok(ps) = ps_out {
+                    let cmdline = String::from_utf8_lossy(&ps.stdout);
+                    if cmdline.contains("sd15_lcm_server") {
+                        let _ = Command::new("kill").args(["-TERM", pid]).status();
+                        killed_any = true;
+                    }
+                }
+            }
+            if killed_any {
+                std::thread::sleep(Duration::from_millis(300));
+                for pid in pids.split_whitespace() {
+                    if pid.chars().all(|c| c.is_ascii_digit()) {
+                        let _ = Command::new("kill").args(["-KILL", pid]).status();
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = port;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*sd15_lcm_server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        configure_hidden_cmd(&mut cmd);
+        let _ = cmd.status();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+fn summarize_cmd_stderr(stderr: &[u8], stdout: &[u8]) -> String {
+    let raw = if !stderr.is_empty() {
+        String::from_utf8_lossy(stderr).to_string()
+    } else {
+        String::from_utf8_lossy(stdout).to_string()
+    };
+    let tail: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev()
+        .take(3)
+        .collect();
+    tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+}
+
+fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
+    set_bootstrap_stage("正在检测本机 Python 3.10–3.12 环境并准备图片引擎隔离环境...");
+    let (base_py, (maj, min)) = find_usable_base_python().ok_or_else(|| {
+        "未检测到可用的 Python 3.10–3.12（需支持 venv）。请先安装 Python 3.12（macOS 可运行 brew install python@3.12）后重试。".to_string()
+    })?;
+
+    if let Some(parent) = venv_dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("无法创建隔离环境目录 {}：{e}", parent.display()))?;
+    }
+
+    // If an existing venv was created with an incompatible Python (e.g. 3.13+) and we now have 3.10-3.12, recreate it
+    let existing_venv_py = venv_python_path(venv_dir);
+    if existing_venv_py.is_file() {
+        let existing_ver = python_version_tuple(&existing_venv_py.to_string_lossy());
+        let needs_recreate = match existing_ver {
+            None => true,
+            Some((emaj, emin)) => {
+                (emaj != 3 || emin >= 13 || emin < 10) && (maj == 3 && (10..=12).contains(&min))
+            }
+        };
+        if needs_recreate {
+            set_bootstrap_stage(format!(
+                "检测到旧隔离环境 Python 版本不兼容，正在使用 Python {maj}.{min} 重建隔离环境..."
+            ));
+            let _ = std::fs::remove_dir_all(venv_dir);
+        }
+    }
+
+    let venv_py_path = venv_python_path(venv_dir);
+    if !venv_py_path.is_file() {
+        set_bootstrap_stage(format!(
+            "正在使用 Python {maj}.{min} 创建独立隔离环境（image-venv）..."
+        ));
+        let mut cmd = Command::new(&base_py);
+        cmd.args(["-m", "venv"])
+            .arg(venv_dir)
+            .stdin(Stdio::null());
+        configure_hidden_cmd(&mut cmd);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("执行 venv 创建隔离环境失败：{e}"))?;
+        if !out.status.success() {
+            let detail = summarize_cmd_stderr(&out.stderr, &out.stdout);
+            return Err(format!("创建隔离环境失败：{detail}"));
+        }
+    }
+
+    let venv_py = venv_python_path(venv_dir).to_string_lossy().to_string();
+
+    set_bootstrap_stage("正在更新隔离环境 pip（准备安装 PyTorch / Diffusers）...");
+    let mut pip_up = Command::new(&venv_py);
+    pip_up
+        .args(["-m", "pip", "install", "--upgrade", "pip"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut pip_up);
+    let _ = pip_up.status();
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut smi = Command::new("nvidia-smi");
+        smi.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_hidden_cmd(&mut smi);
+        if smi.status().map(|s| s.success()).unwrap_or(false) {
+            set_bootstrap_stage("检测到 NVIDIA GPU，正在安装 CUDA 版 PyTorch（首次约需 2–5 分钟）...");
+            let mut cuda_pip = Command::new(&venv_py);
+            cuda_pip
+                .args([
+                    "-m",
+                    "pip",
+                    "install",
+                    "--prefer-binary",
+                    "torch",
+                    "--index-url",
+                    "https://download.pytorch.org/whl/cu121",
+                ])
+                .stdin(Stdio::null());
+            configure_hidden_cmd(&mut cuda_pip);
+            let _ = cuda_pip.output();
+        }
+    }
+
+    set_bootstrap_stage(format!(
+        "正在 Python {maj}.{min} 隔离环境中安装 PyTorch / Diffusers / Transformers（首次约需 2–5 分钟，请保持联网）..."
+    ));
+    let mut pip_install = Command::new(&venv_py);
+    pip_install
+        .args([
+            "-m",
+            "pip",
+            "install",
+            "--prefer-binary",
+            "torch",
+            "diffusers",
+            "transformers",
+            "accelerate",
+            "peft",
+            "pillow",
+        ])
+        .stdin(Stdio::null());
+    configure_hidden_cmd(&mut pip_install);
+    let out = pip_install
+        .output()
+        .map_err(|e| format!("调用 pip 安装依赖失败：{e}"))?;
+    if !out.status.success() {
+        let detail = summarize_cmd_stderr(&out.stderr, &out.stdout);
+        if detail.contains("No matching distribution found for torch") && min >= 13 {
+            return Err(format!(
+                "当前 Python {maj}.{min} 暂无 PyTorch 预编译包，请安装 Python 3.12（macOS 运行 brew install python@3.12）后重启 AIDT。"
+            ));
+        }
+        return Err(format!("安装 PyTorch/Diffusers 失败：{detail}"));
+    }
+
+    if !python_has_image_deps(&venv_py) {
+        return Err(format!(
+            "依赖安装完成但导入 torch/diffusers 仍失败（当前 Python {maj}.{min}，推荐 Python 3.12）。"
+        ));
+    }
+
+    Ok(venv_py)
+}
+
+async fn spawn_and_wait_image_server(root_dir: &Path, py: &str, port: u16) -> Result<Value, String> {
+    let script = root_dir.join("image-engine").join("sd15_lcm_server.py");
+    if !script.is_file() {
+        return Err("缺少 image-engine/sd15_lcm_server.py 启动脚本。".to_string());
+    }
+
+    let _ = tokio::task::spawn_blocking(move || cleanup_stale_image_server(port)).await;
+
+    {
+        let mut guard = MANAGED_IMAGE.lock().map_err(|_| "锁异常".to_string())?;
+        let mut cmd = Command::new(py);
         cmd.arg(&script)
             .arg("--host")
             .arg("127.0.0.1")
@@ -145,15 +603,12 @@ pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, Str
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        configure_hidden_cmd(&mut cmd);
         if let Ok(models_dir) = std::env::var("AIDT_MODELS_DIR") {
             let sd_local = Path::new(&models_dir).join("sd15-lcm");
-            if sd_local.join(".complete.json").is_file() || sd_local.join("model_index.json").is_file() {
+            if sd_local.join(".complete.json").is_file()
+                || sd_local.join("model_index.json").is_file()
+            {
                 cmd.env("SD15_LCM_MODEL", &sd_local);
                 cmd.env("SD15_LOCAL_FILES_ONLY", "1");
             }
@@ -163,16 +618,99 @@ pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, Str
             .map_err(|e| format!("启动 SD 1.5 + LCM 失败：{e}"))?;
         *guard = Some((port, child));
     }
-    for _ in 0..25 {
+
+    for _ in 0..30 {
         tokio::time::sleep(Duration::from_millis(400)).await;
-        let st = check_image_engine(port).await;
-        if st.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-            return Ok(st);
+        if let Some(st) = probe_image_health(port).await {
+            if st.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return Ok(st);
+            }
+            if let Some(load_err) = st.get("loadError").and_then(|v| v.as_str()) {
+                if !load_err.is_empty() {
+                    return Err(format!("图片引擎启动后依赖仍异常：{load_err}"));
+                }
+            }
         }
     }
     Err(format!(
-        "未能在端口 {port} 连接到 SD 1.5 + LCM 服务。请先在「模型管理」下载模型并按 image-engine/README.md 安装依赖。"
+        "未能在端口 {port} 连接到 SD 1.5 + LCM 服务。请先在「模型管理」下载模型并确认 Python 3.10–3.12 环境可用。"
     ))
+}
+
+pub async fn start_image_engine(root_dir: &Path, port: u16) -> Result<Value, String> {
+    let existing = check_image_engine(port).await;
+    if existing.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Ok(existing);
+    }
+    if existing
+        .get("installing")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return Ok(existing);
+    }
+
+    let script = root_dir.join("image-engine").join("sd15_lcm_server.py");
+    if !script.is_file() {
+        return Err("缺少 image-engine/sd15_lcm_server.py 启动脚本。".to_string());
+    }
+
+    let root_owned = root_dir.to_path_buf();
+    let ready_py = tokio::task::spawn_blocking(move || find_ready_image_python(&root_owned))
+        .await
+        .map_err(|e| format!("检查 Python 环境失败：{e}"))?;
+
+    if let Some(py) = ready_py {
+        return spawn_and_wait_image_server(root_dir, &py, port).await;
+    }
+
+    let venv_dir = user_image_venv_dir()
+        .ok_or_else(|| "无法确定用户配置目录，无法自动创建图片引擎隔离环境。".to_string())?;
+
+    {
+        let mut guard = IMAGE_BOOTSTRAP.lock().map_err(|_| "锁异常".to_string())?;
+        if guard.running {
+            return Ok(json!({
+                "ok": false,
+                "installing": true,
+                "port": port,
+                "model": "SD 1.5 + LCM (4-6步加速)",
+                "device": "",
+                "message": guard.stage.clone()
+            }));
+        }
+        guard.running = true;
+        guard.stage = "未检测到 PyTorch 依赖，正在后台自动创建隔离环境并安装（首次约需 2–5 分钟）..."
+            .to_string();
+        guard.error = None;
+    }
+
+    let root_clone = root_dir.to_path_buf();
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || cleanup_stale_image_server(port)).await;
+        let venv_clone = venv_dir.clone();
+        let res = tokio::task::spawn_blocking(move || bootstrap_image_venv_sync(&venv_clone)).await;
+        match res {
+            Ok(Ok(venv_py)) => {
+                set_bootstrap_stage("隔离环境依赖安装完成，正在启动 SD 1.5 + LCM 图片引擎...");
+                match spawn_and_wait_image_server(&root_clone, &venv_py, port).await {
+                    Ok(_) => finish_bootstrap(None),
+                    Err(e) => finish_bootstrap(Some(e)),
+                }
+            }
+            Ok(Err(e)) => finish_bootstrap(Some(e)),
+            Err(e) => finish_bootstrap(Some(format!("后台安装任务异常：{e}"))),
+        }
+    });
+
+    Ok(json!({
+        "ok": false,
+        "installing": true,
+        "port": port,
+        "model": "SD 1.5 + LCM (4-6步加速)",
+        "device": "",
+        "message": "未检测到 PyTorch 依赖，正在后台自动创建隔离环境并安装（首次约需 2–5 分钟，可继续使用其他功能）..."
+    }))
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +873,11 @@ pub async fn generate_prototype_image(
         payload["seed"] = json!(seed);
     }
 
+    let (bootstrapping, stage, _) = bootstrap_snapshot();
+    if bootstrapping {
+        return Err(format!("图片引擎正在后台自动安装依赖，请稍候：{stage}"));
+    }
+
     let client = loopback_client(120);
     let res = client
         .post(format!("http://127.0.0.1:{port}/api/generate"))
@@ -468,6 +1011,11 @@ pub async fn generate_storyboard_frame_image(
     });
     if let Some(seed) = eff_seed {
         payload["seed"] = json!(seed);
+    }
+
+    let (bootstrapping, stage, _) = bootstrap_snapshot();
+    if bootstrapping {
+        return Err(format!("图片引擎正在后台自动安装依赖，请稍候：{stage}"));
     }
 
     let client = loopback_client(120);
