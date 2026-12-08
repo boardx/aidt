@@ -506,6 +506,58 @@ fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
 
     let venv_py = venv_python_path(venv_dir).to_string_lossy().to_string();
 
+    // Ensure pip exists inside image-venv (handles interrupted venv creation or missing ensurepip)
+    let has_pip = |py: &str| -> bool {
+        let mut c = Command::new(py);
+        c.args(["-m", "pip", "--version"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_hidden_cmd(&mut c);
+        c.status().map(|s| s.success()).unwrap_or(false)
+    };
+    if !has_pip(&venv_py) {
+        set_bootstrap_stage("检测到隔离环境缺少 pip，正在通过 ensurepip 自动修复...");
+        let mut ep = Command::new(&venv_py);
+        ep.args(["-m", "ensurepip", "--upgrade", "--default-pip"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_hidden_cmd(&mut ep);
+        let _ = ep.status();
+    }
+    if !has_pip(&venv_py) {
+        // Venv itself is corrupted or half-built; wipe and recreate cleanly
+        set_bootstrap_stage(format!(
+            "隔离环境不完整，正在使用 Python {maj}.{min} 清理并重建 image-venv..."
+        ));
+        let _ = std::fs::remove_dir_all(venv_dir);
+        let mut cmd = Command::new(&base_py);
+        cmd.args(["-m", "venv", "--clear"])
+            .arg(venv_dir)
+            .stdin(Stdio::null());
+        configure_hidden_cmd(&mut cmd);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("重建隔离环境失败：{e}"))?;
+        if !out.status.success() {
+            let detail = summarize_cmd_stderr(&out.stderr, &out.stdout);
+            return Err(format!("重建隔离环境失败：{detail}"));
+        }
+        let mut ep = Command::new(&venv_py);
+        ep.args(["-m", "ensurepip", "--upgrade", "--default-pip"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_hidden_cmd(&mut ep);
+        let _ = ep.status();
+        if !has_pip(&venv_py) {
+            return Err(format!(
+                "Python {maj}.{min} 创建的虚拟环境仍缺少 pip，请重新安装 Python 3.12（macOS 运行 brew reinstall python@3.12）后重试。"
+            ));
+        }
+    }
+
     set_bootstrap_stage("正在更新隔离环境 pip（准备安装 PyTorch / Diffusers）...");
     let mut pip_up = Command::new(&venv_py);
     pip_up
