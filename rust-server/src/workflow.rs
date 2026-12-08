@@ -185,7 +185,7 @@ fn push_note(st: &mut Value, value: &str, reply: &str, ai_powered: bool) {
 
 fn parse_explicit_fields(value: &str, allowed: &[&str]) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for line in value.split(|c| c == '\n' || c == '；' || c == ';' || c == '，' || c == ',') {
+    for line in value.split(|c| c == '\n' || c == '。' || c == '；' || c == ';' || c == '，' || c == ',') {
         let stmt = line.trim().trim_start_matches('-').trim_start_matches('•').trim();
         for &label in allowed {
             if let Some(rem) = stmt.strip_prefix(label) {
@@ -736,7 +736,7 @@ pub async fn process_step_message(
             "usage" => {
                 set_field(st, "使用过程", detail);
                 st["ideas"]["phase"] = json!("test");
-                "已记录使用过程。请再提交一个「最想验证什么」，说明原型要验证的核心问题。".to_string()
+                "已记录用户怎么一步步使用这个方案。最后请再补充「最想验证什么」（例如：最想让真实用户试用并确认哪件事有没有用）。".to_string()
             }
             _ => {
                 set_field(st, "最想验证什么", detail);
@@ -1056,23 +1056,26 @@ pub async fn process_step_message(
 
     let mut ai = false;
     let mut llm_reply = String::new();
-    let extracted = if !model.trim().is_empty() && !matches!(value, "确认" | "生成" | "确认生成产物") {
-        if let Some((ext, rep)) =
+    let mut extracted = if !model.trim().is_empty() && !matches!(value, "确认" | "生成" | "确认生成产物") {
+        if let Some((mut ext, rep)) =
             understand_and_reply_with_llm(value, req_keys, &existing, step_label, model, port).await
         {
             ai = true;
             llm_reply = rep;
-            if ext.is_empty() {
-                parse_explicit_fields(value, req_keys)
-            } else {
-                ext
+            // Always merge any explicit "字段名：..." values the local 4B model may have skipped
+            for (k, v) in parse_explicit_fields(value, req_keys) {
+                if !ext.iter().any(|(ek, _)| ek == &k) {
+                    ext.push((k, v));
+                }
             }
+            ext
         } else {
             parse_explicit_fields(value, req_keys)
         }
     } else {
         parse_explicit_fields(value, req_keys)
     };
+    let _ = &mut extracted;
 
     let changed = !extracted.is_empty();
     {

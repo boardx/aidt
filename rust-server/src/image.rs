@@ -995,6 +995,109 @@ pub async fn generate_prototype_image(
     }))
 }
 
+pub async fn translate_storyboard_prompts(
+    frames: &[(String, String)],
+    idea: &str,
+    purpose: &str,
+    hmw: &str,
+    style: &str,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> (String, Vec<String>) {
+    let style_tag = match style {
+        "wireframe" => "clean UX storyboard ink line art, crisp architectural sketch, subtle coral and blue highlights",
+        "modern-ui" => "clean modern editorial product storyboard illustration, bright daylight, crisp clear details",
+        "industrial" => "realistic industrial design storyboard concept art, clean studio daylight, sharp focus",
+        "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, sharp focus, 35mm lens",
+        _ => "clean modern cinematic storyboard illustration, consistent character design, clear environment, crisp details",
+    };
+
+    let mut fallback_prompts: Vec<String> = frames
+        .iter()
+        .enumerate()
+        .map(|(i, (title, desc))| {
+            format!(
+                "storyboard scene {}: {}, {}, {}",
+                i + 1,
+                title,
+                desc,
+                style_tag
+            )
+        })
+        .collect();
+
+    if ollama_model.trim().is_empty() || frames.is_empty() {
+        return (String::new(), fallback_prompts);
+    }
+
+    let steps_list = frames
+        .iter()
+        .enumerate()
+        .map(|(i, (t, d))| format!("{}. {} — {}", i + 1, t, d))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let user_msg = format!(
+        "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
+        Storyboard steps:\n{steps_list}\n\n\
+        Task:\n\
+        1. First define ONE concise English \"anchor\" (12-18 words) locking the SAME protagonist (age, gender, clothing color), SAME real-world location, and SAME key product/device across ALL frames.\n\
+        2. Then for EACH of the {} steps, write ONE literal, concrete English Stable Diffusion 1.5 prompt (22-38 words) that STARTS with the protagonist/setting anchor and describes the EXACT visible action, camera shot, and objects in that step. Avoid abstract words, avoid anime/fantasy clichés unless requested, NO Chinese, NO text/captions in image.\n\n\
+        Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
+        frames.len()
+    );
+
+    let llm_fut = ollama::generate_text(
+        ollama_model,
+        ollama_port,
+        "You are a Stable Diffusion 1.5 storyboard prompt director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
+        &user_msg,
+        None,
+        0.3,
+        1600,
+    );
+
+    let Ok(Ok(raw)) = tokio::time::timeout(Duration::from_secs(45), llm_fut).await else {
+        return (String::new(), fallback_prompts);
+    };
+
+    let trimmed = raw.trim();
+    let json_slice = if let (Some(s), Some(e)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        &trimmed[s..=e]
+    } else {
+        trimmed
+    };
+
+    let Ok(parsed) = serde_json::from_str::<Value>(json_slice) else {
+        return (String::new(), fallback_prompts);
+    };
+
+    let anchor = parsed
+        .get("anchor")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if let Some(arr) = parsed.get("prompts").and_then(|v| v.as_array()) {
+        for (i, item) in arr.iter().enumerate() {
+            if i >= fallback_prompts.len() {
+                break;
+            }
+            if let Some(p) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let with_anchor = if !anchor.is_empty() && !p.to_lowercase().contains(&anchor.to_lowercase()[..anchor.len().min(18)]) {
+                    format!("{p}, {anchor}, {style_tag}")
+                } else {
+                    format!("{p}, {style_tag}")
+                };
+                fallback_prompts[i] = with_anchor;
+            }
+        }
+    }
+
+    (anchor, fallback_prompts)
+}
+
 #[allow(dead_code)]
 pub async fn generate_storyboard_frame_image(
     port: u16,
@@ -1002,6 +1105,10 @@ pub async fn generate_storyboard_frame_image(
     total_frames: usize,
     frame_title: &str,
     frame_desc: &str,
+    explicit_image_prompt: &str,
+    story_anchor: &str,
+    prev_frame_data_url: Option<&str>,
+    img2img_strength: f64,
     idea: &str,
     purpose: &str,
     style: &str,
@@ -1013,61 +1120,67 @@ pub async fn generate_storyboard_frame_image(
     let total = total_frames.max(1);
     let step_num = frame_index + 1;
 
-    let camera_shot = match frame_index {
-        0 => "wide establishing shot of a single user facing the problem in an expressive everyday environment, consistent main character and warm color palette",
-        1 => "medium shot of the same user noticing and discovering the helpful new solution, consistent character and lighting",
-        2 => "close-up over-the-shoulder shot focusing on the user actively using the key feature, consistent character and warm palette",
-        3 => "warm medium shot of the user smiling happily with a positive outcome, consistent character and cohesive lighting",
-        4 => "medium-wide sunlit shot showing the user integrating the solution effortlessly into daily life, consistent character",
-        _ => "uplifting warm portrait shot of the user sharing the positive experience with a companion, consistent character and palette",
-    };
-
     let style_suffix = match style {
-        "wireframe" => "bold architectural ink storyboard concept sketch, crisp dark ink lines, vibrant coral and cobalt marker highlights, warm studio lighting, expressive character, clear focal point, high contrast, high detail",
-        "modern-ui" => "vibrant modern product story concept art, sleek glowing light-mode interface in action, expressive character, warm golden daylight, rich indigo and coral accents, crisp clean details, clear focal point, masterpiece, high detail",
-        "industrial" => "vibrant daylight lifestyle product concept art, sleek tactile minimalist hardware device in natural use, warm sunlit interior, crisp clean details, rich colors, clear focal point, masterpiece, high detail",
-        "photorealistic" => "cinematic natural daylight documentary lifestyle photograph, warm golden sunlight, expressive person naturally using the solution, rich Fujifilm colors, crisp sharp focus, clear focal point, high detail",
-        _ => "vibrant Studio Ghibli and Pixar concept art illustration, warm golden lighting, crisp clean details, rich colors, expressive character, clear focal point, masterpiece, high detail",
+        "wireframe" => "clean UX storyboard ink sketch, crisp dark lines, subtle coral and blue highlights, high detail",
+        "modern-ui" => "clean modern editorial product illustration, bright natural light, crisp details, sharp focus",
+        "industrial" => "realistic industrial product concept illustration, bright studio daylight, clean materials, sharp focus",
+        "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, 35mm lens, sharp focus",
+        _ => "clean cinematic storyboard concept illustration, consistent character, clear environment, crisp details",
     };
 
-    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, comic strip, borders, frames, blank paper, empty page, monochrome gray, washed out, blurry, low contrast, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face";
+    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, blurry, lowres, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face, dark, black";
 
-    let fallback_scene = match frame_index {
-        0 => "a person in a sunlit everyday setting encountering a relatable challenge, expressive worried posture, clear focal action",
-        1 => "a person discovering a helpful new solution, curious hopeful expression, clear focal object in warm light",
-        2 => "hands and character smoothly interacting with the key feature of the new solution, intuitive clear focal detail",
-        _ => "a smiling person enjoying the positive outcome and relief in a warm sunlit space, uplifting atmosphere",
-    };
-
-    let subject_tags = if !ollama_model.trim().is_empty() {
-        let user_msg = format!(
-            "Extract ONLY 10 to 16 concise English visual elements (comma-separated concrete subject, character action, setting, facial expression; NO grid, NO panels, NO comic borders, NO white paper/background, NO text/speech bubbles, NO style words, NO Chinese, NO explanations) for THIS SINGLE storyboard scene (Frame {step_num} of {total}):\nFrame title: {frame_title}\nFrame description: {frame_desc}\nOverall idea: {idea}\nPrototype purpose: {purpose}\nUser tweak: {iteration_note}"
+    let explicit_clean = explicit_image_prompt.trim();
+    let english_prompt = if !explicit_clean.is_empty() {
+        let tweak = iteration_note.trim();
+        let prefix_clean = sd_params.prompt_prefix.trim();
+        let mut parts: Vec<String> = Vec::new();
+        if !prefix_clean.is_empty() {
+            parts.push(prefix_clean.to_string());
+        }
+        parts.push(explicit_clean.to_string());
+        if !tweak.is_empty() {
+            parts.push(tweak.to_string());
+        }
+        parts.join(", ")
+    } else {
+        let fallback_scene = format!(
+            "single clear scene showing protagonist using design solution in real-world setting, frame {step_num} of {total}"
         );
-        ollama::generate_text(
-            ollama_model,
-            ollama_port,
-            "Output ONLY comma-separated English visual elements for ONE single focal scene (10-16 concise visual phrases, max 24 words). Concrete subject and action first. No sentences, no quotes, no markdown, no panel/grid/paper words.",
-            &user_msg,
-            None,
-            0.25,
-            48,
-        )
-        .await
-        .ok()
-        .map(|s| s.trim().trim_matches('"').replace('\n', ", "))
-        .filter(|s| !s.is_empty() && s.len() < 260)
-        .unwrap_or_else(|| fallback_scene.to_string())
-    } else {
-        fallback_scene.to_string()
-    };
-
-    // Subject-First Prompt Ordering for SD 1.5 + LCM Dreamshaper v7:
-    // concrete scene subject & action -> camera shot -> rich lighting & Dreamshaper-friendly art style
-    let prefix_clean = sd_params.prompt_prefix.trim();
-    let english_prompt = if prefix_clean.is_empty() {
-        format!("{subject_tags}, {camera_shot}, {style_suffix}")
-    } else {
-        format!("{prefix_clean}, {subject_tags}, {camera_shot}, {style_suffix}")
+        let subject_tags = if !ollama_model.trim().is_empty() {
+            let anchor_hint = if !story_anchor.trim().is_empty() {
+                format!("\nFixed visual anchor (MUST keep same character & setting): {story_anchor}")
+            } else {
+                String::new()
+            };
+            let user_msg = format!(
+                "Translate THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, concrete English Stable Diffusion 1.5 prompt (20-35 words). Put the exact real-world setting, protagonist appearance, specific objects/devices, and visible action FIRST. NO Chinese, NO panels/grids, NO text in image.{anchor_hint}\nFrame title: {frame_title}\nFrame description: {frame_desc}\nSolution: {idea}\nPurpose: {purpose}\nUser tweak: {iteration_note}"
+            );
+            let fut = ollama::generate_text(
+                ollama_model,
+                ollama_port,
+                "Output ONLY one concise, literal English Stable Diffusion visual description (20-35 words). Concrete setting, character, props, and action first. No quotes, no markdown, no Chinese.",
+                &user_msg,
+                None,
+                0.25,
+                80,
+            );
+            tokio::time::timeout(Duration::from_secs(15), fut)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .map(|s| s.trim().trim_matches('"').replace('\n', ", "))
+                .filter(|s| !s.is_empty() && s.len() < 320)
+                .unwrap_or(fallback_scene)
+        } else {
+            fallback_scene
+        };
+        let prefix_clean = sd_params.prompt_prefix.trim();
+        if prefix_clean.is_empty() {
+            format!("{subject_tags}, {style_suffix}")
+        } else {
+            format!("{prefix_clean}, {subject_tags}, {style_suffix}")
+        }
     };
 
     let neg_extra = sd_params.negative_prompt.trim();
@@ -1081,7 +1194,9 @@ pub async fn generate_storyboard_frame_image(
     let eff_height = clamp_dim(sd_params.height.unwrap_or(448));
     let eff_steps = sd_params.steps.clamp(4, 12);
     let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
-    let eff_seed = sd_params.seed.filter(|&s| s >= 0).map(|s| s + frame_index as i64);
+    // Keep a consistent story seed across all frames so character & visual style stay coherent
+    let base_seed = sd_params.seed.filter(|&s| s >= 0).unwrap_or(424242);
+    let eff_seed = Some(base_seed);
 
     let mut payload = json!({
         "prompt": english_prompt,
@@ -1089,10 +1204,12 @@ pub async fn generate_storyboard_frame_image(
         "width": eff_width,
         "height": eff_height,
         "steps": eff_steps,
-        "guidance_scale": eff_guidance
+        "guidance_scale": eff_guidance,
+        "seed": base_seed
     });
-    if let Some(seed) = eff_seed {
-        payload["seed"] = json!(seed);
+    if let Some(prev_img) = prev_frame_data_url.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["init_image_base64"] = json!(prev_img);
+        payload["strength"] = json!(img2img_strength.clamp(0.45, 0.9));
     }
 
     let (bootstrapping, stage, _) = bootstrap_snapshot();
@@ -1100,16 +1217,18 @@ pub async fn generate_storyboard_frame_image(
         return Err(format!("图片引擎正在后台自动安装依赖，请稍候：{stage}"));
     }
 
-    let client = loopback_client(120);
+    let client = loopback_client(240);
     let res = client
         .post(format!("http://127.0.0.1:{port}/api/generate"))
         .json(&payload)
         .send()
         .await
-        .map_err(|_| format!("未检测到 127.0.0.1:{port} 上的 SD 1.5 + LCM 本地图片引擎，请先在右上角「本地引擎」或「模型管理」中启动。"))?;
+        .map_err(|e| format!("调用 127.0.0.1:{port} 生图服务失败：{e}（请先在右上角「本地引擎」点击「测试生图」确认引擎状态）"))?;
 
     if !res.status().is_success() {
-        return Err(format!("SD 1.5 + LCM 返回 HTTP {}", res.status()));
+        let status = res.status();
+        let err_txt = res.text().await.unwrap_or_default();
+        return Err(format!("SD 1.5 + LCM 返回 HTTP {status}：{err_txt}"));
     }
     let body: Value = res.json().await.map_err(|e| e.to_string())?;
     let b64 = body
@@ -1124,6 +1243,7 @@ pub async fn generate_storyboard_frame_image(
         "index": frame_index,
         "title": frame_title,
         "desc": frame_desc,
+        "imagePrompt": english_prompt,
         "dataUrl": format!("data:{mime};base64,{b64}"),
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),

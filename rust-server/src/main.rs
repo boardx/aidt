@@ -1028,10 +1028,12 @@ async fn api_step4_generate_storyboard_frame(
         return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
     };
     let frame_index = body.get("frameIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    if frame_index >= 9 {
-        return json_err(StatusCode::BAD_REQUEST, "分镜序号超出范围（0-8）");
+    if frame_index >= 12 {
+        return json_err(StatusCode::BAD_REQUEST, "分镜序号超出范围（0-11）");
     }
-    let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(4).clamp(1, 9) as usize;
+    let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(9).clamp(1, 12) as usize;
+    let use_prev_ref = body.get("usePrevRef").and_then(|v| v.as_bool()).unwrap_or(true);
+    let img2img_strength = body.get("strength").and_then(|v| v.as_f64()).unwrap_or(0.74);
     let style = body
         .get("style")
         .and_then(|v| v.as_str())
@@ -1122,6 +1124,32 @@ async fn api_step4_generate_storyboard_frame(
         .filter(|s| !s.is_empty())
         .unwrap_or(existing_desc);
 
+    let existing_prompt = ws
+        .pointer(&format!("/steps/4/storyboardFrames/{frame_index}/imagePrompt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let explicit_image_prompt = body
+        .get("imagePrompt")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(existing_prompt);
+    let story_anchor = body
+        .get("storyAnchor")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/storyboardAnchor").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string();
+    let prev_frame_data_url: Option<String> = if use_prev_ref && frame_index > 0 {
+        ws.pointer(&format!("/steps/4/storyboardFrames/{}/dataUrl", frame_index - 1))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
@@ -1131,6 +1159,10 @@ async fn api_step4_generate_storyboard_frame(
         total_frames,
         &frame_title,
         &frame_desc,
+        &explicit_image_prompt,
+        &story_anchor,
+        prev_frame_data_url.as_deref(),
+        img2img_strength,
         &idea,
         &purpose,
         &style,
@@ -1552,7 +1584,7 @@ async fn api_step_action(
             if let Some(notes) = ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": format!("选定胜出点子：{text}"),
-                    "reply": format!("已选定「{text}」作为本轮收敛方案！接下来请直接描述用户的「使用过程」（3-4 步核心操作即可）。"),
+                    "reply": format!("已选定「{text}」作为本轮收敛方案！接下来请用大白话写下「用户怎么一步步用这个方案」——例如：第 1 步怎么打开或遇到什么 → 第 2 步点哪里或怎么操作 → 第 3 步得到什么结果（写 3–4 步即可）。"),
                     "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -1588,9 +1620,101 @@ async fn api_step_action(
                 .get("count")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(9) as usize;
-            let frames = generate_storyboard_frames_llm(&ws, count, &model, port).await;
+            let mut frames = generate_storyboard_frames_llm(&ws, count, &model, port).await;
+            let pairs: Vec<(String, String)> = frames
+                .iter()
+                .map(|f| {
+                    (
+                        f.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        f.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+            let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
+            let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
+            let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
+            let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &model, port).await;
+            for (i, f) in frames.iter_mut().enumerate() {
+                if let Some(p) = prompts.get(i) {
+                    f["imagePrompt"] = json!(p);
+                }
+            }
+            ws["steps"][4]["storyboardAnchor"] = json!(anchor);
             ws["steps"][4]["storyboardFrames"] = json!(frames);
             ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+        }
+        ("translate_storyboard_prompts", 4) => {
+            if let Some(incoming) = body.get("frames").and_then(|v| v.as_array()) {
+                if !incoming.is_empty() && incoming.len() <= 12 {
+                    ws["steps"][4]["storyboardFrames"] = json!(incoming);
+                }
+            }
+            if ws["steps"][4].get("storyboardFrames").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+                ws["steps"][4]["storyboardFrames"] = json!(default_storyboard_frames(&ws, 9));
+            }
+            let pairs: Vec<(String, String)> = ws["steps"][4]["storyboardFrames"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .map(|f| {
+                            (
+                                f.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                                f.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let style = body
+                .get("style")
+                .and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()))
+                .unwrap_or("storyboard")
+                .to_string();
+            let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, &idea, &purpose, &hmw, &style, &model, port).await;
+            ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+            if let Some(arr) = ws["steps"][4]["storyboardFrames"].as_array_mut() {
+                for (i, f) in arr.iter_mut().enumerate() {
+                    if let Some(p) = prompts.get(i) {
+                        f["imagePrompt"] = json!(p);
+                    }
+                }
+            }
+        }
+        ("regenerate_hmw", 2) => {
+            let fields = ws["steps"][2]["fields"].clone();
+            let orig = ws["steps"][2]
+                .get("hmwOriginal")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let seed_hmw = if !orig.is_empty() {
+                orig
+            } else {
+                format!(
+                    "我们如何帮助{}在{}克服{}，从而{}？",
+                    fields.get("目标用户").and_then(|v| v.as_str()).unwrap_or("目标用户"),
+                    fields.get("具体场景").and_then(|v| v.as_str()).unwrap_or("具体场景"),
+                    fields.get("核心阻碍").and_then(|v| v.as_str()).unwrap_or("核心阻碍"),
+                    fields.get("期望结果").and_then(|v| v.as_str()).unwrap_or("期望结果")
+                )
+            };
+            let (rewrites, ai) = workflow::generate_hmw_rewrites(&fields, &seed_hmw, &model, port).await;
+            ws["steps"][2]["hmwOriginal"] = json!(seed_hmw);
+            ws["steps"][2]["hmwRewrites"] = json!(rewrites);
+            if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": "🔄 重新生成三个 HMW 改写选项",
+                    "reply": "已为你重新生成 3 个不同切入角度的开放式 HMW 改写版本，请在上方挑选最贴合的一条（或保留学生原稿）。",
+                    "aiPowered": ai,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
         }
         ("select_forma_version", 4) => {
             let ver_id = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("");
@@ -2119,8 +2243,16 @@ async fn api_put_artifact(
     };
     let html = body.get("html").and_then(|v| v.as_str()).unwrap_or("");
     if card_idx < 10 {
-        ws["artifacts"]["drafts"][card_idx] = json!(html);
-        ws["artifacts"]["saved"][card_idx] = json!(html);
+        if !html.is_empty() {
+            ws["artifacts"]["drafts"][card_idx] = json!(html);
+            ws["artifacts"]["saved"][card_idx] = json!(html);
+        }
+        if let Some(md) = body.get("canvasMarkdown").and_then(|v| v.as_str()) {
+            if ws["artifacts"].get("canvasMarkdown").and_then(|v| v.as_object()).is_none() {
+                ws["artifacts"]["canvasMarkdown"] = json!({});
+            }
+            ws["artifacts"]["canvasMarkdown"][card_idx.to_string()] = json!(md);
+        }
     }
     let owner_step = workflow::STEP_ARTIFACT_INDEXES
         .iter()

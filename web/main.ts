@@ -2,6 +2,7 @@ import './style.css';
 import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, WorkshopSummary } from './types';
 import { open3DViewerModal } from './viewer3d';
+import { mountFabricBoard, workshopCardToFabricMarkdown, type FabricBoardHandle } from './fabricBoard';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage } from './academy';
 import { FacilitatorVoiceController, type VoiceStatus } from './voice';
@@ -88,6 +89,9 @@ function getMaxComposerImages(): number {
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
+let storyboardUsePrevRef = true;
+const artifactViewMode = new Map<number, 'fabric' | 'print'>();
+const activeFabricBoards = new Map<number, FabricBoardHandle>();
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
 let imageStatus: ImageEngineStatus = {
@@ -573,8 +577,8 @@ const appEl = document.getElementById('app') as HTMLElement;
 // --- API Helpers ---
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const isSlow = /\/report\/generate|\/image\/generate|\/voice-duplex/.test(url);
-  const timeoutMs = isSlow ? 150_000 : 90_000;
+  const isSlow = /\/report\/generate|\/image\/generate|\/generate-image|\/generate-storyboard-frame|\/generate-3d|\/image\/test|\/voice-duplex/.test(url);
+  const timeoutMs = isSlow ? 240_000 : 90_000;
   const tid = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -1607,20 +1611,22 @@ function renderArtifactPanelHtml(indexes: number[]): string {
         <small style="color:var(--muted);font-weight:400">${t('支持在线微调与 A4/A1 印刷级导出', 'Inline editable · A4/A1 print-ready PDF')}</small>
       </div>
       ${indexes
-        .map(
-          (i) => `
+        .map((i) => {
+          const mode = artifactViewMode.get(i) || 'fabric';
+          return `
         <section class="artifact-item" data-artifact="${i}">
           <div class="artifact-head">
             <strong class="artifact-title">${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}</strong>
-            <button data-edit="${i}">${t('编辑', 'Edit')}</button>
-            <button data-save="${i}" class="primary">${t('保存编辑', 'Save')}</button>
+            <button data-toggle-mode="${i}" class="${mode === 'fabric' ? 'primary' : ''}">${mode === 'fabric' ? t('🎨 交互画板 · 切到排版', '🎨 Canvas · Print View') : t('📄 排版视图 · 切到画板', '📄 Print · Canvas View')}</button>
+            ${mode === 'print' ? `<button data-edit="${i}">${t('编辑', 'Edit')}</button><button data-save="${i}" class="primary">${t('保存编辑', 'Save')}</button>` : ''}
             <button data-pdf="${i}">${t('导出 PDF', 'Export PDF')}</button>
           </div>
           <div class="status-line" role="status"></div>
-          <iframe class="artifact-frame" title="${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}${t('预览', ' Preview')}" scrolling="no"></iframe>
+          <div class="fabric-board-host" data-fabric-host="${i}" style="${mode === 'fabric' ? '' : 'display:none'}"></div>
+          <iframe class="artifact-frame" style="${mode === 'print' ? '' : 'display:none'}" title="${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}${t('预览', ' Preview')}" scrolling="no"></iframe>
         </section>
-      `
-        )
+      `;
+        })
         .join('')}
     </section>
   `;
@@ -1628,42 +1634,84 @@ function renderArtifactPanelHtml(indexes: number[]): string {
 
 function mountArtifactIframes() {
   if (!workshop) return;
+  const visibleIndexes = new Set<number>();
   appEl.querySelectorAll<HTMLElement>('[data-artifact]').forEach((item) => {
     const idx = Number(item.dataset.artifact);
+    visibleIndexes.add(idx);
+    const mode = artifactViewMode.get(idx) || 'fabric';
     const frame = item.querySelector('iframe') as HTMLIFrameElement;
+    const fabricHost = item.querySelector(`[data-fabric-host="${idx}"]`) as HTMLElement | null;
     const statusEl = item.querySelector('.status-line') as HTMLElement;
     const html = workshop!.artifacts.drafts[idx] || workshop!.artifacts.saved[idx];
-    if (!html) return;
 
-    const editable = editingCard && idx === selectedCard;
-    const srcHash = `${editable ? '1' : '0'}:${html.length}:${html.slice(0, 64)}:${html.slice(-64)}`;
-    if (frame.dataset.srcHash !== srcHash) {
-      frame.dataset.srcHash = srcHash;
-      const markup = html.replaceAll('contenteditable="true"', `contenteditable="${editable}"`);
-      frame.onload = () => {
-        const doc = frame.contentDocument;
-        if (!doc) return;
-        const article = doc.querySelector('article');
-        if (article) {
-          frame.style.height = Math.max(420, Math.ceil(article.getBoundingClientRect().bottom + 24)) + 'px';
+    if (mode === 'fabric' && fabricHost) {
+      const md = workshopCardToFabricMarkdown(workshop!, idx);
+      const mdHash = `${workshop!.id}:${idx}:${md.length}:${md.slice(0, 60)}:${md.slice(-60)}`;
+      if (fabricHost.dataset.mdHash !== mdHash) {
+        fabricHost.dataset.mdHash = mdHash;
+        const prevHandle = activeFabricBoards.get(idx);
+        if (prevHandle) {
+          prevHandle.dispose();
+          activeFabricBoards.delete(idx);
         }
-        doc.addEventListener('input', () => {
-          dirtyCard = true;
-          statusEl.textContent = t(
-            '有未保存的修改（保存上游卡片会将下游标为待复核）',
-            'Unsaved changes (saving an upstream card marks downstream steps for review)'
-          );
+        void mountFabricBoard(fabricHost, {
+          markdown: md,
+          isEn: isEn(),
+          onSave: async (nextMd) => {
+            const res = await api<{ workshop: Workshop; ownerStep: number }>(
+              `/api/workshops/${workshop!.id}/artifacts/${idx}`,
+              {
+                method: 'PUT',
+                body: JSON.stringify({ canvasMarkdown: nextMd }),
+              }
+            );
+            workshop = res.workshop;
+            fabricHost.dataset.mdHash = `${workshop!.id}:${idx}:${nextMd.length}:${nextMd.slice(0, 60)}:${nextMd.slice(-60)}`;
+            showToast(t('已保存画板便利贴与颜色修改', 'Saved Fabric canvas sticky notes & colors'), 'ok');
+          },
+        }).then((handle) => {
+          activeFabricBoards.set(idx, handle);
         });
-      };
-      frame.srcdoc =
-        `<!doctype html><meta charset="utf-8"><style>${TEMPLATE_CSS}` +
-        `body{background:#fff}article{width:96%;aspect-ratio:auto;min-height:420px;margin:8px auto;padding:3.5%;gap:12px}` +
-        `h1{font-size:24px}.brand-logo{height:38px}[contenteditable="true"]{outline:1.5px dashed #b83a3a;border-radius:4px}</style>` +
-        markup;
+      }
+    }
+
+    if (html && mode === 'print') {
+      const editable = editingCard && idx === selectedCard;
+      const srcHash = `${editable ? '1' : '0'}:${html.length}:${html.slice(0, 64)}:${html.slice(-64)}`;
+      if (frame.dataset.srcHash !== srcHash) {
+        frame.dataset.srcHash = srcHash;
+        const markup = html.replaceAll('contenteditable="true"', `contenteditable="${editable}"`);
+        frame.onload = () => {
+          const doc = frame.contentDocument;
+          if (!doc) return;
+          const article = doc.querySelector('article');
+          if (article) {
+            frame.style.height = Math.max(420, Math.ceil(article.getBoundingClientRect().bottom + 24)) + 'px';
+          }
+          doc.addEventListener('input', () => {
+            dirtyCard = true;
+            statusEl.textContent = t(
+              '有未保存的修改（保存上游卡片会将下游标为待复核）',
+              'Unsaved changes (saving an upstream card marks downstream steps for review)'
+            );
+          });
+        };
+        frame.srcdoc =
+          `<!doctype html><meta charset="utf-8"><style>${TEMPLATE_CSS}` +
+          `body{background:#fff}article{width:96%;aspect-ratio:auto;min-height:420px;margin:8px auto;padding:3.5%;gap:12px}` +
+          `h1{font-size:24px}.brand-logo{height:38px}[contenteditable="true"]{outline:1.5px dashed #b83a3a;border-radius:4px}</style>` +
+          markup;
+      }
     }
 
     if (item.dataset.bound === '1') return;
     item.dataset.bound = '1';
+
+    item.querySelector(`[data-toggle-mode="${idx}"]`)?.addEventListener('click', () => {
+      const cur = artifactViewMode.get(idx) || 'fabric';
+      artifactViewMode.set(idx, cur === 'fabric' ? 'print' : 'fabric');
+      render();
+    });
 
     item.querySelector(`[data-edit="${idx}"]`)?.addEventListener('click', async () => {
       if (editingCard && selectedCard === idx) return;
@@ -2411,7 +2459,7 @@ function renderStage() {
   const ideaPhaseLabels: Record<string, string> = {
     sketch: t('速写点子', 'Sketch Ideas'),
     scamper: t('改造点子', 'SCAMPER Variants'),
-    usage: t('使用过程', 'User Flow'),
+    usage: t('用户怎么一步步使用', 'How Users Use It Step-by-Step'),
     test: t('最想验证什么', 'Key Hypothesis to Test'),
   };
   const nextFieldRaw =
@@ -2977,7 +3025,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     regenActions.className = 'actions';
     const regenBtn = document.createElement('button');
     regenBtn.type = 'button';
-    regenBtn.textContent = t('🔄 换一批候选命题', '🔄 Regenerate Options');
+    regenBtn.textContent = t('🔄 重新生成三个候选命题', '🔄 Regenerate 3 Options');
     regenBtn.disabled = busy;
     regenBtn.onclick = () => runStepAction(0, { action: 'regenerate_candidates' }, []);
     regenActions.append(regenBtn);
@@ -3502,6 +3550,16 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           row.append(b);
           box.append(row);
         });
+        const hmwRegenWrap = document.createElement('div');
+        hmwRegenWrap.className = 'actions';
+        hmwRegenWrap.style.marginTop = '8px';
+        const hmwRegenBtn = document.createElement('button');
+        hmwRegenBtn.type = 'button';
+        hmwRegenBtn.textContent = t('🔄 重新生成三个 HMW 改写选项', '🔄 Regenerate 3 HMW Options');
+        hmwRegenBtn.disabled = busy;
+        hmwRegenBtn.onclick = () => runStepAction(2, { action: 'regenerate_hmw' }, []);
+        hmwRegenWrap.append(hmwRegenBtn);
+        box.append(hmwRegenWrap);
       }
       if (st.hmwChoice) {
         const chosenP = document.createElement('p');
@@ -3678,7 +3736,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     } else {
       box.innerHTML = `<strong>${t('入选点子：', 'Winning Concept: ')}${escapeHtml(st.fields['一句话点子'] || '')}</strong><p>${
         flow.phase === 'usage'
-          ? t('请提交「使用过程」，说明用户怎样使用入选方案。', 'Describe the User Flow — how users interact with this concept.')
+          ? t(
+              '请用大白话写下「用户怎么一步步用这个方案」：第 1 步怎么开始 → 第 2 步做什么操作 → 第 3 步得到什么结果（3–4 步即可）。',
+              'Describe step-by-step how a normal user uses this idea (e.g., Step 1 open/notice -> Step 2 action -> Step 3 result).'
+            )
           : flow.phase === 'test'
             ? t('请提交「最想验证什么」，说明原型要验证的核心假设。', 'Share your Key Hypothesis to Test with the prototype.')
             : t('资料齐备！确认后将在右侧生成点子描述单（4-1）。', 'All inputs ready! Confirm to generate the Idea Concept Card (4-1).')
@@ -3949,7 +4010,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       box.append(secSt);
 
       // ③ Per-Step Storyboard Generator (default 9 steps, customizable 3-12, with regenerate/add/delete/edit)
-      const defaultFrames: Array<{ index: number; title: string; desc: string; dataUrl?: string; elapsedMs?: number }> = [
+      const defaultFrames: Array<{ index: number; title: string; desc: string; imagePrompt?: string; englishPrompt?: string; dataUrl?: string; elapsedMs?: number }> = [
         { index: 0, title: t('01 · 痛点场景', '01 · Pain Point'), desc: t('用户在日常情境中遇到核心痛点与不便', 'User encounters the core pain point in context') },
         { index: 1, title: t('02 · 触发契机', '02 · Trigger Moment'), desc: t('关键情境出现，用户意识到急需更高效的新方案', 'A trigger moment makes the user seek a better solution') },
         { index: 2, title: t('03 · 首次接触', '03 · First Discovery'), desc: t('用户发现并首次接触我们的新方案，入口一目了然', 'User discovers and opens our new solution') },
@@ -3972,6 +4033,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           index: i,
           title: (c.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frames[i]?.title || `${String(i + 1).padStart(2, '0')}`,
           desc: (c.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frames[i]?.desc || '',
+          imagePrompt: (c.querySelector('.sb-frame-prompt') as HTMLTextAreaElement)?.value.trim() || frames[i]?.imagePrompt || frames[i]?.englishPrompt || '',
         }));
       };
 
@@ -3992,6 +4054,25 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         void runStepAction(4, { action: 'regenerate_storyboard_frames', count }, [6]);
       };
       secGen.append(regenStoryBtn);
+
+      const translatePromptBtn = document.createElement('button');
+      translatePromptBtn.type = 'button';
+      translatePromptBtn.className = 'ghost';
+      translatePromptBtn.style.fontSize = '12px';
+      translatePromptBtn.disabled = busy;
+      translatePromptBtn.textContent = t('✨ 转化为生图提示词（保持角色连贯）', '✨ Translate to Coherent Image Prompts');
+      translatePromptBtn.onclick = () => {
+        void runStepAction(4, { action: 'translate_storyboard_prompts', frames: collectLiveFrames(), style: curStyle }, []);
+      };
+      secGen.append(translatePromptBtn);
+
+      const prevRefLbl = document.createElement('label');
+      prevRefLbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface)';
+      prevRefLbl.innerHTML = `<input type="checkbox" id="sb-prev-ref" ${storyboardUsePrevRef ? 'checked' : ''} /><span>${t('🔗 上一帧作连贯种子（Img2Img）', '🔗 Chain Prev Frame (Img2Img)')}</span>`;
+      prevRefLbl.querySelector('#sb-prev-ref')?.addEventListener('change', (e) => {
+        storyboardUsePrevRef = (e.target as HTMLInputElement).checked;
+      });
+      secGen.append(prevRefLbl);
 
       const genAllBtn = document.createElement('button');
       genAllBtn.type = 'button';
@@ -4043,6 +4124,13 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       box.append(secGen);
 
+      if (st.storyboardAnchor) {
+        const anchorBar = document.createElement('div');
+        anchorBar.style.cssText = 'margin-top:8px;padding:7px 10px;border-radius:8px;background:#f4f7fb;border:1px solid #d7e3f4;font-size:11.5px;color:#1e3a5f';
+        anchorBar.innerHTML = `<strong>${t('🎯 统一角色与场景锚点：', '🎯 Shared Character & Scene Anchor: ')}</strong>${escapeHtml(st.storyboardAnchor)}`;
+        box.append(anchorBar);
+      }
+
       if (storyboardGenProgress.total > 0) {
         const pct = Math.round((storyboardGenProgress.current / storyboardGenProgress.total) * 100);
         const progWrap = document.createElement('div');
@@ -4071,6 +4159,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           <div class="proto-ver-meta">
             <input type="text" class="sb-frame-title" value="${escapeHtml(frame.title)}" style="width:100%;font-weight:700;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;margin-bottom:4px" />
             <textarea class="sb-frame-desc" rows="2" style="width:100%;font-size:11px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;resize:vertical">${escapeHtml(frame.desc)}</textarea>
+            <details style="margin-top:4px" ${frame.imagePrompt ? 'open' : ''}>
+              <summary style="cursor:pointer;font-size:11px;color:var(--muted)">${t('🎯 生图提示词（英文 Prompt，可微调）', '🎯 Image Prompt (Editable)')}</summary>
+              <textarea class="sb-frame-prompt" rows="2" placeholder="${t('点击上方「✨ 转化为生图提示词」自动生成，或手动输入英文描述', 'Click Translate Prompts above or edit English prompt')}" style="width:100%;margin-top:3px;font-size:10.5px;font-family:ui-monospace,monospace;border:1px solid var(--border);border-radius:6px;padding:4px 6px;resize:vertical">${escapeHtml(frame.imagePrompt || frame.englishPrompt || '')}</textarea>
+            </details>
             ${frame.elapsedMs ? `<small style="display:block;margin-top:2px;color:var(--muted)">SD 1.5 + LCM · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
           </div>
         `;
@@ -4098,7 +4190,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         regenBtn.onclick = () => {
           const titleVal = (card.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frame.title;
           const descVal = (card.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frame.desc;
-          void triggerStep5StoryboardFrame(fIdx, frames.length, titleVal, descVal, '');
+          const promptVal = (card.querySelector('.sb-frame-prompt') as HTMLTextAreaElement)?.value.trim() || frame.imagePrompt || '';
+          void triggerStep5StoryboardFrame(fIdx, frames.length, titleVal, descVal, '', promptVal);
         };
         card.append(regenBtn);
         framesGrid.append(card);
@@ -4156,6 +4249,13 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       uploadLabel.append(fileInput);
       secGen.append(uploadLabel);
       box.append(secGen);
+
+      if (st.storyboardAnchor) {
+        const anchorBar = document.createElement('div');
+        anchorBar.style.cssText = 'margin-top:8px;padding:7px 10px;border-radius:8px;background:#f4f7fb;border:1px solid #d7e3f4;font-size:11.5px;color:#1e3a5f';
+        anchorBar.innerHTML = `<strong>${t('🎯 统一角色与场景锚点：', '🎯 Shared Character & Scene Anchor: ')}</strong>${escapeHtml(st.storyboardAnchor)}`;
+        box.append(anchorBar);
+      }
 
       // ④ Prototype Version Gallery
       if (gallery.length > 0) {
@@ -4423,7 +4523,8 @@ async function triggerStep5StoryboardFrame(
   totalFrames: number,
   frameTitle: string,
   frameDesc: string,
-  iterationNote = ''
+  iterationNote = '',
+  imagePrompt = ''
 ) {
   if (!workshop || busy) return;
   const st = workshop.steps[4];
@@ -4442,6 +4543,9 @@ async function triggerStep5StoryboardFrame(
           totalFrames,
           frameTitle,
           frameDesc,
+          imagePrompt,
+          storyAnchor: st.storyboardAnchor || '',
+          usePrevRef: storyboardUsePrevRef,
           style,
           iterationNote,
           imagePort,
@@ -4466,7 +4570,7 @@ async function triggerStep5StoryboardFrame(
 }
 
 async function triggerStep5StoryboardGenerateAll(
-  frames: Array<{ index: number; title: string; desc: string }>
+  frames: Array<{ index: number; title: string; desc: string; imagePrompt?: string }>
 ) {
   if (!workshop || busy) return;
   const wsId = workshop.id;
@@ -4479,16 +4583,33 @@ async function triggerStep5StoryboardGenerateAll(
   render();
   let successCount = 0;
   try {
-    for (let i = 0; i < frames.length; i++) {
+    // If prompts haven't been translated yet, auto-translate them first for coherent protagonist/setting
+    let liveFrames = frames;
+    if (!frames.some((f) => f.imagePrompt && f.imagePrompt.trim().length > 10)) {
+      storyboardGenStatus = t('✨ 正在先将故事步骤转化为统一连贯的生图提示词…', '✨ Translating story steps into coherent image prompts…');
+      render();
+      try {
+        const trRes = await api<{ workshop: Workshop }>(`/api/workshops/${wsId}/steps/4/action`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'translate_storyboard_prompts', frames, style, engine: currentEnginePayload() }),
+        });
+        workshop = trRes.workshop;
+        if (workshop.steps[4]?.storyboardFrames?.length) {
+          liveFrames = workshop.steps[4].storyboardFrames;
+        }
+      } catch {}
+    }
+    const anchor = workshop.steps[4]?.storyboardAnchor || '';
+    for (let i = 0; i < liveFrames.length; i++) {
       if (storyboardCancelRequested) {
-        showToast(t(`已停止生成（已完成 ${successCount}/${frames.length} 格）`, `Stopped (${successCount}/${frames.length} done)`), 'warn');
+        showToast(t(`已停止生成（已完成 ${successCount}/${liveFrames.length} 格）`, `Stopped (${successCount}/${liveFrames.length} done)`), 'warn');
         break;
       }
-      const f = frames[i];
-      storyboardGenProgress = { current: i + 1, total: frames.length };
+      const f = liveFrames[i];
+      storyboardGenProgress = { current: i + 1, total: liveFrames.length };
       storyboardGenStatus = t(
-        `🎞️ 正在逐格生成第 ${i + 1} / ${frames.length} 张分镜图…`,
-        `🎞️ Generating frame ${i + 1} / ${frames.length}…`
+        `🎞️ 正在逐格生成第 ${i + 1} / ${liveFrames.length} 张分镜图…`,
+        `🎞️ Generating frame ${i + 1} / ${liveFrames.length}…`
       );
       render();
       const res: { workshop: Workshop } = await api<{ workshop: Workshop }>(
@@ -4497,9 +4618,12 @@ async function triggerStep5StoryboardGenerateAll(
           method: 'POST',
           body: JSON.stringify({
             frameIndex: i,
-            totalFrames: frames.length,
+            totalFrames: liveFrames.length,
             frameTitle: f.title,
             frameDesc: f.desc,
+            imagePrompt: f.imagePrompt || '',
+            storyAnchor: anchor,
+            usePrevRef: storyboardUsePrevRef,
             style,
             iterationNote: '',
             imagePort,

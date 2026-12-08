@@ -106,6 +106,7 @@ class SD15LCMRuntime:
         self.device = detect_device()
         self.model_label = f"SD 1.5 + LCM ({self.config['model_id']})"
         self._pipe: Any = None
+        self._img2img_pipe: Any = None
         self._load_error: str | None = None
         self._load_lock = threading.Lock()
         self._infer_lock = threading.Lock()
@@ -228,8 +229,11 @@ class SD15LCMRuntime:
         steps: int = DEFAULT_STEPS,
         guidance_scale: float = DEFAULT_GUIDANCE_SCALE,
         seed: int | None = None,
+        init_image_base64: str | None = None,
+        strength: float = 0.72,
     ) -> dict[str, Any]:
         import torch
+        from PIL import Image
 
         pipe = self.ensure_loaded()
         w = _round_dim(width, DEFAULT_WIDTH)
@@ -248,14 +252,44 @@ class SD15LCMRuntime:
             except (TypeError, ValueError):
                 generator = None
 
-        call_kwargs: dict[str, Any] = {
-            "prompt": prompt,
-            "width": w,
-            "height": h,
-            "num_inference_steps": num_steps,
-            "guidance_scale": cfg,
-            "output_type": "pil",
-        }
+        init_img = None
+        use_img2img = False
+        eff_strength = max(0.35, min(0.92, float(strength or 0.72)))
+        if init_image_base64:
+            try:
+                raw_b64 = init_image_base64.split(",", 1)[-1].strip()
+                if raw_b64:
+                    init_img = Image.open(io.BytesIO(base64.b64decode(raw_b64))).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+                    if self._img2img_pipe is None:
+                        from diffusers import AutoPipelineForImage2Image
+                        self._img2img_pipe = AutoPipelineForImage2Image.from_pipe(pipe)
+                    use_img2img = self._img2img_pipe is not None
+            except Exception as exc:
+                print(f"[sd15-lcm] img2img init skipped (falling back to txt2img): {exc}", file=sys.stderr, flush=True)
+                use_img2img = False
+
+        if use_img2img and init_img is not None:
+            active_pipe = self._img2img_pipe
+            # Ensure img2img executes at least 4 actual denoising steps with LCM
+            eff_steps = max(num_steps, min(12, int(round(4.0 / eff_strength)) + 1))
+            call_kwargs: dict[str, Any] = {
+                "prompt": prompt,
+                "image": init_img,
+                "strength": eff_strength,
+                "num_inference_steps": eff_steps,
+                "guidance_scale": cfg,
+                "output_type": "pil",
+            }
+        else:
+            active_pipe = pipe
+            call_kwargs = {
+                "prompt": prompt,
+                "width": w,
+                "height": h,
+                "num_inference_steps": num_steps,
+                "guidance_scale": cfg,
+                "output_type": "pil",
+            }
         if generator is not None:
             call_kwargs["generator"] = generator
         if negative_prompt and self._supports_negative_prompt:
@@ -272,7 +306,7 @@ class SD15LCMRuntime:
             t0 = time.perf_counter()
             try:
                 with torch.inference_mode():
-                    result = pipe(**call_kwargs)
+                    result = active_pipe(**call_kwargs)
                 image = result.images[0]
                 if _is_all_black(image):
                     print(
@@ -280,9 +314,9 @@ class SD15LCMRuntime:
                         file=sys.stderr,
                         flush=True,
                     )
-                    pipe = pipe.to(dtype=torch.float32)
+                    active_pipe = active_pipe.to(dtype=torch.float32)
                     with torch.inference_mode():
-                        result = pipe(**call_kwargs)
+                        result = active_pipe(**call_kwargs)
                     image = result.images[0]
             finally:
                 if self.device == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
@@ -358,7 +392,7 @@ def make_handler(runtime: SD15LCMRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
                 return
 
-            if content_length <= 0 or content_length > 2 * 1024 * 1024:
+            if content_length <= 0 or content_length > 12 * 1024 * 1024:
                 self._send_json(400, {"ok": False, "error": "Request body missing or too large"})
                 return
 
@@ -384,6 +418,8 @@ def make_handler(runtime: SD15LCMRuntime) -> type[BaseHTTPRequestHandler]:
             steps = data.get("steps", DEFAULT_STEPS)
             guidance_scale = data.get("guidance_scale", DEFAULT_GUIDANCE_SCALE)
             seed = data.get("seed")
+            init_image_base64 = data.get("init_image_base64")
+            strength = data.get("strength", 0.72)
 
             try:
                 result = runtime.generate(
@@ -394,6 +430,8 @@ def make_handler(runtime: SD15LCMRuntime) -> type[BaseHTTPRequestHandler]:
                     steps=steps,
                     guidance_scale=guidance_scale,
                     seed=seed,
+                    init_image_base64=init_image_base64 if isinstance(init_image_base64, str) else None,
+                    strength=float(strength) if strength is not None else 0.72,
                 )
                 self._send_json(200, result)
             except Exception as exc:

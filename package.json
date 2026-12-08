@@ -11,7 +11,9 @@
     "start": "node server/index.mjs"
   },
   "dependencies": {
+    "fabric": "^7.4.0",
     "marked": "^16.4.0",
+    "mermaid": "^12.4.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

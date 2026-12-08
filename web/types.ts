@@ -24,6 +24,7 @@ export interface StoryboardFrame {
   index: number;
   title: string;
   desc: string;
+  imagePrompt?: string;
   dataUrl?: string;
   englishPrompt?: string;
   elapsedMs?: number;
@@ -112,6 +113,7 @@ export interface StepState {
   generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
   storyboardFrames?: StoryboardFrame[];
+  storyboardAnchor?: string;
   forma3dOptions?: Forma3dOption[];
   forma3dGallery?: FormaModel3D[];
   selectedForma3dId?: string;
