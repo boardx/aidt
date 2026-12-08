@@ -116,6 +116,7 @@ pub fn sync_step_handoff(ws: &mut Value, step_index: usize) {
         if s0_confirmed {
             let who = ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()).map(String::from);
             let scene = ws.pointer("/steps/0/fields/具体场景").and_then(|v| v.as_str()).map(String::from);
+            let prob = ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()).map(String::from);
             if let Some(fields) = ws.pointer_mut("/steps/2/fields").and_then(|v| v.as_object_mut()) {
                 if !fields.contains_key("目标用户") {
                     if let Some(w) = who {
@@ -125,6 +126,11 @@ pub fn sync_step_handoff(ws: &mut Value, step_index: usize) {
                 if !fields.contains_key("具体场景") {
                     if let Some(s) = scene {
                         fields.insert("具体场景".to_string(), json!(s));
+                    }
+                }
+                if !fields.contains_key("核心阻碍") {
+                    if let Some(p) = prob {
+                        fields.insert("核心阻碍".to_string(), json!(p));
                     }
                 }
             }
@@ -248,17 +254,23 @@ async fn understand_and_reply_with_llm(
         "required": ["fields", "reply"],
         "additionalProperties": false
     });
+    let is_en = existing.get("__lang").and_then(|v| v.as_str()) == Some("en");
+    let reply_lang_rule = if is_en {
+        "Respond in warm, concise, natural English (2-3 sentences)"
+    } else {
+        "以亲切专业的「现场引导师」口吻用 2–3 句自然中文回应学生"
+    };
     let prompt = format!(
         "当前环节：{step_name}。\n\
 已有收集字段：{existing}\n\
 本步所有目标字段：{}\n\
 学生刚刚说：「{value}」\n\n\
 请一次性完成两件事并以严格 JSON 返回：\n\
-1. `fields`：智能理解学生发言（支持口语化、多字段合并在一句话、同义表述如“具体的场景”“遇到的困难”等），把学生本轮明确给出的字段值精炼提取出来；未提及或只是提问的字段填 \"\"；不要把整句话原封不动塞进单个字段。\n\
-2. `reply`：以亲切专业的「现场引导师」口吻用 2–3 句自然中文回应学生——先简短肯定并复述你理解到的核心内容（若学生有提问则直接解答），再自然引导下一步缺失的字段或下一步动作。",
+1. `fields`：智能理解学生发言（支持口语化、英文或中文、多字段合并在一句话、以及同义语义归纳——例如从“洞察/痛点/缺乏/希望/目标/想达成/反馈/建议”中自动提炼出对应的`核心需求`、`核心阻碍`、`期望结果`、`原型用途`、`展示图说明`、`测试目标`、`现场反馈`、`本轮改进`等，不要因为学生没写字面字段名就留空！若学生请求“帮我提炼/整理/确认”，请结合已有字段与发言把缺失字段提炼完整；纯提问或完全无关的字段填 \"\"）。\n\
+2. `reply`：{reply_lang_rule}——先简短肯定并复述你理解到的核心内容，再仅围绕「本步目标字段」引导下一步动作；严禁提前提及或要求填写其他步骤的字段。",
         all_keys.join("、")
     );
-    let sys_prompt = if existing.get("__lang").and_then(|v| v.as_str()) == Some("en") {
+    let sys_prompt = if is_en {
         system_prompt_for_lang("en")
     } else {
         AIDT_SYSTEM.to_string()
@@ -361,11 +373,30 @@ pub async fn generate_step2_guide(
             "followup_questions": { "type": "array", "items": { "type": "string" } }
         }
     });
-    let prompt = format!(
-        "请为设计思维共情访谈拟定两栏访谈提纲：\n- 本轮命题：{topic}\n- 访谈对象：{interviewee}\n- 想了解什么：{goal}\n{}要求：main_questions 给出 3 条开放式主要问题，followup_questions 给出 3 条深入追问的扩展问题，均不带编号前缀。",
-        if student_q.is_empty() { String::new() } else { format!("- 学生拟题（请保留并融入主要问题第一条）：{student_q}\n") }
-    );
-    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.35, 600).await {
+    let is_en = {
+        let sample = format!("{topic} {interviewee} {goal}");
+        let ascii_letters = sample.chars().filter(|c| c.is_ascii_alphabetic()).count();
+        let cjk = sample.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count();
+        ascii_letters >= 12 && ascii_letters > cjk * 2
+    };
+    let (sys, prompt) = if is_en {
+        (
+            system_prompt_for_lang("en"),
+            format!(
+                "Draft a 2-column Design Thinking empathy interview guide in English:\n- Topic: {topic}\n- Interviewee: {interviewee}\n- Goal: {goal}\n{}Requirements: `main_questions` must have 3 open-ended core questions, `followup_questions` must have 3 deeper probing follow-ups, no numbering prefixes.",
+                if student_q.is_empty() { String::new() } else { format!("- Student question (incorporate first): {student_q}\n") }
+            ),
+        )
+    } else {
+        (
+            AIDT_SYSTEM.to_string(),
+            format!(
+                "请为设计思维共情访谈拟定两栏访谈提纲：\n- 本轮命题：{topic}\n- 访谈对象：{interviewee}\n- 想了解什么：{goal}\n{}要求：main_questions 给出 3 条开放式主要问题，followup_questions 给出 3 条深入追问的扩展问题，均不带编号前缀。",
+                if student_q.is_empty() { String::new() } else { format!("- 学生拟题（请保留并融入主要问题第一条）：{student_q}\n") }
+            ),
+        )
+    };
+    if let Ok(res) = ollama::generate_json(model, port, &sys, &prompt, schema, 0.35, 600).await {
         let mut main: Vec<String> = res
             .get("main_questions")
             .and_then(|v| v.as_array())
@@ -495,11 +526,24 @@ pub async fn generate_hmw_rewrites(fields: &Value, original: &str, model: &str, 
     let scene = fields.get("具体场景").and_then(|v| v.as_str()).unwrap_or("关键场景");
     let barrier = fields.get("核心阻碍").and_then(|v| v.as_str()).unwrap_or("核心阻碍");
     let result = fields.get("期望结果").and_then(|v| v.as_str()).unwrap_or("期望结果");
-    let fallback = vec![
-        format!("我们如何帮助{who}在{scene}中克服{barrier}，从而{result}？"),
-        format!("在{scene}中，我们如何让{who}更容易{result}？"),
-        format!("面对{barrier}，我们如何支持{who}在{scene}中{result}？"),
-    ];
+    let is_en = {
+        let ascii = original.chars().filter(|c| c.is_ascii_alphabetic()).count();
+        let cjk = original.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count();
+        ascii >= 8 && ascii > cjk * 2
+    };
+    let fallback = if is_en {
+        vec![
+            format!("How might we help {who} overcome {barrier} in {scene} so they can {result}?"),
+            format!("How might we make it effortless for {who} to {result} during {scene}?"),
+            format!("How might we remove {barrier} for {who} without adding friction?"),
+        ]
+    } else {
+        vec![
+            format!("我们如何帮助{who}在{scene}中克服{barrier}，从而{result}？"),
+            format!("在{scene}中，我们如何让{who}更容易{result}？"),
+            format!("面对{barrier}，我们如何支持{who}在{scene}中{result}？"),
+        ]
+    };
     if model.trim().is_empty() {
         return (fallback, false);
     }
@@ -509,10 +553,22 @@ pub async fn generate_hmw_rewrites(fields: &Value, original: &str, model: &str, 
         "additionalProperties": false,
         "properties": { "rewrites": { "type": "array", "items": { "type": "string" } } }
     });
-    let prompt = format!(
-        "学生提交了 HMW 原稿：「{original}」\n要素：用户={who}；场景={scene}；阻碍={barrier}；期望={result}。\n请提供 3 个开放式 HMW 改写版本（以问号结尾）。"
-    );
-    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.4, 400).await {
+    let (sys, prompt) = if is_en {
+        (
+            system_prompt_for_lang("en"),
+            format!(
+                "The student submitted this HMW draft: \"{original}\"\nContext: User={who}; Scene={scene}; Barrier={barrier}; Desired outcome={result}.\nProvide 3 open-ended English \"How might we...\" rewrites ending with a question mark."
+            ),
+        )
+    } else {
+        (
+            AIDT_SYSTEM.to_string(),
+            format!(
+                "学生提交了 HMW 原稿：「{original}」\n要素：用户={who}；场景={scene}；阻碍={barrier}；期望={result}。\n请提供 3 个开放式 HMW 改写版本（以问号结尾）。"
+            ),
+        )
+    };
+    if let Ok(res) = ollama::generate_json(model, port, &sys, &prompt, schema, 0.4, 400).await {
         let list: Vec<String> = res
             .get("rewrites")
             .and_then(|v| v.as_array())
@@ -691,7 +747,8 @@ pub async fn process_step_message(
         };
         let mut reply = fallback_reply.clone();
         let mut ai = false;
-        if !model.trim().is_empty() {
+        // When transitioning to 'ready' (after 'test'), return the crisp confirmation prompt directly
+        if phase != "test" && !model.trim().is_empty() {
             let prompt = format!(
                 "当前环节：第 04 步 创意发散（阶段：{field}）。\n学生刚刚提交：「{detail}」\n系统状态提示：{fallback_reply}\n请用 2 句亲切、敏锐的中文回应并点评这个点子的亮点，同时自然衔接下一步操作。"
             );
@@ -789,11 +846,16 @@ pub async fn process_step_message(
                     .or_else(|| value.strip_prefix("HMW原稿："))
                     .or_else(|| value.strip_prefix("HMW原稿:"))
                     .map(str::trim);
+                let lower_v = value.to_lowercase();
                 let looks_like_natural_hmw = !matches!(value, "确认" | "生成" | "确认生成产物")
                     && (value.contains("如何")
                         || value.contains("怎样")
                         || value.contains("怎么")
-                        || value.to_lowercase().contains("hmw"));
+                        || lower_v.contains("hmw")
+                        || lower_v.contains("how might we")
+                        || lower_v.contains("how can we")
+                        || lower_v.contains("how could we")
+                        || lower_v.contains("how do we"));
                 let hmw_candidate = explicit_hmw.or(if looks_like_natural_hmw { Some(value) } else { None });
                 if let Some(orig) = hmw_candidate.filter(|s| !s.is_empty()) {
                     let fields = ws.pointer("/steps/2/fields").cloned().unwrap_or_else(|| json!({}));
@@ -817,7 +879,17 @@ pub async fn process_step_message(
             let ready = ws.pointer("/steps/5/ready").and_then(|v| v.as_bool()).unwrap_or(false);
             if has_goal && !ready {
                 // If user already starts sharing feedback/improvements directly, smoothly auto-ready Step 06 instead of dead-ending!
-                if value.contains("反馈") || value.contains("改进") || value.contains("觉得") || value.contains("测试者") || value.contains("用户说") {
+                let lv = value.to_lowercase();
+                if value.contains("反馈")
+                    || value.contains("改进")
+                    || value.contains("觉得")
+                    || value.contains("测试者")
+                    || value.contains("用户说")
+                    || lv.contains("feedback")
+                    || lv.contains("improv")
+                    || lv.contains("iteration")
+                    || lv.contains("user")
+                {
                     ws["steps"][5]["ready"] = json!(true);
                 }
             }

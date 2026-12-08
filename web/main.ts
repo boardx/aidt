@@ -663,12 +663,18 @@ function stageCanConfirm(idx: number, st: StepState): boolean {
     return Boolean(st.personaChosen && st.hmwChoice && STEP_META[2].required.every((k) => st.fields[k]));
   }
   if (idx === 4) {
-    return Boolean(
-      st.canConfirm &&
-        st.prototypeImage !== null &&
-        st.prototypeImage !== undefined &&
-        (st.prototypeImage !== 2 || st.storyApproved || st.customPrototypeImage)
+    const hasFields = Boolean(st.fields['原型用途'] && st.fields['展示图说明']);
+    const hasVisual = Boolean(
+      (st.forma3dGallery && st.forma3dGallery.length > 0) ||
+        (st.prototypeGallery && st.prototypeGallery.length > 0) ||
+        (st.storyboardFrames && st.storyboardFrames.length > 0) ||
+        st.customPrototypeImage ||
+        (st.boardPhotos && st.boardPhotos.length > 0) ||
+        (st.prototypeImage !== null &&
+          st.prototypeImage !== undefined &&
+          (st.prototypeImage !== 2 || st.storyApproved))
     );
+    return Boolean((st.canConfirm || hasFields) && hasVisual);
   }
   if (idx === 5) return Boolean(st.ready && st.canConfirm);
   return Boolean(st.ready || st.canConfirm);
@@ -899,6 +905,19 @@ function launchStepActivityTimer(stepIdx: number, customSeconds?: number, autoTr
 function maybeAutoTriggerTimerFromReply(stepIdx: number, reply: string) {
   if (stepIdx < 0 || stepIdx > 5) return;
   if (document.getElementById('activity-timer-overlay')) return;
+  // Never hijack the screen with a blocking timer modal in text-only chat or after the step already has artifacts/photos/candidates
+  if (!voiceController.isActive()) return;
+  const st = workshop?.steps[stepIdx];
+  if (
+    !st ||
+    st.confirmed ||
+    st.ready ||
+    (stepIdx === 0 && (st.candidates?.length || 0) > 0) ||
+    (st.boardPhotos?.length || 0) > 0 ||
+    (st.activityLogs?.length || 0) > 0
+  ) {
+    return;
+  }
   const detected = detectTimerRequestFromText(reply);
   if (!detected) return;
   showToast(
@@ -1078,6 +1097,27 @@ async function go(target: number) {
     render();
     return;
   }
+  if (target === -2) {
+    // Always refresh Team Lobby list so 7/7 completion, reportConfirmed, and filters are 100% live
+    if (workshop) {
+      const idxInList = workshops.findIndex((w) => w.id === workshop!.id);
+      if (idxInList !== -1) {
+        workshops[idxInList] = {
+          ...workshops[idxInList],
+          title: workshop.title,
+          teamName: workshop.teamName,
+          members: workshop.members,
+          confirmedCount: workshop.steps.filter((s) => s.confirmed).length,
+          reportConfirmed: Boolean(workshop.report?.confirmed),
+          updatedAt: workshop.updatedAt || new Date().toISOString(),
+        };
+      }
+    }
+    try {
+      const listRes = await api<{ workshops: WorkshopSummary[] }>('/api/workshops');
+      if (Array.isArray(listRes.workshops)) workshops = listRes.workshops;
+    } catch {}
+  }
   if (target >= 0 && target <= 5 && workshop) {
     try {
       const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${target}/enter`, {
@@ -1122,6 +1162,7 @@ async function go(target: number) {
 
 // --- Topbar & Engine Drawer ---
 function renderTopbar() {
+  document.body.dataset.aidtBusy = busy ? '1' : '0';
   const dotState = busy ? 'busy' : engineStatus.ok ? 'ok' : 'off';
   const activeModelName = workshop?.engine.model || engineStatus.activeModel;
   const engineLabel = busy
@@ -2805,6 +2846,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       box.innerHTML = `<p><strong>${t(`候选命题 ${i + 1}：`, `Candidate Proposition ${i + 1}: `)}</strong>${escapeHtml(topic)}</p>`;
       const btn = document.createElement('button');
       btn.className = 'primary';
+      btn.dataset.pickCandidate = String(i);
       btn.textContent = t(`选用命题 ${i + 1}`, `Choose Option ${i + 1}`);
       btn.disabled = busy;
       btn.onclick = async () => {
@@ -2880,6 +2922,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         <p style="white-space:pre-line"><strong>${t('扩展问题', 'Follow-up Questions')}</strong>\n${escapeHtml(numberQuestions(st.guideDraft['扩展问题']))}</p>
       `;
       const btn = document.createElement('button');
+      btn.dataset.confirmGuide = '1';
       btn.className = 'primary';
       btn.textContent = t('✓ 确认访谈提纲（输出 2-1）并进入录音访谈 →', '✓ Confirm Guide (Card 2-1) & Start Interview →');
       btn.disabled = busy;
@@ -3309,9 +3352,13 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         { key: '核心需求', label: t('核心需求', 'Core Needs') },
         { key: '场景与阻碍', label: t('场景与阻碍', 'Context & Obstacles') },
       ];
+      const rawPersonaName = String(st.fields['画像名称'] || '').trim();
+      const shortPersonaName = rawPersonaName.length > 16 ? `${rawPersonaName.slice(0, 15)}…` : rawPersonaName;
       for (const opt of focusOptions) {
         const b = document.createElement('button');
-        b.textContent = `${st.fields['画像名称']} · ${opt.label}`;
+        b.dataset.personaFocus = opt.key;
+        b.title = `${rawPersonaName} · ${opt.label}`;
+        b.textContent = `${shortPersonaName} · ${opt.label}`;
         b.disabled = busy;
         b.onclick = () => runStepAction(2, { action: 'choose_persona_focus', focus: opt.key }, [3]);
         act.append(b);
@@ -3333,6 +3380,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
           row.innerHTML = `<p style="margin:0 0 6px">${escapeHtml(text)}</p>`;
           const b = document.createElement('button');
+          b.dataset.pickHmw = String(i);
           b.className = st.hmwChoice === text ? 'primary' : '';
           b.textContent = i === 0 ? t('保留学生原稿', 'Keep Original Draft') : t(`选用改写 ${i}`, `Use Rewrite ${i}`);
           b.onclick = () => runStepAction(2, { action: 'choose_hmw', text }, [4]);
@@ -3437,6 +3485,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0';
         row.innerHTML = `<span>${i + 1}. ${escapeHtml(text)}</span>`;
         const b = document.createElement('button');
+        b.dataset.pickSeed = String(i);
         b.textContent = t('选为改造起点', 'Pick as Seed');
         b.disabled = busy;
         b.onclick = () => runStepAction(3, { action: 'ideas_seed', seed: text }, []);
@@ -3470,6 +3519,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         });
         box.append(listDiv);
         const toVote = document.createElement('button');
+        toVote.dataset.toVote = '1';
         toVote.className = 'primary';
         toVote.textContent = t('完成改造，进入小组投票 →', 'Done Evolving → Team Vote');
         toVote.onclick = () => runStepAction(3, { action: 'ideas_phase', phase: 'vote' }, []);
@@ -3491,6 +3541,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         const act = document.createElement('div');
         act.className = 'actions';
         const voteBtn = document.createElement('button');
+        voteBtn.dataset.votePlus = String(i);
         voteBtn.textContent = t('+1 票', '+1 Vote');
         voteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: 1 }, []);
         act.append(voteBtn);
@@ -3500,6 +3551,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           undoVoteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: -1 }, []);
           act.append(undoVoteBtn);
           const pickBtn = document.createElement('button');
+          pickBtn.dataset.pickWinner = String(i);
           pickBtn.className = 'primary';
           pickBtn.textContent = t(`选定方案 ${i + 1}`, `Select Concept ${i + 1}`);
           pickBtn.onclick = () => runStepAction(3, { action: 'ideas_select_winner', text }, []);
@@ -3677,6 +3729,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       });
       const gen3dBtn = document.createElement('button');
       gen3dBtn.type = 'button';
+      gen3dBtn.dataset.formaGenerate = '1';
       gen3dBtn.className = 'accent';
       gen3dBtn.disabled = busy || Boolean(isLoadingOpts);
       gen3dBtn.textContent = activeOpt
@@ -3694,6 +3747,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         sec3d.append(galLabel);
 
         const grid3d = document.createElement('div');
+        grid3d.dataset.formaGallery = '1';
         grid3d.className = 'proto-gallery-grid';
         formaGallery.forEach((ver) => {
           const isSelected = st.selectedForma3dId === ver.id || (!st.selectedForma3dId && ver.version === formaGallery.length);
