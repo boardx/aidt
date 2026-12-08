@@ -3,7 +3,6 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -23,7 +22,7 @@ fn loopback_client(timeout_secs: u64) -> Client {
         .unwrap_or_else(|_| Client::new())
 }
 
-pub fn find_kokoro_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+pub fn find_qwen_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Ok(env_dir) = std::env::var("AIDT_SPEECH_RUNTIME") {
         if !env_dir.trim().is_empty() {
@@ -37,8 +36,8 @@ pub fn find_kokoro_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     dirs.push(PathBuf::from("/Applications/FutureLab.app/Contents/Resources/speech-output"));
 
     for d in dirs {
-        let bin = d.join("futurelab-kokoro");
-        if bin.is_file() {
+        let bin = d.join(if cfg!(windows) { "speech.exe" } else { "speech" });
+        if bin.is_file() && d.join("model.gguf").is_file() {
             return Some((d, bin));
         }
     }
@@ -256,7 +255,7 @@ pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<
 
 pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
     let stt_ready = find_sensevoice_runtime(root_dir).is_some();
-    let kokoro_ready = find_kokoro_runtime(root_dir).is_some();
+    let qwen_ready = find_qwen_runtime(root_dir).is_some();
 
     let client = loopback_client(3);
     if let Ok(res) = client.get(format!("http://127.0.0.1:{port}/health")).send().await {
@@ -273,7 +272,7 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
                     "model": model,
                     "duplex": true,
                     "sttReady": stt_ready,
-                    "kokoroReady": kokoro_ready,
+                    "qwenReady": qwen_ready,
                     "message": format!("全双工语音就绪 · {model}")
                 });
             }
@@ -288,7 +287,7 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
             "model": "SenseVoice-Small INT8 (内置中英离线实时语音)",
             "duplex": true,
             "sttReady": true,
-            "kokoroReady": kokoro_ready,
+            "qwenReady": qwen_ready,
             "message": "内置中英离线实时语音已就绪 · SenseVoice-Small INT8"
         });
     }
@@ -299,14 +298,14 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
     let has_native_tts = Path::new("/usr/bin/say").is_file();
     json!({
         "ok": false,
-        "mode": if kokoro_ready { "kokoro-v1.1-zh" } else if has_native_tts { "fallback-local-speech" } else { "browser-speech" },
+        "mode": if qwen_ready { "qwen3-tts-q5-k" } else if has_native_tts { "fallback-local-speech" } else { "browser-speech" },
         "port": port,
-        "model": if kokoro_ready { "Kokoro v1.1-zh (开源神经中文语音 · 音色 zf_001)" } else { MODEL_LABEL },
+        "model": if qwen_ready { "Qwen3-TTS Q5_K (开源神经中文语音 · 音色 Dylan / Vivian)" } else { MODEL_LABEL },
         "duplex": false,
         "sttReady": stt_ready,
-        "kokoroReady": kokoro_ready,
-        "message": if kokoro_ready {
-            format!("开源神经语音 Kokoro v1.1-zh 已就绪（MiniCPM-o 4.5 全双工端口 {port} 未启动）")
+        "qwenReady": qwen_ready,
+        "message": if qwen_ready {
+            format!("开源神经语音 Qwen3-TTS Q5_K 已就绪（MiniCPM-o 4.5 全双工端口 {port} 未启动）")
         } else {
             format!("未检测到 127.0.0.1:{port} 的 MiniCPM-o 4.5 (4-bit) 服务，当前使用本机语音兜底模式")
         }
@@ -382,7 +381,7 @@ pub async fn start_minicpm_voice(root_dir: &Path, port: u16) -> Result<Value, St
         }
     }
     Err(format!(
-        "未能在端口 {port} 连接到 MiniCPM-o 4.5 (4-bit) 服务。请先在「模型管理」下载模型并按 voice/README.md 安装依赖，期间可继续使用 Kokoro 开源神经语音。"
+        "未能在端口 {port} 连接到 MiniCPM-o 4.5 (4-bit) 服务。请先在「模型管理」下载模型并按 voice/README.md 安装依赖，期间可继续使用 Qwen 开源神经语音。"
     ))
 }
 
@@ -422,7 +421,7 @@ fn is_predominantly_english(text: &str) -> bool {
     ascii_alpha > 12 && ascii_alpha > cjk * 3
 }
 
-pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Result<String, String> {
+pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Result<String, String> {
     let no_urls: String = text
         .split_whitespace()
         .filter(|tok| !tok.starts_with("http://") && !tok.starts_with("https://"))
@@ -469,124 +468,23 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speed: f32) -> Resul
         return Err("朗读文本为空".to_string());
     }
 
-    let effective_speed = if speed <= 0.0 { 0.96 } else { speed };
-    let clamped_speed = effective_speed.clamp(0.75, 1.35);
-    let speed_str = format!("{:.2}", clamped_speed);
-    let cache_key = format!("{speed_str}|{clean}");
+    let key = format!("{speaker}|{clean}");
     let cache = TTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(hit) = guard.get(&cache_key) {
-            return Ok(hit.clone());
-        }
+    if let Some(hit) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) { return Ok(hit); }
+    let (dir, bin) = find_qwen_runtime(root_dir).ok_or("缺少 Qwen Q5_K 播报运行时")?;
+    let wav = std::env::temp_dir().join(format!("aidt-{}.wav", Uuid::new_v4()));
+    let language = if is_predominantly_english(&clean) { "en" } else { "zh" };
+    let result = Command::new(bin).arg("tts").arg(dir.join("model.gguf"))
+        .args(["--voice", speaker, "--language", language, "--seed", "42", "-o"]).arg(&wav)
+        .args(["--", &clean]).status().map_err(|e| e.to_string()).and_then(|status| {
+            if !status.success() { return Err("Qwen 播报生成失败".into()); }
+            fs::read(&wav).map_err(|e| e.to_string())
+        });
+    let _ = fs::remove_file(wav);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(result?);
+    if let Ok(mut g) = cache.lock() {
+        if g.len() >= 64 { g.clear(); }
+        g.insert(key, encoded.clone());
     }
-
-    let tmp_wav = std::env::temp_dir().join(format!("aidt-tts-{}.wav", Uuid::new_v4().simple()));
-    let english_mode = is_predominantly_english(&clean);
-
-    // Use Kokoro neural Chinese TTS for Chinese/mixed text; route pure English to native English voice for natural prosody & 50x faster speed!
-    if !english_mode {
-        if let Some((dir, bin)) = find_kokoro_runtime(root_dir) {
-            if let Ok(mut child) = Command::new(&bin)
-                .arg(&tmp_wav)
-                .arg(&speed_str)
-                .current_dir(&dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(clean.as_bytes());
-                }
-                if let Ok(status) = child.wait() {
-                    if status.success() {
-                        if let Ok(bytes) = fs::read(&tmp_wav) {
-                            let _ = fs::remove_file(&tmp_wav);
-                            if bytes.len() > 44 {
-                                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-                                if let Ok(mut guard) = cache.lock() {
-                                    if guard.len() >= 64 {
-                                        guard.clear();
-                                    }
-                                    guard.insert(cache_key, encoded.clone());
-                                }
-                                return Ok(encoded);
-                            }
-                        }
-                    }
-                }
-            }
-            let _ = fs::remove_file(&tmp_wav);
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let safe_wav = tmp_wav.to_string_lossy().replace('\'', "''");
-        let safe_text = clean.replace('\'', "''");
-        let culture = if english_mode { "en-US" } else { "zh-CN" };
-        let ps_script = format!(
-            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $v = $s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{culture}*' }} | Select-Object -First 1; if ($v) {{ $s.SelectVoice($v.VoiceInfo.Name) }}; $s.Rate = 1; $s.SetOutputToWaveFile('{safe_wav}'); $s.Speak('{safe_text}'); $s.Dispose()"
-        );
-        let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &ps_script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("本机语音合成失败：{e}"))?;
-
-        if !status.success() {
-            let _ = fs::remove_file(&tmp_wav);
-            return Err("本机语音合成返回错误".to_string());
-        }
-        let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&tmp_wav);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        if let Ok(mut guard) = cache.lock() {
-            if guard.len() >= 64 {
-                guard.clear();
-            }
-            guard.insert(cache_key, encoded.clone());
-        }
-        Ok(encoded)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        // Fallback to macOS /usr/bin/say (Samantha for natural English, Tingting for Chinese)
-        if !Path::new("/usr/bin/say").is_file() {
-            return Err("缺少 Kokoro 语音运行时与本机 say 语音合成".to_string());
-        }
-        let voice_name = if english_mode { "Samantha" } else { "Tingting" };
-        let rate_wpm = (185.0 * clamped_speed).round() as i32;
-        let status = Command::new("/usr/bin/say")
-            .args(["-v", voice_name, "-r", &rate_wpm.to_string(), "-o"])
-            .arg(&tmp_wav)
-            .args(["--data-format=LEI16@22050", &clean])
-            .status()
-            .or_else(|_| {
-                Command::new("/usr/bin/say")
-                    .arg("-o")
-                    .arg(&tmp_wav)
-                    .args(["--data-format=LEI16@22050", &clean])
-                    .status()
-            })
-            .map_err(|e| format!("本机语音合成失败：{e}"))?;
-
-        if !status.success() {
-            let _ = fs::remove_file(&tmp_wav);
-            return Err("本机语音合成返回错误".to_string());
-        }
-        let bytes = fs::read(&tmp_wav).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&tmp_wav);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        if let Ok(mut guard) = cache.lock() {
-            if guard.len() >= 64 {
-                guard.clear();
-            }
-            guard.insert(cache_key, encoded.clone());
-        }
-        Ok(encoded)
-    }
+    Ok(encoded)
 }

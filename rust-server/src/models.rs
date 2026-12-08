@@ -145,15 +145,15 @@ pub const CATALOG: &[CatalogItem] = &[
         recommended: true,
     },
     CatalogItem {
-        id: "kokoro-v1.1-zh",
-        name: "Kokoro v1.1-zh (开源神经中文语音)",
+        id: "qwen3-tts-q5-k",
+        name: "Qwen3-TTS Q5_K (开源神经中文语音)",
         category: "voice",
         category_label: "开源神经语音播报",
         provider: "bundled",
         ollama_model: "",
-        repo: "hexgrad/Kokoro-82M-v1.1-zh",
-        local_subdir: "kokoro-v1.1-zh",
-        description: "已随 AIDT.app 内置的高品质开源神经中文语音（音色 zf_001 · Apache 2.0）",
+        repo: "sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF",
+        local_subdir: "qwen3-tts-q5-k",
+        description: "已随 AIDT.app 内置的高品质开源神经中文语音（音色 Dylan / Vivian · Apache 2.0）",
         size_label: "约 200 MB",
         estimated_bytes: 209_715_200,
         recommended: true,
@@ -415,7 +415,7 @@ impl ModelManager {
             .into_iter()
             .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
-        let kokoro_bundled = voice::find_kokoro_runtime(root_dir).is_some();
+        let qwen_bundled = voice::find_qwen_runtime(root_dir).is_some();
         let sensevoice_bundled = voice::find_sensevoice_runtime(root_dir).is_some();
         let forma_bundled = crate::forma::find_forma_binary(root_dir).is_some();
         let hw = detect_hardware_recommendation();
@@ -471,7 +471,7 @@ impl ModelManager {
                             downloaded = total;
                             local_path = "内置 Forma 0.4.4 + Sand3D 模板库".to_string();
                         }
-                    } else if is_windows && !kokoro_bundled {
+                    } else if is_windows && !qwen_bundled {
                         installed = true;
                         status = "completed".to_string();
                         downloaded = total;
@@ -480,11 +480,11 @@ impl ModelManager {
                         display_size = "系统内置";
                         local_path = "Windows 系统原生语音 + 内置微课离线音频".to_string();
                     } else {
-                        installed = kokoro_bundled;
+                        installed = qwen_bundled;
                         if installed {
                             status = "completed".to_string();
                             downloaded = total;
-                            local_path = "内置 Kokoro v1.1-zh 运行时".to_string();
+                            local_path = "内置 Qwen3-TTS Q5_K 运行时".to_string();
                         }
                     }
                 } else {

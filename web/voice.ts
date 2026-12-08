@@ -1,5 +1,9 @@
 import { getSpeechLocale, t } from './i18n';
 
+export function narratorVoice() {
+  return localStorage.getItem('aidt_narrator') === 'vivian' ? 'vivian' : 'dylan';
+}
+
 export interface VoiceStatus {
   ok: boolean;
   mode: string;
@@ -7,7 +11,7 @@ export interface VoiceStatus {
   model: string;
   duplex: boolean;
   sttReady?: boolean;
-  kokoroReady?: boolean;
+  qwenReady?: boolean;
   message: string;
 }
 
@@ -121,7 +125,7 @@ export class FacilitatorVoiceController {
     }
   }
 
-  async playAudioUrl(url: string) {
+  async playAudioUrl(url: string, speed = 1) {
     this.stopSpeaking();
     if (!url) return;
     this.speaking = true;
@@ -129,6 +133,7 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('speaking');
     return new Promise<void>((resolve) => {
       const audio = new Audio(url);
+      audio.playbackRate = speed;
       this.currentAudio = audio;
       audio.onended = () => {
         this.speaking = false;
@@ -144,7 +149,9 @@ export class FacilitatorVoiceController {
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
-      audio.play().catch(() => {
+      audio.play().catch((error) => {
+        if (this.currentAudio !== audio) { resolve(); return; }
+        this.callbacks.onError(error.name === "NotAllowedError" ? t("浏览器已暂停自动播放，请点击「重播本步引导」。", "Click Replay Intro to enable audio.") : t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
         this.speaking = false;
         this.currentAudio = null;
         this.syncNativeMute();
@@ -154,7 +161,7 @@ export class FacilitatorVoiceController {
     });
   }
 
-  async playAudioBase64(base64: string, mimeType = 'audio/wav') {
+  async playAudioBase64(base64: string, mimeType = 'audio/wav', speed = 1) {
     this.stopSpeaking();
     if (!base64) return;
     this.speaking = true;
@@ -162,6 +169,7 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('speaking');
     return new Promise<void>((resolve) => {
       const audio = new Audio(`data:${mimeType};base64,${base64}`);
+      audio.playbackRate = speed;
       this.currentAudio = audio;
       audio.onended = () => {
         this.speaking = false;
@@ -177,7 +185,9 @@ export class FacilitatorVoiceController {
         this.callbacks.onState(this.active ? 'listening' : 'idle');
         resolve();
       };
-      audio.play().catch(() => {
+      audio.play().catch((error) => {
+        if (this.currentAudio !== audio) { resolve(); return; }
+        this.callbacks.onError(error.name === "NotAllowedError" ? t("浏览器已暂停自动播放，请点击「重播本步引导」。", "Click Replay Intro to enable audio.") : t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
         this.speaking = false;
         this.currentAudio = null;
         this.syncNativeMute();
@@ -187,7 +197,7 @@ export class FacilitatorVoiceController {
     });
   }
 
-  async speakText(text: string, speed = 0.92) {
+  async speakText(text: string, speed = 1) {
     const clean = text.replace(/[#*`>_~✓•📌🎙📷✨⚠⏱]/g, '').trim();
     if (!clean) return;
     this.stopSpeaking();
@@ -201,7 +211,7 @@ export class FacilitatorVoiceController {
       const res = await fetch('/api/voice/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean, speed }),
+        body: JSON.stringify({ text: clean, voice: narratorVoice() }),
         signal: ctrl.signal,
       });
       if (ctrl.signal.aborted) return;
@@ -209,33 +219,14 @@ export class FacilitatorVoiceController {
       if (res.ok) {
         const data = await res.json();
         if (data?.audioBase64) {
-          await this.playAudioBase64(data.audioBase64, data.mimeType || 'audio/wav');
+          await this.playAudioBase64(data.audioBase64, data.mimeType || 'audio/wav', speed);
           return;
         }
       }
-    } catch {
-      // fall through to browser speechSynthesis
-    }
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      return new Promise<void>((resolve) => {
-        const utter = new SpeechSynthesisUtterance(clean);
-        utter.lang = getSpeechLocale();
-        utter.rate = 1.02;
-        utter.onend = () => {
-          this.speaking = false;
-          this.syncNativeMute();
-          this.callbacks.onState(this.active ? 'listening' : 'idle');
-          resolve();
-        };
-        utter.onerror = () => {
-          this.speaking = false;
-          this.syncNativeMute();
-          this.callbacks.onState(this.active ? 'listening' : 'idle');
-          resolve();
-        };
-        window.speechSynthesis.speak(utter);
-      });
+      throw new Error('Qwen Q5_K 播报生成失败，请检查本地语音运行时');
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      this.callbacks.onError(String(error));
     }
     this.speaking = false;
     this.syncNativeMute();

@@ -9,3 +9,4 @@ rust-server/target/
 third_party/
 ollama-runtime/
 stt-runtime/
+/speech-output/

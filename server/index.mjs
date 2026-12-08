@@ -169,7 +169,7 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const text = String(body.text || '').trim();
     if (!text) return sendJson(res, 400, { error: '缺少朗读文本' });
-    const audioBase64 = await synthesizeLocalSpeechMac(text);
+    const audioBase64 = await synthesizeLocalSpeechMac(text, body.voice);
     return sendJson(res, 200, { audioBase64, mimeType: 'audio/wav' });
   }
 

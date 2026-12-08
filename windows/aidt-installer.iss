@@ -1,5 +1,5 @@
 #define MyAppName "AIDT 七步工作坊"
-#define MyAppVersion "2.2.7"
+#define MyAppVersion "2.2.8"
 #define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
 #define MyAppExeName "AIDT.vbs"
 
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\AIDT
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\output\aidt-windows
-OutputBaseFilename=AIDT-Setup-2.2.7-x64
+OutputBaseFilename=AIDT-Setup-2.2.8-x64
 SetupIconFile=..\public\assets\logo-icon.ico
 UninstallDisplayIcon={app}\public\assets\logo-icon.ico
 Compression=lzma2/ultra64
@@ -32,6 +32,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+Source: "..\speech-output\*"; DestDir: "{app}\speech-output"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\voice\*"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -4,7 +4,7 @@ import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, Wo
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage } from './academy';
-import { FacilitatorVoiceController, type VoiceStatus } from './voice';
+import { narratorVoice, FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
   compressImageFileToDataUrl,
@@ -448,7 +448,7 @@ let hardwareInfo: HardwareRecommendation | null = null;
 let onboardingFirstLaunch = false;
 let voiceInterimText = '';
 let pendingUserMessage: { stepIndex: number; text: string } | null = null;
-let facilitatorSpeechSpeed = 0.92;
+let facilitatorSpeechSpeed = 1;
 try {
   const savedSpeed = Number(localStorage.getItem('aidt_speech_speed_v1'));
   if (savedSpeed >= 0.8 && savedSpeed <= 1.25) facilitatorSpeechSpeed = savedSpeed;
@@ -742,11 +742,7 @@ const voiceController = new FacilitatorVoiceController({
     });
     workshop = res.workshop;
     render();
-    if (res.replyAudioBase64) {
-      if (!document.getElementById('activity-timer-overlay')) {
-        await voiceController.playAudioBase64(res.replyAudioBase64, res.mimeType || 'audio/wav');
-      }
-    } else if (res.reply && autoSpeakReplies && !document.getElementById('activity-timer-overlay')) {
+    if (res.reply && autoSpeakReplies && !document.getElementById('activity-timer-overlay')) {
       await voiceController.speakText(res.reply, facilitatorSpeechSpeed);
     }
     if (res.reply) maybeAutoTriggerTimerFromReply(page, res.reply);
@@ -781,8 +777,8 @@ function formatVoiceState(): string {
       ? t('SenseVoice 中英离线实时语音', 'SenseVoice Bilingual Offline Voice')
       : voiceStatus.ok
         ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex')
-        : voiceStatus.mode === 'kokoro-v1.1-zh'
-          ? t('Kokoro v1.1-zh 开源语音', 'Kokoro v1.1 Neural Voice')
+        : voiceStatus.mode === 'qwen3-tts-q5-k'
+          ? t('Qwen3-TTS Q5_K 开源语音', 'Qwen3-TTS Q5_K Neural Voice')
           : t('本机语音引导', 'Local Voice Guide');
   if (voiceState === 'listening') {
     if (voiceInterimText) {
@@ -808,8 +804,7 @@ function formatVoiceState(): string {
 function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
-  const audioUrl = `/assets/audio/step-0${stepNum}.wav`;
-  void voiceController.playAudioUrl(audioUrl);
+  void voiceController.playAudioUrl(`/assets/audio/q5-${narratorVoice()}-${stepNum}.wav`, facilitatorSpeechSpeed);
 }
 
 async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
@@ -2449,11 +2444,12 @@ function renderStage() {
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
               <div>
-                <strong>${t('现场引导师', 'Live Facilitator')} · ${voiceStatus.sttReady || voiceStatus.mode === 'sensevoice-local' ? t('SenseVoice 中英离线语音', 'SenseVoice Offline Bilingual') : voiceStatus.ok ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex') : t('Kokoro v1.1-zh 开源神经音色', 'Kokoro v1.1 Neural Voice')}</strong>
+                <strong>${t('现场引导师', 'Live Facilitator')} · ${voiceStatus.sttReady || voiceStatus.mode === 'sensevoice-local' ? t('SenseVoice 中英离线语音', 'SenseVoice Offline Bilingual') : voiceStatus.ok ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex') : t('Qwen3-TTS Q5_K 开源神经音色', 'Qwen3-TTS Q5_K Neural Voice')}</strong>
                 ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
               </div>
             </div>
             <div class="facilitator-controls">
+              <button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
               <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
                 ${
                   voiceLive
@@ -4820,15 +4816,17 @@ function renderReportPage() {
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
               <div>
-                <strong>${t('现场引导师 · Kokoro v1.1-zh 开源神经音色', 'Live Facilitator · Kokoro v1.1 Neural Voice')}</strong>
+                <strong>${t('现场引导师 · Qwen3-TTS Q5_K 开源神经音色', 'Live Facilitator · Qwen3-TTS Q5_K Neural Voice')}</strong>
                 ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
               </div>
             </div>
             <div class="facilitator-controls">
               ${
                 facilitatorCompact
-                  ? `<button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
-                  : `<button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
+                  ? `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
+              <button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
+                  : `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
+              <button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
               <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
               }
@@ -5210,7 +5208,7 @@ function classifyModelGroup(m: ModelCatalogItem): 'llm' | 'voice' | 'image' {
   if (cat === 'llm' || cat === 'ollama' || cat === 'text' || cat === 'chat') return 'llm';
   if (cat === 'voice' || cat === 'audio' || cat === 'speech' || cat === 'tts') return 'voice';
   if (cat === 'image' || cat === 'vision' || cat === 'diffusion' || cat === 'sd') return 'image';
-  if (/(minicpm|kokoro|voice|speech|tts)/.test(idName)) return 'voice';
+  if (/(minicpm|qwen|voice|speech|tts)/.test(idName)) return 'voice';
   if (/(sd|lcm|stable|diffusion|image)/.test(idName)) return 'image';
   return 'llm';
 }
@@ -5274,7 +5272,7 @@ function computeModelMetrics(m: ModelCatalogItem) {
 }
 
 function isBuiltinModel(m: ModelCatalogItem): boolean {
-  return Boolean(m.provider === 'bundled' || m.builtin || m.builtIn || m.id.toLowerCase().includes('kokoro'));
+  return Boolean(m.provider === 'bundled' || m.builtin || m.builtIn || m.id.toLowerCase().includes('qwen'));
 }
 
 function renderModelCardHtml(m: ModelCatalogItem): string {
@@ -5415,7 +5413,7 @@ function renderModelsCatalogBody(container: HTMLElement) {
     { key: 'llm', title: t('文本大模型（Ollama）', 'Local LLMs (Ollama)'), items: [] },
     {
       key: 'voice',
-      title: t('实时全双工语音 & 开源神经播报（MiniCPM-o 4.5 / Kokoro v1.1-zh）', 'Duplex Voice & Neural TTS (MiniCPM-o 4.5 / Kokoro v1.1)'),
+      title: t('实时全双工语音 & 开源神经播报（MiniCPM-o 4.5 / Qwen3-TTS Q5_K）', 'Duplex Voice & Neural TTS (MiniCPM-o 4.5 / Qwen3-TTS Q5_K)'),
       items: [],
     },
     { key: 'image', title: t('本地原型图片引擎（SD 1.5 + LCM）', 'Local Prototype Image Engine (SD 1.5 + LCM)'), items: [] },
@@ -5837,3 +5835,10 @@ async function init() {
 }
 
 init();
+
+document.addEventListener('click', event => {
+  if (!(event.target instanceof Element) || !event.target.closest('[data-narrator]')) return;
+  localStorage.setItem('aidt_narrator', narratorVoice() === 'dylan' ? 'vivian' : 'dylan');
+  voiceController.stopSpeaking();
+  render();
+});

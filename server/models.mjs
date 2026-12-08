@@ -129,13 +129,13 @@ export const CATALOG = [
     recommended: false,
   },
   {
-    id: 'kokoro-v1.1-zh',
-    name: 'Kokoro v1.1-zh (开源神经中文语音)',
+    id: 'qwen3-tts-q5-k',
+    name: 'Qwen3-TTS Q5_K (开源神经中文语音)',
     category: 'voice',
     categoryLabel: '本地语音模型',
     provider: 'bundled',
-    repo: 'hexgrad/Kokoro-82M-v1.1-zh',
-    localSubdir: 'kokoro-v1.1-zh',
+    repo: 'sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF',
+    localSubdir: 'qwen3-tts-q5-k',
     description: '约 200 MB · 已随安装包内置检测',
     sizeLabel: '约 200 MB',
     estimatedBytes: 200 * 1024 * 1024,
@@ -168,10 +168,10 @@ function getModelLocalDir(item) {
   return path.join(MODELS_DIR, item.localSubdir);
 }
 
-function findKokoroRuntime() {
+function findQwenRuntime() {
   const candidates = [
     process.env.AIDT_SPEECH_RUNTIME,
-    path.join(MODELS_DIR, 'kokoro-v1.1-zh'),
+    path.join(MODELS_DIR, 'qwen3-tts-q5-k'),
     path.resolve(__dirname, '..', 'speech-output'),
     path.resolve(__dirname, '..', '..', 'speech-output'),
     '/Applications/FutureLab.app/Contents/Resources/speech-output',
@@ -179,7 +179,7 @@ function findKokoroRuntime() {
 
   for (const dir of candidates) {
     try {
-      const bin = path.join(dir, 'futurelab-kokoro');
+      const bin = path.join(dir, 'speech');
       if (fs.existsSync(bin) && fs.statSync(bin).isFile()) {
         return { dir, bin };
       }
@@ -532,8 +532,8 @@ function filterRepoFiles(entries, item) {
     ) {
       return false;
     }
-    // Skip onnx duplicates for non-kokoro repos when safetensors exists
-    if (item.id !== 'kokoro-v1.1-zh' && dirsWithSafetensors.has(dir) && base.endsWith('.onnx')) {
+    // Skip onnx duplicates for non-qwen repos when safetensors exists
+    if (item.id !== 'qwen3-tts-q5-k' && dirsWithSafetensors.has(dir) && base.endsWith('.onnx')) {
       return false;
     }
     return true;
@@ -1088,8 +1088,8 @@ export async function getCatalogStatus(ollamaPort = DEFAULT_OLLAMA_PORT) {
     }
 
     if (item.provider === 'bundled') {
-      const kokoro = findKokoroRuntime();
-      if (kokoro && (!task || task.status !== 'downloading')) {
+      const qwen = findQwenRuntime();
+      if (qwen && (!task || task.status !== 'downloading')) {
         return {
           ...item,
           installed: true,
@@ -1100,13 +1100,13 @@ export async function getCatalogStatus(ollamaPort = DEFAULT_OLLAMA_PORT) {
           speedBps: 0,
           currentFile: '',
           resumable: false,
-          localPath: kokoro.dir,
+          localPath: qwen.dir,
           error: '',
         };
       }
     }
 
-    // HF repo model (or non-bundled fallback for kokoro)
+    // HF repo model (or non-bundled fallback for qwen)
     const disk = inspectLocalHfModel(item);
     const isActive = task && task.status === 'downloading';
 
@@ -1178,8 +1178,8 @@ export async function startModelDownload({
 
   // If bundled model is already detected on disk, mark completed immediately
   if (item.provider === 'bundled') {
-    const kokoro = findKokoroRuntime();
-    if (kokoro) {
+    const qwen = findQwenRuntime();
+    if (qwen) {
       const doneTask = {
         id: item.id,
         status: 'completed',

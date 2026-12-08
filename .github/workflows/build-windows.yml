@@ -116,6 +116,21 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\forma-src\target\static-release\forma.exe" "forma-runtime\forma.exe"
           & ".\forma-runtime\forma.exe" --version
 
+      - name: Bundle Qwen Q5_K speech runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fL --retry 3 https://github.com/nyosegawa/speech.cpp/releases/download/v0.14.0/speech-0.14.0-windows-x64-vulkan.zip -o speech.zip
+          if ((Get-FileHash speech.zip).Hash -ne 'fab2f6b64809ac5087a157d6f886f33cf25f0180c6b4db9ea7af0109d86f09d0') { throw 'Invalid speech runtime' }
+          Expand-Archive speech.zip speech-archive
+          $exe = Get-ChildItem speech-archive -Recurse -Filter speech.exe | Select-Object -First 1
+          New-Item -Type Directory speech-output
+          Copy-Item "$($exe.DirectoryName)/*" speech-output -Recurse
+          curl.exe -fL --retry 3 https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/resolve/main/Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf -o speech-output/model.gguf
+          if ((Get-FileHash speech-output/model.gguf).Hash -ne '4bb9ba9e822ab614798c416c7f0187994f349be41221966fa911aca24f237930') { throw 'Invalid Q5_K model' }
+          & ./speech-output/speech.exe tts ./speech-output/model.gguf --device cpu --voice dylan --language zh -o smoke.wav '你好'
+          if ($LASTEXITCODE -ne 0) { throw 'Speech synthesis failed' }
+
       - name: Build Windows installer with Inno Setup
         shell: pwsh
         run: |
@@ -137,12 +152,12 @@ jobs:
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.7-x64.exe"
+          $exe = "output\aidt-windows\AIDT-Setup-2.2.8-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.7-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-2.2.8-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -150,24 +165,24 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.7-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.7-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-2.2.8-x64.exe
+            output/aidt-windows/AIDT-Setup-2.2.8-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.7
+      - name: Attach installer to GitHub Release v2.2.8
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.7-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.7-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-2.2.8-x64.exe",
+            "output/aidt-windows/AIDT-Setup-2.2.8-x64.exe.sha256"
           )
-          gh release view v2.2.7 *> $null
+          gh release view v2.2.8 *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.7 @files --clobber
+            gh release upload v2.2.8 @files --clobber
           } else {
-            gh release create v2.2.7 @files --title "AIDT 七步工作坊 v2.2.7" --notes "AIDT 七步工作坊 v2.2.7：修复隔离环境 image-venv 缺少 pip（No module named pip）时的自动 ensurepip / 重建自愈，并包含 v2.2.6 的 MPS 全黑图修复、模型一键测试、9 步可编辑分镜与 3D 交互预览/下载。"
+            gh release create v2.2.8 @files --title "AIDT 七步工作坊 v2.2.8" --notes "AIDT 七步工作坊 v2.2.8：七步工作坊采用 Qwen3-TTS Q5_K 本地播报，默认 Dylan 男声，可切换 Vivian 女声。七步开场音频已内置。"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
