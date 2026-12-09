@@ -1,7 +1,7 @@
 name: QA - AIDT 2.2.24 Windows bundled image dependencies
 on:
   push:
-    branches: [codex/codex/qa-windows-v2-2-24-offline-deps]
+    branches: [codex/qa-windows-v2-2-24-offline-deps]
     paths: [.github/workflows/qa-aidt-2-2-24-windows-no-deps.yml]
 permissions:
   contents: read
