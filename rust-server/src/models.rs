@@ -645,6 +645,119 @@ impl ModelManager {
 const GITHUB_MODELS_MANIFEST_URL: &str =
     "https://github.com/boardx/aidt/releases/download/models-v1/models-manifest.json";
 
+fn format_speed_human(bps: u64) -> String {
+    if bps >= 1024 * 1024 {
+        format!("{:.1} MB/s", bps as f64 / (1024.0 * 1024.0))
+    } else if bps >= 1024 {
+        format!("{:.0} KB/s", bps as f64 / 1024.0)
+    } else {
+        format!("{bps} B/s")
+    }
+}
+
+/// Measure real download throughput (bytes/sec) by fetching up to 256 KB via HTTP Range.
+async fn probe_url_bps(url: &str) -> Option<u64> {
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(6))
+        .user_agent("AIDT-SpeedProbe/2.2")
+        .build()
+        .ok()?;
+    let start = Instant::now();
+    let resp = client
+        .get(url)
+        .header("Range", "bytes=0-262143")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let mut stream = resp.bytes_stream();
+    let mut got: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let b = chunk.ok()?;
+        got = got.saturating_add(b.len() as u64);
+        if got >= 262_144 || start.elapsed() >= Duration::from_millis(2500) {
+            break;
+        }
+    }
+    if got < 16 * 1024 {
+        return None;
+    }
+    let secs = start.elapsed().as_secs_f64().max(0.05);
+    Some((got as f64 / secs) as u64)
+}
+
+/// Race GitHub Releases mirror vs Ollama official registry for a mirrored model.
+/// Returns (use_github, summary_label).
+async fn race_github_vs_ollama(
+    model_name: &str,
+    base_url: &str,
+    entry: &Value,
+) -> (bool, String) {
+    let blobs = match entry.get("blobs").and_then(|v| v.as_array()) {
+        Some(b) if !b.is_empty() => b,
+        _ => return (false, "未找到镜像分片，使用 Ollama 官方源".to_string()),
+    };
+    // Pick the largest blob to probe actual CDN throughput (not tiny config files)
+    let largest = blobs
+        .iter()
+        .max_by_key(|b| b.get("size").and_then(|v| v.as_u64()).unwrap_or(0))
+        .unwrap();
+    let gh_part = largest
+        .get("parts")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let digest = largest.get("digest").and_then(|v| v.as_str()).unwrap_or("");
+    if gh_part.is_empty() {
+        return (false, "使用 Ollama 官方源".to_string());
+    }
+
+    let gh_url = format!("{}/{gh_part}", base_url.trim_end_matches('/'));
+    let repo_name = model_name.split(':').next().unwrap_or(model_name);
+    let ollama_repo = if repo_name.contains('/') {
+        repo_name.to_string()
+    } else {
+        format!("library/{repo_name}")
+    };
+    let ollama_url = format!("https://registry.ollama.ai/v2/{ollama_repo}/blobs/{digest}");
+
+    let (gh_bps, ol_bps) = tokio::join!(probe_url_bps(&gh_url), probe_url_bps(&ollama_url));
+    match (gh_bps, ol_bps) {
+        (Some(g), Some(o)) if g >= o => (
+            true,
+            format!(
+                "⚡ 测速胜出：GitHub ({} vs Ollama {})",
+                format_speed_human(g),
+                format_speed_human(o)
+            ),
+        ),
+        (Some(g), Some(o)) => (
+            false,
+            format!(
+                "⚡ 测速胜出：Ollama ({} vs GitHub {})",
+                format_speed_human(o),
+                format_speed_human(g)
+            ),
+        ),
+        (Some(g), None) => (
+            true,
+            format!("⚡ 测速胜出：GitHub ({} · Ollama 不可达)", format_speed_human(g)),
+        ),
+        (None, Some(o)) => (
+            false,
+            format!("⚡ 测速胜出：Ollama ({} · GitHub 不可达)", format_speed_human(o)),
+        ),
+        (None, None) => (
+            false,
+            "测速超时，自动回退 Ollama 官方源".to_string(),
+        ),
+    }
+}
+
 fn resolve_ollama_models_dir() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("OLLAMA_MODELS") {
         let trimmed = custom.trim();
@@ -700,6 +813,24 @@ async fn try_pull_ollama_from_github(
         return Ok(false);
     };
     if manifest_rel.is_empty() || manifest_asset.is_empty() || blobs.is_empty() {
+        return Ok(false);
+    }
+
+    // Real-time speed race: benchmark GitHub Releases vs Ollama Registry (~2s, 256 KB probe)
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.current_file = format!("正在测速对比 GitHub 加速节点与 Ollama 官方源（{model_name}）…");
+        }
+    }
+    let (use_github, race_summary) = race_github_vs_ollama(model_name, base_url, entry).await;
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.current_file = race_summary.clone();
+        }
+    }
+    if !use_github {
         return Ok(false);
     }
 
