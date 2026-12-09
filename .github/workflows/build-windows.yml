@@ -150,14 +150,22 @@ jobs:
           }
 
       - name: Generate SHA-256 checksum
+        id: ver
         shell: pwsh
         run: |
-          $exe = "output\aidt-windows\AIDT-Setup-2.2.12-x64.exe"
+          $toml = Get-Content "rust-server/Cargo.toml" -Raw
+          if ($toml -match 'version\s*=\s*"([^"]+)"') {
+            $v = $Matches[1]
+          } else {
+            throw "Could not parse version from rust-server/Cargo.toml"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $exe = "output\aidt-windows\AIDT-Setup-$v-x64.exe"
           if (-not (Test-Path $exe)) {
             throw "Installer not found at $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  AIDT-Setup-2.2.12-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
+          "$hash  AIDT-Setup-$v-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
 
       - name: Upload Windows installer artifact
@@ -165,26 +173,26 @@ jobs:
         with:
           name: aidt-windows-installer
           path: |
-            output/aidt-windows/AIDT-Setup-2.2.12-x64.exe
-            output/aidt-windows/AIDT-Setup-2.2.12-x64.exe.sha256
+            output/aidt-windows/AIDT-Setup-${{ steps.ver.outputs.version }}-x64.exe
+            output/aidt-windows/AIDT-Setup-${{ steps.ver.outputs.version }}-x64.exe.sha256
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release v2.2.12
+      - name: Attach installer to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VER: ${{ steps.ver.outputs.version }}
         run: |
+          $v = $env:APP_VER
           $files = @(
-            "output/aidt-windows/AIDT-Setup-2.2.12-x64.exe",
-            "output/aidt-windows/AIDT-Setup-2.2.12-x64.exe.sha256"
+            "output/aidt-windows/AIDT-Setup-$v-x64.exe",
+            "output/aidt-windows/AIDT-Setup-$v-x64.exe.sha256"
           )
-          gh release view v2.2.12 *> $null
+          gh release view "v$v" *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.2.12 @files --clobber
+            gh release upload "v$v" @files --clobber
           } else {
-            gh release create v2.2.12 @files --title "AIDT 七步工作坊 v2.2.12" --notes "AIDT 七步工作坊 v2.2.12：
-- 彻底修复所有卡片 PDF 导出排版问题（消除 WKWebView 导出时的灰底留白、2-1 访谈提纲黑条、3-1 A1 用户画像未铺满整页、以及 5-1 分镜故事板页脚重叠与溢出，全分镜自适应铺满单张横版 A4/A3）；
-- 客户端顶栏常驻醒目版本号徽章，并包含 Storyboard 拖拽排序、中英文匹配提示词、上传照片与保持原比例等全部改进。"
+            gh release create "v$v" @files --title "AIDT v$v" --notes "AIDT v$v Windows x64 installer"
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
