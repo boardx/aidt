@@ -87,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.26';
+let appVersion = '2.2.27';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -3017,10 +3017,44 @@ function renderStage() {
             </div>
           </div>
         </div>
-        ${fieldPillsHtml}
+        ${idx === 3 ? '' : fieldPillsHtml}
         <div class="conversation" id="conversation">
           <div class="table-action-card" id="step-table-action-card">
-            <div class="table-action-text">${escapeHtml(stepTableAction)}</div>
+            <div class="table-action-text">${escapeHtml(
+              idx === 3
+                ? step4Stage === 'brainstorm'
+                  ? t(
+                      '📌 第 2 轮 · 30 分钟白板便利贴风暴（IDEO 原则）：基于 Crazy 8s 贴满白板、延迟评判、鼓励狂野、延伸他人点子。启动本轮自动清空上一轮录音。',
+                      '📌 Round 2 · 30-Min Whiteboard Brainstorm (IDEO Rules): Defer judgment, build on others’ ideas, go for quantity. Fresh transcript starts automatically.'
+                    )
+                  : step4Stage === 'scamper'
+                    ? t(
+                        '📌 第 3 轮 · SCAMPER 深化（可选）：用替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排升级高潜力点子，或跳过直接投票 Top 3。',
+                        '📌 Round 3 · SCAMPER (Optional): Push your best ideas further across 7 lenses, or skip straight to Top-3 voting.'
+                      )
+                    : step4Stage === 'converge'
+                      ? t(
+                          '📌 第 4 环 · 线下投票 Top 3：把票数最多的 3 个最佳点子摆在一起拍 1 张合照上传，AI 生成 3 张独立点子卡片，挑选 1 个即进入原型制作。',
+                          '📌 Stage 4 · Offline Vote Top 3: Place your top 3 voted ideas together in 1 photo to generate 3 Idea Cards, then pick 1 for Step 05.'
+                        )
+                      : stepTableAction
+                : idx === 4
+                  ? st.prototypeScenario === '3d-forma'
+                    ? t(
+                        '📌 第 05 步 · 3D 实体产品原型：搜索或选用最匹配的 3D 产品模板，一键生成可 360° 交互预览、支持导出 GLB 与 3D 打印 STL 的实体原型。',
+                        '📌 Step 05 · 3D Product Prototype: Search or select a matching 3D template to generate interactive GLB + 3D-printable STL models.'
+                      )
+                    : st.prototypeScenario === 'app'
+                      ? t(
+                          '📌 第 05 步 · UI 界面原型：选择极简 UI 或手绘线框风格，一键生成可展示的界面原型图，并与小组讨论迭代。',
+                          '📌 Step 05 · UI Prototype: Pick Minimal UI or Wireframe style and generate interface screens for testing.'
+                        )
+                      : t(
+                          '📌 第 05 步 · Storyboard 故事板：先确认 6 格或 9 格戏剧故事线，再一键逐格生成高清单场景分镜图（也可上传手绘草图替换任意一格）。',
+                          '📌 Step 05 · Storyboard: Choose 6 or 9 dramatic scenes, then generate each panel cleanly (or upload hand-drawn sketches).'
+                        )
+                  : stepTableAction
+            )}</div>
             <div class="table-action-btns">
               <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
                 ${
@@ -3028,10 +3062,18 @@ function renderStage() {
                     ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
                     : idx === 1 && st.ready
                       ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
-                      : t(
-                          `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
-                          `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
-                        )
+                      : idx === 3
+                        ? step4Stage === 'brainstorm'
+                          ? t('🎙 开启第 2 轮 30 分钟风暴（全新录音）', '🎙 Start Round 2 Brainstorm (30m · Fresh)')
+                          : step4Stage === 'scamper'
+                            ? t('🎙 开启第 3 轮 SCAMPER（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10m · Fresh)')
+                            : step4Stage === 'converge'
+                              ? t('🔊 语音提醒小组线下投票 Top 3', '🔊 Speak Top-3 Voting Reminder')
+                              : t('⏱ 开启第 1 轮（8 分钟静默 + 10 分钟分享录音）', '⏱ Start Round 1 (8m Sketch + 10m Share)')
+                        : t(
+                            `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
+                            `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
+                          )
                 }${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}
               </button>
               <button type="button" class="table-act-btn" id="btn-step-method-guide">
@@ -3062,7 +3104,11 @@ function renderStage() {
             </div>
             <p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => tArtifactTitle(CARD_TITLES[i])).join(isEn() ? ', ' : '、')}</p>
             <p>${escapeHtml(stepPrompt)}</p>
-            <small style="color:var(--muted)">${t('每轮只提示当前需要的一项。当前输入：', 'One item at a time. Current focus: ')}<strong>${escapeHtml(nextField)}</strong>${t('。也可发送「确认生成产物」检查材料完整性。', '. You can also send "confirm artifacts" to check completeness.')}</small>
+            ${
+              idx === 3
+                ? `<small style="color:var(--muted)">${t('按下方 ① → ② → (③) → ④ 顺序推进，每轮结束自动在右侧沉淀核心点子总结报告。', 'Follow ① → ② → (③) → ④ below; each round’s core ideas summary is saved automatically on the right.')}</small>`
+                : `<small style="color:var(--muted)">${t('每轮只提示当前需要的一项。当前输入：', 'One item at a time. Current focus: ')}<strong>${escapeHtml(nextField)}</strong>${t('。也可发送「确认生成产物」检查材料完整性。', '. You can also send "confirm artifacts" to check completeness.')}</small>`
+            }
           </div>
           ${
             st.needsReview && !st.confirmed
@@ -3233,6 +3279,15 @@ function renderStage() {
     if (idx === 1 && !st.ready) {
       launchStepActivityTimer(1, 300, false);
     } else if (idx === 3) {
+      if (step4Stage === 'converge') {
+        void voiceController.speakText(
+          t(
+            '请小组成员做一轮线下投票，选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传。上传后我将为你们生成 3 张独立点子卡片，请大家从中挑选 1 个进入第 05 步原型制作。',
+            'Please hold an offline vote for your top 3 ideas, place them together, and upload 1 photo so I can generate 3 Idea Cards for you to pick one.'
+          )
+        );
+        return;
+      }
       const roundKey: 'crazy8' | 'brainstorm' | 'scamper' =
         step4Stage === 'brainstorm' ? 'brainstorm' : step4Stage === 'scamper' ? 'scamper' : 'crazy8';
       const cfg = getStep4RoundConfig(roundKey);
@@ -4449,140 +4504,63 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     box.className = 'card-box';
 
     if (step4Stage === 'crazy8') {
-      const mm = String(Math.floor(crazySeconds / 60)).padStart(2, '0');
-      const ss = String(crazySeconds % 60).padStart(2, '0');
       box.innerHTML = `
-        <strong>${t('第 1 轮 · Crazy 8s 八宫格速写与分享（前 8 分钟静默速写 + 后 10 分钟轮流分享）', 'Round 1 · Crazy 8s Sketching & Sharing (8 Min Solo + 10 Min Team Share)')}</strong>
-        <p>${t('每人拿一张 A4 纸对折 3 次得到 8 个格子，针对 HMW 挑战在 8 分钟内画满 8 个点子（约 1 分钟 1 格）；8 分钟结束每人轮流分享想法并贴到白板上（10 分钟，自动开启录音）；完成后拍照上传，AI 汇总本轮核心点子。', 'Fold an A4 sheet 3 times into 8 panels and sketch 8 ideas in 8 minutes (~1 min/panel). Then share for 10 minutes (auto-recording) and post on the whiteboard.')}</p>
-        <div class="timer-box">
-          <div><div class="timer-clock" id="crazy-clock">${mm}:${ss}</div><small style="color:var(--muted)">${t('8 分钟速写参考计时 · 推荐直接点下方红色按钮开启 18 分钟两阶段引导', '8-min sketch timer · Or click the red 18-min guided button below')}</small></div>
-          <div class="actions" style="margin:0">
-            <button id="timer-toggle" type="button">${crazyTimerId ? t('暂停', 'Pause') : t('开始计时', 'Start Timer')}</button>
-            <button id="timer-reset" type="button">${t('重置', 'Reset')}</button>
-            <button id="btn-print-crazy8" type="button" class="primary">${t('🖨 打印标准 A4 八宫格纸', '🖨 Print A4 Crazy 8s Sheet')}</button>
-          </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          <strong>${t('第 1 轮 · Crazy 8s 八宫格速写与分享（共 18 分钟）', 'Round 1 · Crazy 8s Sketching & Sharing (18 Min)')}</strong>
+          <button id="btn-print-crazy8" type="button" class="ghost" style="font-size:12px;padding:4px 10px">${t('🖨 打印标准 A4 八宫格纸', '🖨 Print A4 Crazy 8s Sheet')}</button>
         </div>
-      `;
-
-      const c8Upload = document.createElement('div');
-      c8Upload.className = 'activity-upload-dropzone';
-      c8Upload.style.margin = '10px 0';
-      c8Upload.innerHTML = `
-        <input type="file" id="c8-sheet-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
-        <div class="activity-upload-title">${t('📷 点击或拖拽上传 A4 八宫格纸照片（AI 自动识别 8 个独立创意）', '📷 Click or Drop A4 Crazy 8s Sheet Photos (AI Extracts 8 Ideas)')}</div>
-        <div class="activity-upload-sub">${t(`支持多位同学多次拍照上传 · 当前已识别存档 ${sheets.length} 张速写纸、共 ${flow.sketches.length} 条创意`, `Multiple uploads supported · ${sheets.length} sheet(s) & ${flow.sketches.length} idea(s) archived`)}</div>
-      `;
-      const c8Input = c8Upload.querySelector('#c8-sheet-input') as HTMLInputElement;
-      const processCrazy8Files = async (rawFiles: File[]) => {
-        const imgs = rawFiles.filter((f) => (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|heic|heif)$/i.test(f.name || ''));
-        if (!imgs.length || !workshop || busy) return;
-        busy = true;
-        renderTopbar();
-        render();
-        try {
-          const wsId = workshop.id;
-          for (let i = 0; i < imgs.length; i++) {
-            const f = imgs[i];
-            showToast(t(`⏳ 正在识别第 ${i + 1}/${imgs.length} 张 Crazy 8s 八宫格纸（约 15-30 秒）…`, `⏳ Recognizing Crazy 8s sheet ${i + 1}/${imgs.length}…`), 'ok');
-            const dataUrl = await compressImageFileToDataUrl(f, 1600);
-            const done: { workshop?: Workshop; count?: number } = await apiWithJobPoll<{ workshop: Workshop; count?: number }>(
-              `/api/workshops/${wsId}/steps/3/action`,
-              {
-                action: 'upload_crazy8_sheet',
-                dataUrl,
-                name: f.name || 'Crazy8s.jpg',
-                engine: currentEnginePayload(),
-              }
-            );
-            if (done.workshop) workshop = done.workshop;
-            showToast(t(`✓ 已从「${f.name}」识别并保存 ${done.count || 8} 个独立创意`, `✓ Extracted ${done.count || 8} ideas from ${f.name}`), 'ok');
-          }
-        } catch (err) {
-          showToast((err as Error).message || t('识别八宫格纸失败，请重试', 'Failed to recognize Crazy 8s sheet'), 'error');
-        } finally {
-          busy = false;
-          c8Input.value = '';
-          renderTopbar();
-          render();
+        <p style="margin-bottom:12px">${t('每人拿一张 A4 纸对折 3 次得到 8 个格子，前 8 分钟静默速写（约 1 分钟 1 格），后 10 分钟轮流分享并贴上白板（自动开启录音），结束后在弹窗内拍照上传并生成本轮核心点子总结。', 'Fold an A4 sheet 3 times into 8 panels. Sketch silently for 8 min (~1 min/panel), then share for 10 min (auto-recording) and post on the whiteboard.')}</p>
+        ${
+          r1Done
+            ? `<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;margin:0 0 12px;font-size:12.5px;color:#065f46;line-height:1.55">
+                <strong>✓ ${t('第 1 轮 Crazy 8s 已完成并汇总核心点子（已存档于右侧）！', 'Round 1 Crazy 8s Summarized!')}</strong><br/>
+                ${t('请点击下方按钮进入第 2 轮：30 分钟团队白板便利贴头脑风暴。', 'Click below to proceed to Round 2: 30-Min Whiteboard Brainstorming.')}
+              </div>`
+            : ''
         }
-      };
-      c8Upload.addEventListener('click', (ev) => { if (ev.target !== c8Input) c8Input.click(); });
-      c8Input.addEventListener('change', () => { if (c8Input.files?.length) void processCrazy8Files(Array.from(c8Input.files)); });
-      c8Upload.addEventListener('dragover', (ev) => { ev.preventDefault(); c8Upload.classList.add('is-dragover'); });
-      c8Upload.addEventListener('dragleave', () => c8Upload.classList.remove('is-dragover'));
-      c8Upload.addEventListener('drop', (ev) => {
-        ev.preventDefault();
-        c8Upload.classList.remove('is-dragover');
-        if (ev.dataTransfer?.files?.length) void processCrazy8Files(Array.from(ev.dataTransfer.files));
-      });
-      box.append(c8Upload);
-
-      if (sheets.length > 0) {
-        const listWrap = document.createElement('div');
-        listWrap.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin:8px 0';
-        sheets.forEach((sh) => {
-          const card = document.createElement('div');
-          card.style.cssText = 'border:1px solid var(--border);border-radius:10px;padding:8px;background:#fff';
-          card.innerHTML = `
-            <img src="${sh.dataUrl}" alt="${escapeHtml(sh.name)}" style="width:100%;height:110px;object-fit:contain;background:#f5f3ee;border-radius:6px;display:block;margin-bottom:6px" />
-            <strong style="font-size:12px;display:block;margin-bottom:4px">${escapeHtml(sh.name)}</strong>
-            <ol style="margin:0;padding-left:18px;font-size:11.5px;line-height:1.45;color:#333">${(sh.ideas || []).map((idTxt) => `<li>${escapeHtml(idTxt)}</li>`).join('')}</ol>
-          `;
-          listWrap.append(card);
-        });
-        box.append(listWrap);
-      }
+      `;
 
       const nextRow = document.createElement('div');
       nextRow.className = 'actions';
-      const recRound1 = document.createElement('button');
-      recRound1.type = 'button';
-      recRound1.className = 'accent';
-      recRound1.textContent = t('🎙 开启第 1 轮 Crazy 8s 录音（8 分钟速写 + 10 分钟分享）', '🎙 Start Round 1 Crazy 8s Recording (8m Sketch + 10m Share)');
-      recRound1.onclick = () => {
-        const cfg = getStep4RoundConfig('crazy8');
-        launchStepActivityTimer(3, cfg.seconds, false, cfg);
-      };
-      const toRound2 = document.createElement('button');
-      toRound2.type = 'button';
-      toRound2.className = 'primary';
-      toRound2.textContent = t('进入第 2 轮：30 分钟白板便利贴风暴 →', 'Next: Round 2 · 30-Min Whiteboard Brainstorm →');
-      toRound2.onclick = () => { step4Stage = 'brainstorm'; render(); };
-      nextRow.append(recRound1, toRound2);
+      if (!r1Done) {
+        const recRound1 = document.createElement('button');
+        recRound1.type = 'button';
+        recRound1.className = 'accent';
+        recRound1.style.cssText = 'width:100%;padding:12px 16px;font-size:14px';
+        recRound1.textContent = t('🎙 开始第 1 轮 Crazy 8s（8 分钟静默速写 + 10 分钟分享录音）', '🎙 Start Round 1 Crazy 8s (8m Sketch + 10m Share)');
+        recRound1.onclick = () => {
+          const cfg = getStep4RoundConfig('crazy8');
+          launchStepActivityTimer(3, cfg.seconds, false, cfg);
+        };
+        nextRow.append(recRound1);
+      } else {
+        const toRound2 = document.createElement('button');
+        toRound2.type = 'button';
+        toRound2.className = 'primary';
+        toRound2.style.cssText = 'flex:1;padding:11px 16px;font-size:14px';
+        toRound2.textContent = t('进入第 2 轮：30 分钟白板便利贴风暴 →', 'Next: Round 2 · 30-Min Whiteboard Brainstorm →');
+        toRound2.onclick = () => { step4Stage = 'brainstorm'; render(); };
+        const recAgain = document.createElement('button');
+        recAgain.type = 'button';
+        recAgain.className = 'ghost';
+        recAgain.textContent = t('补充录音 / 拍照', 'Add Recording / Photo');
+        recAgain.onclick = () => {
+          const cfg = getStep4RoundConfig('crazy8');
+          launchStepActivityTimer(3, cfg.seconds, false, cfg);
+        };
+        nextRow.append(toRound2, recAgain);
+      }
       box.append(nextRow);
 
       box.querySelector('#btn-print-crazy8')?.addEventListener('click', () => {
         if (!workshop) return;
         void downloadPdfFromHtml(buildCrazy8sPrintableHtml(workshop), t('Crazy-8s-八宫格速写纸.pdf', 'Crazy-8s-Worksheet.pdf'), 'a4-landscape');
       });
-      box.querySelector('#timer-toggle')?.addEventListener('click', () => {
-        if (crazyTimerId) {
-          clearInterval(crazyTimerId);
-          crazyTimerId = null;
-        } else {
-          crazyTimerId = window.setInterval(() => {
-            if (crazySeconds > 0) {
-              crazySeconds--;
-              const clock = document.getElementById('crazy-clock');
-              if (clock) clock.textContent = `${String(Math.floor(crazySeconds / 60)).padStart(2, '0')}:${String(crazySeconds % 60).padStart(2, '0')}`;
-            } else if (crazyTimerId) {
-              clearInterval(crazyTimerId);
-              crazyTimerId = null;
-            }
-          }, 1000);
-        }
-        render();
-      });
-      box.querySelector('#timer-reset')?.addEventListener('click', () => {
-        if (crazyTimerId) { clearInterval(crazyTimerId); crazyTimerId = null; }
-        crazySeconds = 480;
-        render();
-      });
     } else if (step4Stage === 'brainstorm') {
       box.innerHTML = `
-        <strong>${t('第 2 轮 · 30 分钟集体头脑风暴（白板便利贴 + IDEO 原则 + 全新录音）', 'Round 2 · 30-Min Team Brainstorming (Sticky Notes + IDEO Rules)')}</strong>
-        <p>${t('基于第 1 轮 Crazy 8s 创意，在白板上用便利贴自由组合、延伸与碰撞。启动本轮录音时将自动清空上一轮文本框（第 1 轮记录与报告已完整存档于右侧）。', 'Build on Round 1 ideas using sticky notes on a whiteboard for ~30 minutes. Starting this round opens a fresh transcript while preserving Round 1 logs on the right.')}</p>
-        <div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;margin:8px 0 10px;font-size:12px;line-height:1.6;color:#78350f">
+        <strong>${t('第 2 轮 · 30 分钟集体头脑风暴（白板便利贴 + IDEO 原则）', 'Round 2 · 30-Min Team Brainstorming (Sticky Notes + IDEO Rules)')}</strong>
+        <p>${t('基于第 1 轮 Crazy 8s 创意，在白板上用便利贴自由组合与延伸。启动本轮时自动清空上一轮录音框（第 1 轮报告已保留在右侧）。', 'Build on Round 1 ideas on the whiteboard with sticky notes. Starting Round 2 opens a fresh transcript.')}</p>
+        <div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;margin:8px 0 12px;font-size:12px;line-height:1.6;color:#78350f">
           <strong style="display:block;margin-bottom:4px;color:#92400e">💡 ${t('IDEO 头脑风暴 6 大核心原则', '6 Core IDEO Brainstorming Rules')}</strong>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 12px">
             <span>① <strong>${t('延迟评判', 'Defer judgment')}</strong>：${t('绝不批评或否定', 'Never critique early')}</span>
@@ -4595,75 +4573,125 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         </div>
         ${
           r2Done
-            ? `<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;margin:0 0 10px;font-size:12.5px;color:#065f46;line-height:1.55">
+            ? `<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;margin:0 0 12px;font-size:12.5px;color:#065f46;line-height:1.55">
                 <strong>✓ ${t('第 2 轮白板头脑风暴已完成并生成核心点子总结！', 'Round 2 Whiteboard Brainstorm Summarized!')}</strong><br/>
-                ${t('接下来小组可以自主选择：点击下方进入「第 3 轮 SCAMPER 深化发散」，或者直接进入「线下投票 Top 3」拍一张合照选出最终原型方向。', 'Decide next: expand further with Round 3 SCAMPER, or jump directly to Offline Voting Top 3!')}
+                ${t('请问小组是否需要进入第 3 轮 SCAMPER 深化发散，还是创意已经充足、直接进入线下投票 Top 3？', 'Choose next: expand with Round 3 SCAMPER, or jump directly to Offline Voting Top 3!')}
               </div>`
             : ''
         }
-        <div style="display:flex;gap:8px;flex-wrap:wrap;padding:9px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:9px;font-size:12.5px;margin-bottom:10px">
-          <span>📄 ${t(`Crazy 8s 速写纸：${sheets.length} 张`, `Crazy 8s Sheets: ${sheets.length}`)}</span>
-          <span>·</span>
-          <span>📷 ${t(`白板/便利贴照片：${boardPhotosCount} 张`, `Board Photos: ${boardPhotosCount}`)}</span>
-          <span>·</span>
-          <span>💡 ${t(`累计创意池：${flow.sketches.length} 条`, `Ideas Archived: ${flow.sketches.length}`)}</span>
-        </div>
       `;
       const actRow = document.createElement('div');
       actRow.className = 'actions';
-      const start30Btn = document.createElement('button');
-      start30Btn.type = 'button';
-      start30Btn.className = 'primary';
-      start30Btn.textContent = t('🎙 开启第 2 轮 30 分钟白板便利贴风暴录音（实时录音 + 白板拍照）', '🎙 Start Round 2 Whiteboard Sticky-Note Brainstorm (30 min)');
-      start30Btn.onclick = () => {
-        const cfg = getStep4RoundConfig('brainstorm');
-        launchStepActivityTimer(3, cfg.seconds, false, cfg);
-      };
-
-      const toScamperBtn = document.createElement('button');
-      toScamperBtn.type = 'button';
-      toScamperBtn.textContent = t('可选：用 SCAMPER 进一步发散 →', 'Optional: Expand with SCAMPER →');
-      toScamperBtn.onclick = () => { step4Stage = 'scamper'; render(); };
-
-      const toTop3Btn = document.createElement('button');
-      toTop3Btn.type = 'button';
-      toTop3Btn.className = 'accent';
-      toTop3Btn.textContent = t('创意已充足 → 跳过 SCAMPER，进入线下投票 Top 3 →', 'Skip SCAMPER → Go to Offline Voting Top 3 →');
-      toTop3Btn.onclick = () => {
-        step4Stage = 'converge';
-        if (autoSpeakReplies) {
-          void voiceController.speakText(
-            t(
-              '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
-              'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-            )
-          );
-        }
-        render();
-      };
-
-      actRow.append(start30Btn, toScamperBtn, toTop3Btn);
-      box.append(actRow);
-
-      if (flow.sketches.length > 0) {
-        const poolDetails = document.createElement('details');
-        poolDetails.style.marginTop = '8px';
-        poolDetails.innerHTML = `<summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted)">${t(`查看全部已保留的原始创意池（共 ${flow.sketches.length} 条）`, `View All Preserved Ideas (${flow.sketches.length})`)}</summary><ol style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">${flow.sketches.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`;
-        box.append(poolDetails);
+      if (!r2Done) {
+        const start30Btn = document.createElement('button');
+        start30Btn.type = 'button';
+        start30Btn.className = 'accent';
+        start30Btn.style.cssText = 'width:100%;padding:12px 16px;font-size:14px';
+        start30Btn.textContent = t('🎙 开始第 2 轮（30 分钟白板便利贴风暴 · 全新录音）', '🎙 Start Round 2 Whiteboard Brainstorm (30 min · Fresh)');
+        start30Btn.onclick = () => {
+          const cfg = getStep4RoundConfig('brainstorm');
+          launchStepActivityTimer(3, cfg.seconds, false, cfg);
+        };
+        actRow.append(start30Btn);
+      } else {
+        const toTop3Btn = document.createElement('button');
+        toTop3Btn.type = 'button';
+        toTop3Btn.className = 'primary';
+        toTop3Btn.style.cssText = 'flex:1;padding:11px 14px;font-size:13.5px';
+        toTop3Btn.textContent = t('创意已充足 → 进入线下投票 Top 3 →', 'Ready → Go to Offline Voting Top 3 →');
+        toTop3Btn.onclick = () => {
+          step4Stage = 'converge';
+          if (autoSpeakReplies) {
+            void voiceController.speakText(
+              t(
+                '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
+                'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
+              )
+            );
+          }
+          render();
+        };
+        const toScamperBtn = document.createElement('button');
+        toScamperBtn.type = 'button';
+        toScamperBtn.textContent = t('进入第 3 轮 SCAMPER 深化 →', 'Expand with Round 3 SCAMPER →');
+        toScamperBtn.onclick = () => { step4Stage = 'scamper'; render(); };
+        actRow.append(toTop3Btn, toScamperBtn);
       }
+      box.append(actRow);
     } else if (step4Stage === 'scamper') {
       box.innerHTML = `
-        <strong>${t('第 3 轮 · SCAMPER 深化发散（可选）', 'Round 3 · SCAMPER Idea Expansion (Optional)')}</strong>
-        <p>${t('如果感觉创意还不够丰富，可用 SCAMPER（替代/组合/改造/修改/另用/消除/反转）进一步发散；若已有满意创意，可直接进入线下投票收敛。', 'Use SCAMPER if you want to push ideas further, or jump directly to Offline Voting Top 3.')}</p>
+        <strong>${t('第 3 轮 · SCAMPER 深化发散（10 分钟 · 可选）', 'Round 3 · SCAMPER Idea Expansion (10 Min · Optional)')}</strong>
+        <p style="margin-bottom:12px">${t('围绕 SCAMPER 七大维度（替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排）升级前两轮高潜力点子。启动本轮自动清空第 2 轮录音框。', 'Push your best ideas further across 7 SCAMPER lenses. Starting Round 3 opens a fresh transcript.')}</p>
+        ${
+          r3Done
+            ? `<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;margin:0 0 12px;font-size:12.5px;color:#065f46;line-height:1.55">
+                <strong>✓ ${t('第 3 轮 SCAMPER 拓展已完成并汇总核心点子！', 'Round 3 SCAMPER Summarized!')}</strong><br/>
+                ${t('请点击下方按钮进入最后一步：线下投票选出 Top 3 并拍一张合照上传。', 'Click below to proceed to Offline Voting Top 3!')}
+              </div>`
+            : ''
+        }
       `;
+      const skipRow = document.createElement('div');
+      skipRow.className = 'actions';
+      if (!r3Done) {
+        const recRound3 = document.createElement('button');
+        recRound3.type = 'button';
+        recRound3.className = 'accent';
+        recRound3.style.cssText = 'flex:1;padding:12px 16px;font-size:14px';
+        recRound3.textContent = t('🎙 开始第 3 轮 SCAMPER 拓展（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10 min · Fresh)');
+        recRound3.onclick = () => {
+          const cfg = getStep4RoundConfig('scamper');
+          launchStepActivityTimer(3, cfg.seconds, false, cfg);
+        };
+        const goConv = document.createElement('button');
+        goConv.type = 'button';
+        goConv.className = 'ghost';
+        goConv.textContent = t('跳过本轮 → 投票 Top 3', 'Skip → Vote Top 3');
+        goConv.onclick = () => {
+          step4Stage = 'converge';
+          if (autoSpeakReplies) {
+            void voiceController.speakText(
+              t(
+                '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
+                'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
+              )
+            );
+          }
+          render();
+        };
+        skipRow.append(recRound3, goConv);
+      } else {
+        const goConv = document.createElement('button');
+        goConv.type = 'button';
+        goConv.className = 'primary';
+        goConv.style.cssText = 'width:100%;padding:12px 16px;font-size:14px';
+        goConv.textContent = t('进入第 4 环：线下投票 Top 3 →', 'Next: Stage 4 · Offline Voting Top 3 →');
+        goConv.onclick = () => {
+          step4Stage = 'converge';
+          if (autoSpeakReplies) {
+            void voiceController.speakText(
+              t(
+                '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
+                'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
+              )
+            );
+          }
+          render();
+        };
+        skipRow.append(goConv);
+      }
+      box.append(skipRow);
+
+      const scamperHelper = document.createElement('details');
+      scamperHelper.style.marginTop = '10px';
+      scamperHelper.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">✨ ${t('可选：让 AI 生成 SCAMPER 启发点子', 'Optional: Ask AI for SCAMPER Inspiration')}</summary>`;
       if (st.ideaProposals && st.ideaProposals.length > 0) {
         const propWrap = document.createElement('div');
         propWrap.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
-        propWrap.innerHTML = `<strong style="font-size:12.5px">${t('✨ AI SCAMPER 启发方案', '✨ AI SCAMPER Proposals')}</strong>` +
-          st.ideaProposals.map((txt, i) => `<div style="margin:5px 0;font-size:13px"><strong>${i + 1}. </strong>${escapeHtml(txt)}</div>`).join('');
-        box.append(propWrap);
+        propWrap.innerHTML = st.ideaProposals.map((txt, i) => `<div style="margin:5px 0;font-size:13px"><strong>${i + 1}. </strong>${escapeHtml(txt)}</div>`).join('');
+        scamperHelper.append(propWrap);
       }
-      box.append(
+      scamperHelper.append(
         createOptionIterationPanel({
           draftKey: `step3-ideas-${workshop?.id || ''}`,
           title: t('💡 输入或语音说出想用 SCAMPER 改造的方向', '💡 Type or Speak a SCAMPER Direction'),
@@ -4673,35 +4701,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           onSubmit: (feedback) => runStepAction(3, { action: 'regenerate_idea_suggestions', feedback }, []),
         })
       );
-      const skipRow = document.createElement('div');
-      skipRow.className = 'actions';
-      skipRow.style.marginTop = '10px';
-      const recRound3 = document.createElement('button');
-      recRound3.type = 'button';
-      recRound3.className = 'accent';
-      recRound3.textContent = t('🎙 开启第 3 轮 SCAMPER 拓展讨论录音（10 分钟）', '🎙 Start Round 3 SCAMPER Recording (10 min)');
-      recRound3.onclick = () => {
-        const cfg = getStep4RoundConfig('scamper');
-        launchStepActivityTimer(3, cfg.seconds, false, cfg);
-      };
-      const goConv = document.createElement('button');
-      goConv.type = 'button';
-      goConv.className = 'primary';
-      goConv.textContent = t('完成发散 → 进入线下投票收敛 Top 3 →', 'Done Expanding → Offline Voting Top 3 →');
-      goConv.onclick = () => {
-        step4Stage = 'converge';
-        if (autoSpeakReplies) {
-          void voiceController.speakText(
-            t(
-              '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
-              'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-            )
-          );
-        }
-        render();
-      };
-      skipRow.append(recRound3, goConv);
-      box.append(skipRow);
+      box.append(scamperHelper);
     } else {
       const combinedPhoto = (st as any).top3CombinedPhoto as { dataUrl?: string; name?: string } | undefined;
       const hasGeneratedTop3 = top3.some((c) => Boolean(c.title || c.description));
@@ -4858,17 +4858,30 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
         uploadGrid.append(slotEl);
       });
-      box.append(uploadGrid);
+      if (hasGeneratedTop3) {
+        box.append(uploadGrid);
+      } else {
+        const optSlots = document.createElement('details');
+        optSlots.style.marginTop = '10px';
+        optSlots.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">${t('可选：分别上传 3 张单图或补充文字说明', 'Optional: Upload 3 separate photos or notes')}</summary>`;
+        optSlots.append(uploadGrid);
+        box.append(optSlots);
+      }
 
       const genTop3Row = document.createElement('div');
       genTop3Row.className = 'actions';
       genTop3Row.style.marginTop = '12px';
+      if (combinedPhoto?.dataUrl && !hasGeneratedTop3) {
+        genTop3Row.style.display = 'none';
+      }
       const genTop3Btn = document.createElement('button');
       genTop3Btn.type = 'button';
       genTop3Btn.id = 'btn-gen-top3-cards';
-      genTop3Btn.className = 'primary';
+      genTop3Btn.className = hasGeneratedTop3 ? 'ghost' : 'primary';
       genTop3Btn.disabled = busy;
-      genTop3Btn.textContent = t('✨ AI 优化生成 3 张独立创意描述卡', '✨ AI Polish & Generate 3 Idea Concept Cards');
+      genTop3Btn.textContent = hasGeneratedTop3
+        ? t('🔄 重新生成 3 张独立创意描述卡', '🔄 Regenerate 3 Idea Concept Cards')
+        : t('✨ AI 优化生成 3 张独立创意描述卡', '✨ AI Polish & Generate 3 Idea Concept Cards');
       genTop3Btn.onclick = async () => {
         if (!workshop || busy) return;
         busy = true;
@@ -5051,7 +5064,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           sec3d.append(optInfo);
         }
       }
-      sec3d.append(
+      const iter3dDetails = document.createElement('details');
+      iter3dDetails.style.margin = '0 0 10px';
+      iter3dDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${t('可选：补充新想法迭代 3D 原型选项', 'Optional: Add ideas to iterate 3D options')}</summary>`;
+      iter3dDetails.append(
         createOptionIterationPanel({
           draftKey: `step4-3d-${workshop?.id || ''}`,
           title: t('💡 补充新想法并迭代 3D 原型选项', '💡 Add New Ideas & Iterate 3D Prototype Options'),
@@ -5061,6 +5077,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           onSubmit: (feedback) => fetchStep5FormaOptions(true, feedback),
         })
       );
+      sec3d.append(iter3dDetails);
 
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
@@ -5375,6 +5392,9 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         void triggerRegenStoryboardAsync(fb);
       };
       secGen.append(regenStoryBtn);
+      const sbIterDetails = document.createElement('details');
+      sbIterDetails.style.cssText = 'width:100%;margin-top:4px';
+      sbIterDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${t('可选：补充剧情新想法并迭代故事板分镜', 'Optional: Add story ideas & iterate storyboard')}</summary>`;
       const sbIterWrap = createOptionIterationPanel({
         draftKey: `step4-sb-${workshop?.id || ''}`,
         title: t('💡 补充剧情新想法并迭代故事板分镜', '💡 Add Story Ideas & Iterate Storyboard'),
@@ -5384,7 +5404,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         onSubmit: (feedback) => triggerRegenStoryboardAsync(feedback),
       });
       sbIterWrap.style.width = '100%';
-      secGen.append(sbIterWrap);
+      sbIterDetails.append(sbIterWrap);
+      secGen.append(sbIterDetails);
 
       const translatePromptBtn = document.createElement('button');
       translatePromptBtn.type = 'button';

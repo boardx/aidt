@@ -76,8 +76,8 @@ export const STEP_META_EN: Array<{
   },
   {
     title: 'Ideate Solutions',
-    subtitle: 'Diverge with Crazy 8s, refine with SCAMPER, and vote as a team on one winning concept.',
-    prompt: 'Share your sketch ideas below (or start the 8-minute Crazy 8s timer), then evolve the seed idea with SCAMPER and vote.',
+    subtitle: 'Run 3 structured ideation rounds, vote for your Top 3 in 1 photo, and pick 1 concept card for prototyping.',
+    prompt: '① Crazy 8s (8m solo sketch + 10m team share) → ② 30-Min Whiteboard Sticky-Note Brainstorm (IDEO rules, fresh recording) → ③ Optional SCAMPER → ④ Vote Top 3, upload 1 combined photo to generate 3 Idea Cards, and pick 1.',
     tableAction: '📌 Tabletop Activity: Fold an A4 sheet into 8 panels for 8-minute rapid sketching, post on the whiteboard, and dot-vote for 1 winning idea.',
   },
   {
