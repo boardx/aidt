@@ -30,6 +30,11 @@ struct AppState {
     started_at: std::time::Instant,
 }
 
+fn vision_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(1))
+}
+
 async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(json!({
         "ok": true,
@@ -526,14 +531,17 @@ async fn api_step_message(
     }
 
     // Handle optional attached images sent together with the message!
+    // Never discard images beyond model's single-call limit: accept up to 24 images
+    // and process them in sequential batches of `batch_size` (e.g. 3 for 4B models).
     let mut attached_urls: Vec<String> = Vec::new();
     let mut attached_names: Vec<String> = Vec::new();
+    let mut batch_size: usize = 3;
     if let Some(imgs) = body.get("images").and_then(|v| v.as_array()) {
         let (_, max_imgs) = ollama::inspect_model_vision(port, &model).await;
-        let cap = if max_imgs > 0 { max_imgs } else { 4 };
-        for (i, item) in imgs.iter().take(cap).enumerate() {
+        batch_size = if max_imgs > 0 { max_imgs.min(6) } else { 3 };
+        for (i, item) in imgs.iter().take(24).enumerate() {
             let durl = item.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if durl.is_empty() || durl.len() > 8 * 1024 * 1024 {
+            if durl.is_empty() || durl.len() > 16 * 1024 * 1024 {
                 continue;
             }
             let name = item
@@ -547,6 +555,141 @@ async fn api_step_message(
         }
     }
 
+    let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !attached_urls.is_empty() && idx < 6 && async_job {
+        let total_images = attached_urls.len();
+        let total_batches = total_images.div_ceil(batch_size.max(1));
+        let job_id = uuid::Uuid::new_v4().to_string();
+        set_async_job(
+            &job_id,
+            json!({
+                "status": "running",
+                "progress": 5,
+                "message": if total_batches > 1 {
+                    format!("已收到 {total_images} 张图片，将自动分 {total_batches} 批识别（每批最多 {batch_size} 张）…")
+                } else {
+                    format!("正在识别 {total_images} 张附件图片…")
+                },
+                "totalImages": total_images,
+                "batchSize": batch_size,
+                "totalBatches": total_batches
+            }),
+        );
+        let bg_state = state.clone();
+        let bg_ws_id = id.clone();
+        let bg_job_id = job_id.clone();
+        let bg_model = model.clone();
+        let bg_raw_msg = raw_msg.clone();
+        let bg_lang = body.pointer("/engine/lang").and_then(|v| v.as_str()).map(|s| s.to_string());
+        tokio::spawn(async move {
+            let _permit = vision_semaphore().acquire().await;
+            let vision_prompt = match idx {
+                0 => "请仔细识别所有附件图片中的白板与便利贴文字，逐条完整转写，重点提取「目标用户」「具体场景」「遇到的问题」。",
+                1 => "请识别所有附件图片中的访谈笔记、用户原话与关键行为。",
+                2 => "请识别所有附件图片中的用户画像、核心需求、阻碍与 HMW 草稿。",
+                3 => "请识别所有附件图片中的创意点子、草图说明与投票标记。",
+                4 => "请识别所有附件图片中的原型草图、分镜与交互说明。",
+                _ => "请识别所有附件图片中的测试反馈、问题与改进建议。",
+            };
+            let ocr_text = ollama::analyze_images_batched(
+                &bg_model,
+                port,
+                "你是设计思维工作坊的视觉助教。请准确、完整地识别所有附件图片中的便利贴或白板文字，按条目输出中文纯文本，不要编造图片中没有的内容。",
+                vision_prompt,
+                &attached_urls,
+                batch_size,
+                700,
+                |b_idx, b_total, start_n, end_n, tot| {
+                    let pct = 10 + ((b_idx.saturating_sub(1)) * 75) / b_total.max(1);
+                    let msg = if b_total > 1 {
+                        format!("正在分批识别第 {b_idx}/{b_total} 批图片（第 {start_n}–{end_n} 张 / 共 {tot} 张）…")
+                    } else {
+                        format!("正在识别第 {start_n}–{end_n} 张图片（共 {tot} 张）…")
+                    };
+                    set_async_job(
+                        &bg_job_id,
+                        json!({
+                            "status": "running",
+                            "progress": pct,
+                            "message": msg,
+                            "currentBatch": b_idx,
+                            "totalBatches": b_total,
+                            "totalImages": tot
+                        }),
+                    );
+                },
+            )
+            .await
+            .unwrap_or_default();
+
+            set_async_job(
+                &bg_job_id,
+                json!({
+                    "status": "running",
+                    "progress": 88,
+                    "message": format!("全部 {total_images} 张图片识别完成，正在综合整理回复…"),
+                    "totalImages": total_images,
+                    "totalBatches": total_batches
+                }),
+            );
+
+            let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到工作坊" }));
+                return;
+            };
+            if let Some(lang) = bg_lang {
+                latest_ws["engine"]["lang"] = json!(lang);
+            }
+            if latest_ws["steps"][idx].get("boardPhotos").and_then(|v| v.as_array()).is_none() {
+                latest_ws["steps"][idx]["boardPhotos"] = json!([]);
+            }
+            if let Some(arr) = latest_ws["steps"][idx]["boardPhotos"].as_array_mut() {
+                for (durl, name) in attached_urls.iter().zip(attached_names.iter()) {
+                    arr.push(json!({
+                        "id": uuid::Uuid::new_v4().to_string(),
+                        "dataUrl": durl,
+                        "name": name,
+                        "caption": bg_raw_msg,
+                        "ocrText": ocr_text,
+                        "uploadedAt": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
+            let effective_msg = if !ocr_text.trim().is_empty() {
+                if bg_raw_msg.is_empty() {
+                    format!("📷 已发送 {total_images} 张附件图片（分 {total_batches} 批识别），识别内容如下：\n{ocr_text}")
+                } else {
+                    format!("{bg_raw_msg}\n\n【附件图片识别内容（共 {total_images} 张，分 {total_batches} 批）】\n{ocr_text}")
+                }
+            } else if bg_raw_msg.is_empty() {
+                format!("📷 已上传 {total_images} 张附件图片（当前模型不支持识图或未识别到文字）")
+            } else {
+                bg_raw_msg.clone()
+            };
+
+            match workflow::process_step_message(&mut latest_ws, idx, &effective_msg, &bg_model, port).await {
+                Ok(mut extra) => {
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    if let Some(obj) = extra.as_object_mut() {
+                        obj.insert("workshop".to_string(), latest_ws);
+                    }
+                    set_async_job(&bg_job_id, json!({ "status": "done", "progress": 100, "result": extra }));
+                }
+                Err(e) => {
+                    set_async_job(&bg_job_id, json!({ "status": "error", "error": e }));
+                }
+            }
+        });
+        return Json(json!({
+            "jobId": job_id,
+            "async": true,
+            "totalImages": total_images,
+            "batchSize": batch_size,
+            "totalBatches": total_batches
+        }))
+        .into_response();
+    }
+
     let mut effective_msg = raw_msg.clone();
     if !attached_urls.is_empty() && idx < 6 {
         let vision_prompt = match idx {
@@ -557,13 +700,15 @@ async fn api_step_message(
             4 => "请识别所有附件图片中的原型草图、分镜与交互说明。",
             _ => "请识别所有附件图片中的测试反馈、问题与改进建议。",
         };
-        let ocr_text = ollama::analyze_images(
+        let ocr_text = ollama::analyze_images_batched(
             &model,
             port,
             "你是设计思维工作坊的视觉助教。请准确、完整地识别所有附件图片中的便利贴或白板文字，按条目输出中文纯文本，不要编造图片中没有的内容。",
             vision_prompt,
             &attached_urls,
+            batch_size,
             650,
+            |_, _, _, _, _| {},
         )
         .await
         .unwrap_or_default();
@@ -3024,6 +3169,7 @@ async fn api_step_action(
                     _ => "请仔细识别这张测试反馈网格/白板照片中的所有正面反馈、负面问题、疑问与新点子。",
                 };
                 tokio::spawn(async move {
+                    let _permit = vision_semaphore().acquire().await;
                     let ocr_text = ollama::analyze_image(
                         &bg_model,
                         port,
@@ -3115,7 +3261,192 @@ async fn api_step_action(
                 .unwrap_or("小组限时讨论")
                 .trim()
                 .to_string();
-            // Gather OCR text from all uploaded whiteboard/sticky-note photos in this step (and lazily OCR any photo uploaded before v2.2.2)
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(
+                    &job_id,
+                    json!({
+                        "status": "running",
+                        "progress": 5,
+                        "message": "正在整理讨论录音与白板照片…"
+                    }),
+                );
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let _permit = vision_semaphore().acquire().await;
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到工作坊" }));
+                        return;
+                    };
+                    let (_, max_imgs) = ollama::inspect_model_vision(port, &bg_model).await;
+                    let batch_size = if max_imgs > 0 { max_imgs.min(6) } else { 3 };
+
+                    let mut photo_texts: Vec<String> = Vec::new();
+                    let mut pending_indices: Vec<usize> = Vec::new();
+                    let mut pending_urls: Vec<String> = Vec::new();
+                    let photo_count = latest_ws["steps"][idx]
+                        .get("boardPhotos")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    for pi in 0..photo_count {
+                        let existing_ocr = latest_ws
+                            .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/ocrText"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if !existing_ocr.is_empty() {
+                            photo_texts.push(existing_ocr);
+                        } else {
+                            let durl = latest_ws
+                                .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/dataUrl"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !durl.is_empty() && !bg_model.trim().is_empty() {
+                                pending_indices.push(pi);
+                                pending_urls.push(durl);
+                            }
+                        }
+                    }
+
+                    if !pending_urls.is_empty() {
+                        let total_pending = pending_urls.len();
+                        let total_batches = total_pending.div_ceil(batch_size.max(1));
+                        for (bi, chunk) in pending_urls.chunks(batch_size.max(1)).enumerate() {
+                            let start_n = bi * batch_size + 1;
+                            let end_n = (bi * batch_size + chunk.len()).min(total_pending);
+                            let pct = 10 + (bi * 65) / total_batches.max(1);
+                            set_async_job(
+                                &bg_job_id,
+                                json!({
+                                    "status": "running",
+                                    "progress": pct,
+                                    "message": if total_batches > 1 {
+                                        format!("正在分批识别第 {}/{total_batches} 批白板照片（第 {start_n}–{end_n} 张 / 共 {total_pending} 张）…", bi + 1)
+                                    } else {
+                                        format!("正在识别白板照片（共 {total_pending} 张）…")
+                                    }
+                                }),
+                            );
+                            let batch_prompt = format!(
+                                "请准确识别这批白板/便利贴照片（第 {start_n}–{end_n} 张，共 {total_pending} 张）中的所有手写或打印文字，按条目输出中文纯文本，不要遗漏任何便利贴。"
+                            );
+                            if let Ok(ocr) = ollama::analyze_images(
+                                &bg_model,
+                                port,
+                                "你是设计思维工作坊的视觉助教。请准确识别图片中每一张便利贴或白板手写文字，按条目输出中文纯文本。",
+                                &batch_prompt,
+                                chunk,
+                                700,
+                            )
+                            .await
+                            {
+                                if !ocr.trim().is_empty() {
+                                    for &orig_pi in &pending_indices[bi * batch_size..(bi * batch_size + chunk.len()).min(total_pending)] {
+                                        latest_ws["steps"][idx]["boardPhotos"][orig_pi]["ocrText"] = json!(ocr);
+                                    }
+                                    photo_texts.push(ocr);
+                                }
+                            }
+                        }
+                    }
+
+                    set_async_job(
+                        &bg_job_id,
+                        json!({
+                            "status": "running",
+                            "progress": 80,
+                            "message": "正在结合讨论录音与全部白板照片生成 AI 总结…"
+                        }),
+                    );
+
+                    let combined_input = match (transcript.is_empty(), photo_texts.is_empty()) {
+                        (false, false) => format!(
+                            "【语音讨论记录】\n{transcript}\n\n【已上传白板/便利贴照片识别内容】\n{}",
+                            photo_texts.join("\n---\n")
+                        ),
+                        (true, false) => format!("【已上传白板/便利贴照片识别内容】\n{}", photo_texts.join("\n---\n")),
+                        _ => transcript.clone(),
+                    };
+
+                    let (mut summary, ai) = workflow::summarize_activity_discussion(
+                        &latest_ws,
+                        idx,
+                        &combined_input,
+                        duration_secs,
+                        &activity_title,
+                        &bg_model,
+                        port,
+                    )
+                    .await;
+                    set_async_job(
+                        &bg_job_id,
+                        json!({
+                            "status": "running",
+                            "progress": 92,
+                            "message": "正在自动提取并回填本步字段…"
+                        }),
+                    );
+                    let filled_keys = workflow::backfill_fields_from_activity_transcript(
+                        &mut latest_ws,
+                        idx,
+                        &combined_input,
+                        &bg_model,
+                        port,
+                    )
+                    .await;
+                    if !filled_keys.is_empty() {
+                        summary.push_str(&format!("\n\n✓ 已自动从讨论中提取并回填字段：{}", filled_keys.join("、")));
+                    }
+                    latest_ws["steps"][idx]["liveTranscript"] = json!(transcript);
+                    if latest_ws["steps"][idx].get("activityLogs").and_then(|v| v.as_array()).is_none() {
+                        latest_ws["steps"][idx]["activityLogs"] = json!([]);
+                    }
+                    if let Some(arr) = latest_ws["steps"][idx]["activityLogs"].as_array_mut() {
+                        arr.push(json!({
+                            "id": uuid::Uuid::new_v4().to_string(),
+                            "title": activity_title,
+                            "durationSeconds": duration_secs,
+                            "transcript": transcript,
+                            "summary": summary,
+                            "aiPowered": ai,
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    if let Some(notes) = latest_ws.pointer_mut(&format!("/steps/{idx}/notes")).and_then(|v| v.as_array_mut()) {
+                        let user_msg = if transcript.is_empty() {
+                            format!("⏱ 完成「{activity_title}」（计时结束）")
+                        } else {
+                            format!("🎙 「{activity_title}」小组讨论录音转录：\n{transcript}")
+                        };
+                        notes.push(json!({
+                            "value": user_msg,
+                            "reply": summary,
+                            "aiPowered": ai,
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    set_async_job(
+                        &bg_job_id,
+                        json!({
+                            "status": "done",
+                            "progress": 100,
+                            "result": { "workshop": latest_ws, "summary": summary }
+                        }),
+                    );
+                });
+                return Json(json!({ "jobId": job_id, "async": true })).into_response();
+            }
+
+            // Synchronous fallback (if asyncJob not requested)
             let mut photo_texts: Vec<String> = Vec::new();
             let photo_count = ws["steps"][idx]
                 .get("boardPhotos")
@@ -3679,7 +4010,7 @@ async fn main() {
         .route("/api/workshops/:id/report/markdown", get(api_report_markdown))
         .route("/api/workshops/:id/report", put(api_report_put))
         .fallback(get(static_handler))
-        .layer(DefaultBodyLimit::max(30 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(80 * 1024 * 1024))
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));

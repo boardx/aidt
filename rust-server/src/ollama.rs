@@ -402,7 +402,7 @@ pub async fn analyze_images(
     if raw_images.is_empty() {
         return Err("缺少图片数据".to_string());
     }
-    let client = loopback_client(120);
+    let client = loopback_client(300);
     let payload = json!({
         "model": model,
         "messages": [
@@ -436,6 +436,77 @@ pub async fn analyze_images(
         .unwrap_or("")
         .trim()
         .to_string())
+}
+
+pub async fn analyze_images_batched<F>(
+    model: &str,
+    port: u16,
+    system: &str,
+    user_prompt: &str,
+    data_urls: &[String],
+    batch_size: usize,
+    num_predict: i32,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(usize, usize, usize, usize, usize),
+{
+    if data_urls.is_empty() {
+        return Err("缺少图片数据".to_string());
+    }
+    let step = batch_size.clamp(1, 6);
+    let total = data_urls.len();
+    let total_batches = total.div_ceil(step);
+    let mut parts: Vec<String> = Vec::new();
+    let mut last_err: Option<String> = None;
+
+    for (bi, chunk) in data_urls.chunks(step).enumerate() {
+        let start_num = bi * step + 1;
+        let end_num = (bi * step + chunk.len()).min(total);
+        on_progress(bi + 1, total_batches, start_num, end_num, total);
+
+        let batch_prompt = if total_batches > 1 {
+            format!(
+                "{user_prompt}\n\n（当前为第 {}/{} 批，包含第 {}–{} 张图片，共 {} 张。请准确完整提取本批所有图片中的文字与要点。）",
+                bi + 1,
+                total_batches,
+                start_num,
+                end_num,
+                total
+            )
+        } else {
+            user_prompt.to_string()
+        };
+
+        match analyze_images(model, port, system, &batch_prompt, chunk, num_predict).await {
+            Ok(text) if !text.trim().is_empty() => {
+                if total_batches > 1 {
+                    parts.push(format!(
+                        "【第 {}–{} 张图片识别内容（第 {}/{} 批）】\n{}",
+                        start_num,
+                        end_num,
+                        bi + 1,
+                        total_batches,
+                        text.trim()
+                    ));
+                } else {
+                    parts.push(text.trim().to_string());
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+
+    if !parts.is_empty() {
+        Ok(parts.join("\n\n"))
+    } else if let Some(err) = last_err {
+        Err(err)
+    } else {
+        Ok(String::new())
+    }
 }
 
 pub async fn analyze_image(

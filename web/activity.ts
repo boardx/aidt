@@ -151,7 +151,12 @@ export interface ActivityModalOptions {
   onSaveTranscript?: (transcript: string) => Promise<void>;
   onUploadPhoto: (file: File) => Promise<BoardPhoto[]>;
   onDeletePhoto?: (photoId: string) => Promise<BoardPhoto[]>;
-  onSummarize: (transcript: string, elapsedSeconds: number, title: string) => Promise<string>;
+  onSummarize: (
+    transcript: string,
+    elapsedSeconds: number,
+    title: string,
+    onProgress?: (msg: string, pct: number) => void
+  ) => Promise<string>;
   onSpeakReminder?: (text: string) => void;
   onClose?: () => void;
 }
@@ -538,8 +543,21 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       );
     }
 
+    summaryBoxEl.hidden = false;
+    summaryBoxEl.innerHTML = `
+      <div class="activity-summary-head">${t('⏳ AI 正在处理讨论录音与白板照片…', '⏳ AI is analyzing transcript & whiteboard photos…')}</div>
+      <div class="activity-summary-progress-msg" id="act-summary-progress-msg">${t('正在准备分析任务，请稍候…', 'Preparing analysis…')}</div>
+      <div class="activity-summary-progress-track"><div class="activity-summary-progress-fill" id="act-summary-progress-fill" style="width:6%"></div></div>
+    `;
+
     try {
-      const summary = await opts.onSummarize(transcript, Math.max(elapsedSeconds, 1), title);
+      const summary = await opts.onSummarize(transcript, Math.max(elapsedSeconds, 1), title, (msg, pct) => {
+        const msgEl = summaryBoxEl.querySelector('#act-summary-progress-msg') as HTMLElement | null;
+        const fillEl = summaryBoxEl.querySelector('#act-summary-progress-fill') as HTMLElement | null;
+        if (msgEl && msg) msgEl.textContent = `${msg} (${Math.round(pct)}%)`;
+        if (fillEl) fillEl.style.width = `${Math.max(5, Math.min(100, Math.round(pct)))}%`;
+        finishBtn.textContent = `⏳ ${Math.round(pct)}%`;
+      });
       summaryBoxEl.hidden = false;
       summaryBoxEl.innerHTML = `
         <div class="activity-summary-head">${t('✨ AI 引导师自动总结（已写入本步对话）', '✨ AI Facilitator Summary (saved to this step)')}</div>
@@ -622,6 +640,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   };
 
   let uploadingPhotos = false;
+  const pendingPhotoQueue: File[] = [];
   const handlePhotoFiles = async (rawFiles: File[]) => {
     const files = rawFiles.filter(isImageFile);
     if (!files.length) {
@@ -630,15 +649,28 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       }
       return;
     }
-    if (uploadingPhotos) return;
+    pendingPhotoQueue.push(...files);
+    if (uploadingPhotos) {
+      setPhotoStatus(
+        t(`已加入上传队列，等待处理（队列中还有 ${pendingPhotoQueue.length} 张）…`, `Queued ${pendingPhotoQueue.length} photo(s) for upload…`),
+        'info'
+      );
+      return;
+    }
     uploadingPhotos = true;
     let okCount = 0;
+    let totalProcessed = 0;
     let lastErr = '';
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      while (pendingPhotoQueue.length > 0) {
+        const file = pendingPhotoQueue.shift()!;
+        totalProcessed += 1;
+        const remainingInQueue = pendingPhotoQueue.length;
         setPhotoStatus(
-          t(`⏳ 正在上传照片 (${i + 1}/${files.length})：${file.name}…`, `⏳ Uploading photo (${i + 1}/${files.length}): ${file.name}…`),
+          t(
+            `⏳ 正在上传第 ${totalProcessed} 张照片（队列剩余 ${remainingInQueue} 张）：${file.name}…`,
+            `⏳ Uploading photo #${totalProcessed} (${remainingInQueue} queued): ${file.name}…`
+          ),
           'info'
         );
         try {
@@ -651,7 +683,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       }
       if (okCount > 0 && !lastErr) {
         setPhotoStatus(
-          t(`✓ 已成功上传 ${okCount} 张照片（AI 正在后台识别文字）`, `✓ Uploaded ${okCount} photo(s) (AI OCR running in background)`),
+          t(`✓ 已成功上传 ${okCount} 张照片（AI 正在后台按批次排队识别文字）`, `✓ Uploaded ${okCount} photo(s) (AI OCR queued in background)`),
           'ok'
         );
       } else if (okCount > 0 && lastErr) {

@@ -87,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.17';
+let appVersion = '2.2.18';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -697,7 +697,7 @@ let modelCatalog: ModelCatalogItem[] = [];
 let hardwareInfo: HardwareRecommendation | null = null;
 let onboardingFirstLaunch = false;
 let voiceInterimText = '';
-let pendingUserMessage: { stepIndex: number; text: string } | null = null;
+let pendingUserMessage: { stepIndex: number; text: string; progressMsg?: string; progressPct?: number } | null = null;
 let facilitatorSpeechSpeed = 1;
 try {
   const savedSpeed = Number(localStorage.getItem('aidt_speech_speed_v1'));
@@ -1130,22 +1130,40 @@ function launchStepActivityTimer(stepIdx: number, customSeconds?: number, autoTr
       render();
       return workshop.steps[stepIdx]?.boardPhotos || [];
     },
-    onSummarize: async (transcript, elapsedSeconds, actTitle) => {
+    onSummarize: async (transcript, elapsedSeconds, actTitle, onProgress) => {
       if (!workshop) return '';
-      const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'summarize_activity',
-          transcript,
-          durationSeconds: elapsedSeconds,
-          activityTitle: actTitle,
-          engine: currentEnginePayload(),
-        }),
-      });
-      workshop = res.workshop;
-      render();
-      const logs = workshop.steps[stepIdx]?.activityLogs || [];
+      const startRes = await api<{ workshop?: Workshop; jobId?: string; async?: boolean }>(
+        `/api/workshops/${workshop.id}/steps/${stepIdx}/action`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'summarize_activity',
+            transcript,
+            durationSeconds: elapsedSeconds,
+            activityTitle: actTitle,
+            engine: currentEnginePayload(),
+            asyncJob: true,
+          }),
+        }
+      );
+      let finalWs = startRes.workshop;
+      let summaryText = '';
+      if (startRes.jobId) {
+        const done = await pollAsyncJobWithProgress<{ workshop: Workshop; summary?: string }>(
+          startRes.jobId,
+          onProgress,
+          1_800_000
+        );
+        finalWs = done.workshop;
+        summaryText = done.summary || '';
+      }
+      if (finalWs) {
+        workshop = finalWs;
+        render();
+      }
+      const logs = workshop?.steps[stepIdx]?.activityLogs || [];
       return (
+        summaryText ||
         logs[logs.length - 1]?.summary ||
         t('已将讨论记录与总结归档至本步对话中。', 'Discussion transcript & summary archived to this step.')
       );
@@ -2767,15 +2785,11 @@ function renderStage() {
                           `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
                           `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
                         )
-                }
-              </button>
-              <button type="button" class="table-act-btn" id="btn-step-board-photo-upload" title="${t('点击选择照片，或直接将照片拖拽到此黄色提示栏', 'Click to select photos, or drag & drop photos onto this bar')}">
-                ${t('📷 上传/拖入白板照片', '📷 Upload/Drop Photos')}${st.boardPhotos?.length ? ` (${st.boardPhotos.length})` : ''}
+                }${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}
               </button>
               <button type="button" class="table-act-btn" id="btn-step-method-guide">
                 ${t('💡 本步方法微课', '💡 Method Guide')}
               </button>
-              <input type="file" id="step-board-photo-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
             </div>
             ${
               st.boardPhotos?.length
@@ -2820,11 +2834,21 @@ function renderStage() {
             ${st.confirmed ? `<button id="btn-back-home">${t('返回工作坊总览', 'Back to Overview')}</button>` : ''}
           </div>
         </div>
-        <div class="composer">
+        <div class="composer" id="chat-composer">
+          <div class="composer-drop-overlay" aria-hidden="true">
+            <span>📎 ${t('松开鼠标即可添加图片附件（支持多张，超过模型单批上限将自动分批识别）', 'Drop images here to attach (auto-batched when exceeding model per-call limit)')}</span>
+          </div>
           ${(() => {
             const staged = getComposerImages(idx);
             if (!staged.length) return '';
-            return `<div class="composer-attachments" style="display:flex;gap:8px;flex-wrap:wrap;padding:6px 8px 4px;border-bottom:1px solid var(--border)">
+            const batchCap = Math.max(1, getMaxComposerImages());
+            const batches = Math.ceil(staged.length / batchCap);
+            return `<div class="composer-attachments" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 8px 4px;border-bottom:1px solid var(--border)">
+              ${
+                batches > 1
+                  ? `<div style="width:100%;font-size:11px;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:3px 8px">📦 ${t(`已添加 ${staged.length} 张图片，将自动分 ${batches} 批识别（当前模型每批最多 ${batchCap} 张），全程展示进度`, `${staged.length} images attached — will auto-process in ${batches} batches (${batchCap}/batch) with live progress`)}</div>`
+                  : ''
+              }
               ${staged
                 .map(
                   (img) => `<div style="position:relative;display:inline-flex;align-items:center;gap:6px;background:#f7f5f0;border:1px solid var(--border);border-radius:8px;padding:3px 6px 3px 3px">
@@ -2836,7 +2860,7 @@ function renderStage() {
                 .join('')}
             </div>`;
           })()}
-          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，支持粘贴/拖拽附件图片并与文字一同发送，Enter 发送，Shift+Enter 换行', 'Type discussion & attach/paste images to send together… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
+          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，支持粘贴或直接拖拽多张图片到此输入框（超 3 张自动分批识别），Enter 发送，Shift+Enter 换行', 'Type discussion or drag & drop multiple images here (auto-batched)… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
           <div class="composerbar">
             <div style="display:flex;align-items:center;gap:6px">
               <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>${t('填入演示资料', 'Fill Demo Data')}</button>
@@ -2846,10 +2870,10 @@ function renderStage() {
                 if (maxImgs <= 0) {
                   return `<span style="font-size:11px;color:var(--muted);padding:4px 8px;border:1px dashed var(--border);border-radius:8px" title="${t('当前模型仅支持纯文本，切换至 Qwen3.5 4B / 9B 等多模态模型即可上传图片附件', 'Current model is text-only. Switch to Qwen3.5 4B/9B for image attachments.')}">📷 ${t('当前模型不支持识图', 'Text-only model')}</span>`;
                 }
-                const full = curCount >= maxImgs;
-                return `<label class="ghost" style="cursor:${busy || full ? 'not-allowed' : 'pointer'};opacity:${full ? '0.6' : '1'};display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);margin:0" title="${t(`当前模型支持最多 ${maxImgs} 张图片附件，将与输入框文字一同发送`, `Active model supports up to ${maxImgs} image attachments sent together with your text`)}">
-                  📷 ${t(`图片 (${curCount}/${maxImgs})`, `Images (${curCount}/${maxImgs})`)}
-                  <input id="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden ${busy || full ? 'disabled' : ''} />
+                const full = curCount >= 24;
+                return `<label class="ghost" style="cursor:${busy || full ? 'not-allowed' : 'pointer'};opacity:${full ? '0.6' : '1'};display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);margin:0" title="${t(`支持一次选择或拖拽多张图片（最多 24 张）；当前模型每批处理 ${maxImgs} 张，超出将自动分批识别`, `Attach up to 24 images; auto-batched in chunks of ${maxImgs} for active model`)}">
+                  📷 ${curCount > 0 ? t(`图片 (${curCount} 张)`, `Images (${curCount})`) : t('添加图片', 'Add Images')}
+                  <input id="composer-image-input" type="file" accept="image/*,.heic,.heif" multiple hidden ${busy || full ? 'disabled' : ''} />
                 </label>`;
               })()}
             </div>
@@ -2885,7 +2909,7 @@ function renderStage() {
   `;
   }
 
-  // 0. Step Activity Timer + Whiteboard Photo Upload bindings
+  // 0. Step Activity Timer bindings (photo upload lives inside the timer/recording modal)
   appEl.querySelector('#btn-step-activity-timer')?.addEventListener('click', () => {
     if (idx === 1 && !st.ready) {
       launchStepActivityTimer(1, 300, false);
@@ -2896,57 +2920,6 @@ function renderStage() {
   appEl.querySelector('#btn-step-method-guide')?.addEventListener('click', () => {
     openStepMethodModal(idx, () => void go(9));
   });
-  const boardPhotoInput = appEl.querySelector('#step-board-photo-input') as HTMLInputElement | null;
-  const boardPhotoBtn = appEl.querySelector('#btn-step-board-photo-upload') as HTMLButtonElement | null;
-  const tableActionCard = appEl.querySelector('#step-table-action-card') as HTMLElement | null;
-  const uploadStepBoardFiles = async (rawFiles: File[]) => {
-    const files = rawFiles.filter(
-      (f) => (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i.test(f.name || '')
-    );
-    if (!files.length) {
-      if (rawFiles.length) showToast(t('请上传图片文件（JPG / PNG / WebP / HEIC）', 'Please upload image files'), 'error');
-      return;
-    }
-    for (const f of files) {
-      try {
-        await uploadBoardPhotoForStep(idx, f);
-      } catch (err) {
-        showToast((err as Error).message || t('上传照片失败', 'Failed to upload photo'), 'error');
-      }
-    }
-  };
-  boardPhotoBtn?.addEventListener('click', () => boardPhotoInput?.click());
-  boardPhotoInput?.addEventListener('change', async () => {
-    const files = Array.from(boardPhotoInput.files || []);
-    if (!files.length) return;
-    await uploadStepBoardFiles(files);
-    boardPhotoInput.value = '';
-  });
-  if (tableActionCard) {
-    let barDragDepth = 0;
-    tableActionCard.addEventListener('dragenter', (ev) => {
-      ev.preventDefault();
-      barDragDepth += 1;
-      tableActionCard.classList.add('is-dragover');
-    });
-    tableActionCard.addEventListener('dragover', (ev) => {
-      ev.preventDefault();
-      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
-      tableActionCard.classList.add('is-dragover');
-    });
-    tableActionCard.addEventListener('dragleave', (ev) => {
-      ev.preventDefault();
-      barDragDepth = Math.max(0, barDragDepth - 1);
-      if (barDragDepth === 0) tableActionCard.classList.remove('is-dragover');
-    });
-    tableActionCard.addEventListener('drop', (ev) => {
-      ev.preventDefault();
-      barDragDepth = 0;
-      tableActionCard.classList.remove('is-dragover');
-      const files = Array.from(ev.dataTransfer?.files || []);
-      if (files.length) void uploadStepBoardFiles(files);
-    });
-  }
   appEl.querySelectorAll<HTMLImageElement>('.board-photo-chip img').forEach((img) => {
     img.style.cursor = 'zoom-in';
     img.addEventListener('click', () => {
@@ -3024,16 +2997,23 @@ function renderStage() {
 
     const typingDiv = document.createElement('div');
     typingDiv.className = 'turn ai-typing-turn';
+    const progPct = pendingUserMessage.progressPct;
+    const progMsg = pendingUserMessage.progressMsg;
     typingDiv.innerHTML = `
       <div class="turn-head">
         <span class="avatar">AI</span>
         <strong>AIDT · ${escapeHtml(stepTitle)}</strong>
-        <span class="ai-badge">${t('正在思考…', 'Thinking…')}</span>
+        <span class="ai-badge" id="ai-typing-badge">${progPct !== undefined ? `${Math.round(progPct)}%` : t('正在思考…', 'Thinking…')}</span>
       </div>
       <div class="typing-dots">
         <span></span><span></span><span></span>
-        <em>${t('消息已发送，本地模型正在理解并提取关键信息…', 'Sent — local AI is understanding your message…')}</em>
+        <em id="ai-typing-progress-msg">${escapeHtml(progMsg || t('消息已发送，本地模型正在理解并提取关键信息…', 'Sent — local AI is understanding your message…'))}</em>
       </div>
+      ${
+        progPct !== undefined
+          ? `<div class="ai-progress-track"><div class="ai-progress-fill" id="ai-typing-progress-fill" style="width:${Math.max(4, Math.min(100, Math.round(progPct)))}%"></div></div>`
+          : `<div class="ai-progress-track" id="ai-typing-progress-track" hidden><div class="ai-progress-fill" id="ai-typing-progress-fill" style="width:0%"></div></div>`
+      }
     `;
     notesSlot.append(typingDiv);
   }
@@ -3100,7 +3080,7 @@ function renderStage() {
   const demoBtn = appEl.querySelector('#btn-fill-demo') as HTMLButtonElement;
   const composerImgInput = appEl.querySelector('#composer-image-input') as HTMLInputElement | null;
 
-  const stageComposerImageFiles = (files: File[]) => {
+  const stageComposerImageFiles = async (files: File[]) => {
     if (busy) return;
     const maxImgs = getMaxComposerImages();
     if (maxImgs <= 0) {
@@ -3114,41 +3094,57 @@ function renderStage() {
       );
       return;
     }
+    const MAX_COMPOSER_TOTAL = 24;
     const existing = getComposerImages(idx);
-    const remaining = maxImgs - existing.length;
+    const remaining = MAX_COMPOSER_TOTAL - existing.length;
     if (remaining <= 0) {
       showToast(
-        t(`当前模型单条消息最多支持 ${maxImgs} 张图片附件。`, `Active model supports up to ${maxImgs} images per message.`),
+        t(`单条消息最多可添加 ${MAX_COMPOSER_TOTAL} 张图片附件。`, `Up to ${MAX_COMPOSER_TOTAL} images per message.`),
         'warn'
       );
       return;
     }
-    const validFiles = files.filter((f) => f.type.startsWith('image/')).slice(0, remaining);
-    if (files.filter((f) => f.type.startsWith('image/')).length > remaining) {
+    const isImgFile = (f: File) =>
+      (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i.test(f.name || '');
+    const allImgs = files.filter(isImgFile);
+    if (!allImgs.length) {
+      if (files.length) showToast(t('请拖入图片文件（JPG / PNG / WebP / HEIC）', 'Please drop image files'), 'warn');
+      return;
+    }
+    const validFiles = allImgs.slice(0, remaining);
+    if (allImgs.length > remaining) {
       showToast(
-        t(`已按当前模型上限保留前 ${remaining} 张图片（最多 ${maxImgs} 张）。`, `Kept ${remaining} image(s) within model limit (${maxImgs} max).`),
+        t(`已保留前 ${remaining} 张图片（单次最多 ${MAX_COMPOSER_TOTAL} 张）。`, `Kept first ${remaining} image(s) (max ${MAX_COMPOSER_TOTAL}).`),
         'warn'
       );
     }
-    validFiles.forEach((file) => {
-      if (file.size > 8 * 1024 * 1024) {
-        showToast(t(`图片「${file.name}」超过 8 MB，已跳过`, `Image "${file.name}" exceeds 8 MB`), 'warn');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        if (!dataUrl) return;
+    for (const file of validFiles) {
+      try {
+        const dataUrl = await compressImageFileToDataUrl(file);
+        if (!dataUrl) continue;
         const cur = getComposerImages(idx);
-        if (cur.length >= getMaxComposerImages()) return;
+        if (cur.length >= MAX_COMPOSER_TOTAL) break;
         pendingComposerImages.set(idx, [
           ...cur,
           { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: file.name || `图片${cur.length + 1}.jpg`, dataUrl },
         ]);
-        render();
-      };
-      reader.readAsDataURL(file);
-    });
+      } catch {
+        showToast(t(`读取图片「${file.name}」失败，已跳过`, `Failed to read "${file.name}"`), 'warn');
+      }
+    }
+    const afterCount = getComposerImages(idx).length;
+    if (afterCount > maxImgs) {
+      const batches = Math.ceil(afterCount / maxImgs);
+      showToast(
+        t(
+          `已添加 ${afterCount} 张图片，发送后将自动分 ${batches} 批识别（每批 ${maxImgs} 张）`,
+          `Attached ${afterCount} images — will auto-process in ${batches} batches (${maxImgs}/batch)`
+        ),
+        'ok',
+        4000
+      );
+    }
+    render();
   };
 
   appEl.querySelectorAll<HTMLButtonElement>('.btn-remove-staged-img').forEach((btn) => {
@@ -3164,7 +3160,7 @@ function renderStage() {
 
   composerImgInput?.addEventListener('change', () => {
     const list = composerImgInput.files ? Array.from(composerImgInput.files) : [];
-    if (list.length) stageComposerImageFiles(list);
+    if (list.length) void stageComposerImageFiles(list);
     composerImgInput.value = '';
   });
   input?.addEventListener('paste', (ev) => {
@@ -3179,19 +3175,45 @@ function renderStage() {
     }
     if (imgFiles.length) {
       ev.preventDefault();
-      stageComposerImageFiles(imgFiles);
+      void stageComposerImageFiles(imgFiles);
     }
   });
-  input?.addEventListener('dragover', (ev) => {
-    if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault();
-  });
-  input?.addEventListener('drop', (ev) => {
-    const list = ev.dataTransfer?.files ? Array.from(ev.dataTransfer.files).filter((f) => f.type.startsWith('image/')) : [];
-    if (list.length) {
+  const composerEl = appEl.querySelector('#chat-composer') as HTMLElement | null;
+  if (composerEl) {
+    let compDragDepth = 0;
+    const hasFiles = (ev: DragEvent) =>
+      Boolean(ev.dataTransfer?.types && (Array.from(ev.dataTransfer.types).includes('Files') || ev.dataTransfer.files?.length));
+    composerEl.addEventListener('dragenter', (ev) => {
+      if (!hasFiles(ev)) return;
       ev.preventDefault();
-      stageComposerImageFiles(list);
-    }
-  });
+      ev.stopPropagation();
+      compDragDepth += 1;
+      composerEl.classList.add('is-dragover');
+    });
+    composerEl.addEventListener('dragover', (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      composerEl.classList.add('is-dragover');
+    });
+    composerEl.addEventListener('dragleave', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      compDragDepth = Math.max(0, compDragDepth - 1);
+      if (compDragDepth === 0) composerEl.classList.remove('is-dragover');
+    });
+    composerEl.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      compDragDepth = 0;
+      composerEl.classList.remove('is-dragover');
+      const list = ev.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : [];
+      if (list.length) {
+        void stageComposerImageFiles(list);
+      }
+    });
+  }
 
   // Disable composer in Step 04 only during pure button-selection phases (vote/ready), NOT in 'start'!
   if (idx === 3 && !['start', 'sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {
@@ -5312,6 +5334,31 @@ async function runStepAction(stepIndex: number, body: Record<string, unknown>, m
   }
 }
 
+async function pollAsyncJobWithProgress<T>(
+  jobId: string,
+  onProgress?: (msg: string, pct: number) => void,
+  timeoutMs = 1_800_000
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => window.setTimeout(r, 1200));
+    const poll = await api<{ status: string; progress?: number; message?: string; result?: T; error?: string }>(
+      `/api/jobs/${encodeURIComponent(jobId)}`
+    );
+    if (poll.status === 'running' && onProgress) {
+      onProgress(poll.message || '', typeof poll.progress === 'number' ? poll.progress : 15);
+    }
+    if (poll.status === 'done' && poll.result !== undefined) {
+      onProgress?.('', 100);
+      return poll.result;
+    }
+    if (poll.status === 'error') {
+      throw new Error(poll.error || t('后台任务执行失败', 'Background job failed'));
+    }
+  }
+  throw new Error(t('处理耗时过长，请稍后重试。', 'Processing timed out.'));
+}
+
 async function apiWithJobPoll<T>(url: string, payload: Record<string, unknown>): Promise<T> {
   const startRes = await api<{ jobId?: string; status?: string } & T>(url, {
     method: 'POST',
@@ -5680,23 +5727,66 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
         ? `${msg}\n📷 ${t(`附带 ${stagedImgs.length} 张图片，正在识别…`, `${stagedImgs.length} attached image(s), analyzing…`)}`
         : `📷 ${t(`已发送 ${stagedImgs.length} 张图片，正在识别便利贴内容…`, `Sent ${stagedImgs.length} image(s), analyzing…`)}`
       : msg;
-  pendingUserMessage = { stepIndex, text: optimisticLabel };
+  const batchCap = Math.max(1, getMaxComposerImages());
+  const estBatches = stagedImgs.length > 0 ? Math.ceil(stagedImgs.length / batchCap) : 0;
+  const initProgressMsg =
+    stagedImgs.length > 0
+      ? estBatches > 1
+        ? t(
+            `已发送 ${stagedImgs.length} 张图片，将自动分 ${estBatches} 批识别（每批最多 ${batchCap} 张）…`,
+            `Sent ${stagedImgs.length} images — processing in ${estBatches} batches (${batchCap}/batch)…`
+          )
+        : t(`正在识别 ${stagedImgs.length} 张附件图片…`, `Analyzing ${stagedImgs.length} attached image(s)…`)
+      : undefined;
+  pendingUserMessage = {
+    stepIndex,
+    text: optimisticLabel,
+    progressMsg: initProgressMsg,
+    progressPct: stagedImgs.length > 0 ? 5 : undefined,
+  };
   busy = true;
   renderTopbar();
   render();
   let succeeded = false;
   try {
-    const res = await api<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
-      `/api/workshops/${workshop.id}/steps/${stepIndex}/message`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          message: msg,
-          images: stagedImgs.map((x) => ({ name: x.name, dataUrl: x.dataUrl })),
-          engine: currentEnginePayload(),
-        }),
-      }
-    );
+    const startRes = await api<{
+      workshop?: Workshop;
+      reply?: string;
+      generateDiscoveryCard?: boolean;
+      jobId?: string;
+      async?: boolean;
+    }>(`/api/workshops/${workshop.id}/steps/${stepIndex}/message`, {
+      method: 'POST',
+      body: JSON.stringify({
+        message: msg,
+        images: stagedImgs.map((x) => ({ name: x.name, dataUrl: x.dataUrl })),
+        engine: currentEnginePayload(),
+        asyncJob: stagedImgs.length > 0,
+      }),
+    });
+    let res: { workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean };
+    if (startRes.jobId) {
+      res = await pollAsyncJobWithProgress<{ workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean }>(
+        startRes.jobId,
+        (progMsg, progPct) => {
+          if (pendingUserMessage) {
+            if (progMsg) pendingUserMessage.progressMsg = progMsg;
+            pendingUserMessage.progressPct = progPct;
+          }
+          const msgEl = document.getElementById('ai-typing-progress-msg');
+          const fillEl = document.getElementById('ai-typing-progress-fill');
+          const trackEl = document.getElementById('ai-typing-progress-track');
+          const badgeEl = document.getElementById('ai-typing-badge');
+          if (msgEl && progMsg) msgEl.textContent = progMsg;
+          if (trackEl) trackEl.hidden = false;
+          if (fillEl) fillEl.style.width = `${Math.max(4, Math.min(100, Math.round(progPct)))}%`;
+          if (badgeEl) badgeEl.textContent = `${Math.round(progPct)}%`;
+        },
+        1_800_000
+      );
+    } else {
+      res = startRes as { workshop: Workshop; reply?: string; generateDiscoveryCard?: boolean };
+    }
     workshop = res.workshop;
     succeeded = true;
     if (res.generateDiscoveryCard) {

@@ -5010,3 +5010,56 @@ select[data-narrator] {
     height: 30px;
   }
 }
+
+/* ===== v2.2.18: Composer Drag-Over Highlight + Batch Progress Bars ===== */
+.composer {
+  position: relative;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.composer.is-dragover {
+  border-color: var(--accent, #b91c1c) !important;
+  background: #fff5f5 !important;
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.14);
+}
+.composer-drop-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(255, 245, 245, 0.94);
+  border: 2px dashed var(--accent, #b91c1c);
+  border-radius: inherit;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.composer.is-dragover .composer-drop-overlay {
+  display: flex;
+}
+.composer-drop-overlay span {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent, #b91c1c);
+}
+.ai-progress-track,
+.activity-summary-progress-track {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+.ai-progress-fill,
+.activity-summary-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b91c1c, #ea580c);
+  transition: width 0.25s ease;
+}
+.activity-summary-progress-msg {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-2, #475569);
+}
