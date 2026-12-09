@@ -46,6 +46,7 @@ jobs:
           "AIDT_QA_PROFILE=$sandbox" >> $env:GITHUB_ENV
           Remove-Item Env:AIDT_IMAGE_PYTHON,Env:PYTHONHOME,Env:PYTHONPATH,Env:VIRTUAL_ENV,Env:SD15_LCM_MODEL,Env:SD15_BASE_MODEL,Env:SD15_LCM_LORA,Env:SD15_LOCAL_FILES_ONLY -ErrorAction SilentlyContinue
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Test-Path (Join-Path $sandbox 'AIDT\image-venv')) { throw 'Image environment was not clean' }
           Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList ('"{0}"' -f (Join-Path $app 'AIDT.vbs')) -WorkingDirectory $app
           $base = 'http://127.0.0.1:13456'
           $health = $null
@@ -58,7 +59,6 @@ jobs:
           if ($rootPage.StatusCode -ne 200 -or $rootPage.Content -notmatch '<html') { throw 'Installed desktop UI HTML not served' }
           $model = (Invoke-RestMethod "$base/api/models/catalog" -TimeoutSec 15).models | Where-Object id -eq 'sd15-lcm'
           if (-not $model -or $model.installed) { throw 'Expected SD 1.5 + LCM to be present in catalog but not installed on fresh profile' }
-          if (Test-Path (Join-Path $sandbox 'AIDT\image-venv')) { throw 'Image environment was not clean' }
           $download = Measure-Command {
             $initial = Invoke-RestMethod "$base/api/models/download" -Method Post -ContentType 'application/json' -Body '{"id":"sd15-lcm"}' -TimeoutSec 20
             if (-not $initial.ok) { throw 'App rejected model download' }
