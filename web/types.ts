@@ -83,6 +83,28 @@ export interface PrototypeVersion {
   createdAt?: string;
 }
 
+export interface Crazy8Sheet {
+  id: string;
+  name: string;
+  dataUrl: string;
+  ideas: string[];
+  uploadedAt: string;
+}
+
+export interface TopIdeaCard {
+  id: string;
+  rank: number;
+  photoDataUrl?: string;
+  photoName?: string;
+  rawInput?: string;
+  title: string;
+  source: string;
+  description: string;
+  usageScenario: string;
+  hmwFit: string;
+  validationGoal: string;
+}
+
 export interface StepState {
   confirmed: boolean;
   needsReview: boolean;
@@ -105,6 +127,9 @@ export interface StepState {
   hmwChoice: string | null;
   ideas: IdeasFlow;
   ideaProposals?: string[];
+  crazy8Sheets?: Crazy8Sheet[];
+  top3Cards?: TopIdeaCard[];
+  selectedTop3Id?: string;
   prototypeImage: number | null;
   customPrototypeImage: string | null;
   prototypeScenario?: string;

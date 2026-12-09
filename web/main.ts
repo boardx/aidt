@@ -31,6 +31,7 @@ import {
   STEP_META,
   TEMPLATE_CSS,
   buildCardPdfHtml,
+  buildCrazy8sPrintableHtml,
   materializeCard,
   numberQuestions,
 } from './templates';
@@ -86,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.16';
+let appVersion = '2.2.17';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -336,6 +337,7 @@ let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
 let storyboardUsePrevRef = true;
 let storyboardCountDraft: number | null = null;
+let step4Stage: 'crazy8' | 'brainstorm' | 'scamper' | 'converge' = 'crazy8';
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
 let imageStatus: ImageEngineStatus = {
@@ -900,11 +902,9 @@ function currentEnginePayload() {
 }
 
 function isUnlocked(n: number): boolean {
-  if (n === -2 || n === 8) return true;
-  if (!workshop) return false;
-  if (n <= 0 || n === 6) return true;
-  const limit = n === 7 ? 6 : n;
-  return workshop.steps.slice(0, limit).every((s) => s.confirmed);
+  if (n === -2 || n === 8 || n === 9) return true;
+  // All 7 workshop steps are freely accessible in any order (e.g., start directly from Step 04 or Step 05)
+  return Boolean(workshop);
 }
 
 function stageCanConfirm(idx: number, st: StepState): boolean {
@@ -4041,48 +4041,151 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     }
   }
 
-  // Step 04: Crazy 8s + SCAMPER + Group Voting
+  // Step 04: Focused 3-Round Ideation (① Crazy 8s -> ② 30-Min Brainstorm -> ③ Optional SCAMPER -> ④ Top-3 Convergence)
   if (idx === 3) {
     const flow = st.ideas;
+    const sheets = st.crazy8Sheets || [];
+    const boardPhotosCount = (st.boardPhotos || []).length;
+    const top3 =
+      st.top3Cards && st.top3Cards.length >= 3
+        ? st.top3Cards.slice(0, 3)
+        : [1, 2, 3].map((rank) => ({
+            id: `top-${rank}`,
+            rank,
+            photoDataUrl: '',
+            photoName: '',
+            rawInput: '',
+            title: '',
+            source: '',
+            description: '',
+            usageScenario: '',
+            hmwFit: '',
+            validationGoal: '',
+          }));
+
+    const stepper = document.createElement('div');
+    stepper.className = 'step4-stepper';
+    const stages: Array<{ id: typeof step4Stage; label: string }> = [
+      { id: 'crazy8', label: t('① Crazy 8s 八宫格', '① Crazy 8s') },
+      { id: 'brainstorm', label: t('② 30分钟集体风暴', '② 30-Min Brainstorm') },
+      { id: 'scamper', label: t('③ SCAMPER（可选）', '③ SCAMPER (Optional)') },
+      { id: 'converge', label: t('④ 投票 Top 3 → 选 1 进原型', '④ Top 3 → Pick 1') },
+    ];
+    stages.forEach((s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `step4-stage-pill ${step4Stage === s.id ? 'is-active' : ''}`;
+      b.textContent = s.label;
+      b.onclick = () => {
+        step4Stage = s.id;
+        render();
+      };
+      stepper.append(b);
+    });
+    container.append(stepper);
+
     const box = document.createElement('div');
     box.className = 'card-box';
 
-    if (flow.phase === 'start') {
+    if (step4Stage === 'crazy8') {
       const mm = String(Math.floor(crazySeconds / 60)).padStart(2, '0');
       const ss = String(crazySeconds % 60).padStart(2, '0');
-      const completedPanels = Math.floor((480 - crazySeconds) / 60);
-      const panelNum = Math.min(8, completedPanels + 1);
-      const renderGridBoxes = (completed: number, secsLeft: number) =>
-        Array.from({ length: 8 }, (_, i) => {
-          const isDone = i < completed;
-          const isCurrent = i === completed && secsLeft > 0;
-          const style = isDone
-            ? 'background:var(--ok-soft);border-color:#bfe6da;color:var(--ok);font-weight:700'
-            : isCurrent
-              ? 'background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700'
-              : 'background:#fff;border-color:var(--border);color:var(--muted)';
-          return `<div data-crazy-cell="${i}" style="text-align:center;padding:6px 0;border-radius:7px;border:1px solid;font-size:12px;font-variant-numeric:tabular-nums;${style}">${isDone ? '✓ ' : ''}${i + 1}</div>`;
-        }).join('');
       box.innerHTML = `
-        <strong>${t('Crazy 8s 独立速写（8 分钟 · 每分钟换一格）', 'Crazy 8s Rapid Sketching (8 Min · 1 Min per Panel)')}</strong>
-        <p>${t('每人拿出一张纸折成 8 格，围绕本轮 HMW 快速画出 8 个想法，不急着评判好坏。', 'Fold an A4 sheet into 8 panels and sketch 8 rapid ideas around your HMW — quantity over judgment.')}</p>
+        <strong>${t('第 1 轮 · Crazy 8s 独立八宫格速写（8 分钟 · 线下为主）', 'Round 1 · Crazy 8s Solo Sketching (8 Min · Offline First)')}</strong>
+        <p>${t('每位同学拿一张标准 A4 八宫格纸，独立在 8 分钟内画出 8 个创意并在小组内分享；完成后拍照上传，AI 自动识别全部 8 个独立创意并完整存档。', 'Each member sketches 8 ideas on an A4 8-panel sheet in 8 minutes, shares with the team, then uploads a photo for AI to extract all 8 ideas.')}</p>
         <div class="timer-box">
-          <div><div class="timer-clock" id="crazy-clock">${mm}:${ss}</div><small id="crazy-panel-hint" style="color:var(--muted)">${t(`当前建议：第 ${panelNum} / 8 格`, `Suggested panel: ${panelNum} / 8`)}</small></div>
+          <div><div class="timer-clock" id="crazy-clock">${mm}:${ss}</div><small style="color:var(--muted)">${t('每分钟 1 格 · 追求数量不急于评判', '1 min per panel · quantity over judgment')}</small></div>
           <div class="actions" style="margin:0">
-            <button id="timer-toggle">${crazyTimerId ? t('暂停', 'Pause') : t('开始计时', 'Start Timer')}</button>
-            <button id="timer-reset">${t('重置', 'Reset')}</button>
+            <button id="timer-toggle" type="button">${crazyTimerId ? t('暂停', 'Pause') : t('开始计时', 'Start Timer')}</button>
+            <button id="timer-reset" type="button">${t('重置', 'Reset')}</button>
+            <button id="btn-print-crazy8" type="button" class="primary">${t('🖨 打印标准 A4 八宫格纸', '🖨 Print A4 Crazy 8s Sheet')}</button>
           </div>
         </div>
-        <div id="crazy-8-grid" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0 12px" aria-label="${t('Crazy 8s 八格进度', 'Crazy 8s 8-panel progress')}">
-          ${renderGridBoxes(completedPanels, crazySeconds)}
-        </div>
       `;
-      const goShare = document.createElement('button');
-      goShare.className = 'primary';
-      goShare.textContent = t('完成速写，进入逐人分享 →', 'Done Sketching → Share Ideas');
-      goShare.onclick = () => runStepAction(3, { action: 'ideas_phase', phase: 'sketch' }, []);
-      box.append(goShare);
 
+      const c8Upload = document.createElement('div');
+      c8Upload.className = 'activity-upload-dropzone';
+      c8Upload.style.margin = '10px 0';
+      c8Upload.innerHTML = `
+        <input type="file" id="c8-sheet-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
+        <div class="activity-upload-title">${t('📷 点击或拖拽上传 A4 八宫格纸照片（AI 自动识别 8 个独立创意）', '📷 Click or Drop A4 Crazy 8s Sheet Photos (AI Extracts 8 Ideas)')}</div>
+        <div class="activity-upload-sub">${t(`支持多位同学多次拍照上传 · 当前已识别存档 ${sheets.length} 张速写纸、共 ${flow.sketches.length} 条创意`, `Multiple uploads supported · ${sheets.length} sheet(s) & ${flow.sketches.length} idea(s) archived`)}</div>
+      `;
+      const c8Input = c8Upload.querySelector('#c8-sheet-input') as HTMLInputElement;
+      const processCrazy8Files = async (rawFiles: File[]) => {
+        const imgs = rawFiles.filter((f) => (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|heic|heif)$/i.test(f.name || ''));
+        if (!imgs.length || !workshop || busy) return;
+        busy = true;
+        renderTopbar();
+        render();
+        try {
+          const wsId = workshop.id;
+          for (let i = 0; i < imgs.length; i++) {
+            const f = imgs[i];
+            showToast(t(`⏳ 正在识别第 ${i + 1}/${imgs.length} 张 Crazy 8s 八宫格纸（约 15-30 秒）…`, `⏳ Recognizing Crazy 8s sheet ${i + 1}/${imgs.length}…`), 'ok');
+            const dataUrl = await compressImageFileToDataUrl(f, 1600);
+            const done: { workshop?: Workshop; count?: number } = await apiWithJobPoll<{ workshop: Workshop; count?: number }>(
+              `/api/workshops/${wsId}/steps/3/action`,
+              {
+                action: 'upload_crazy8_sheet',
+                dataUrl,
+                name: f.name || 'Crazy8s.jpg',
+                engine: currentEnginePayload(),
+              }
+            );
+            if (done.workshop) workshop = done.workshop;
+            showToast(t(`✓ 已从「${f.name}」识别并保存 ${done.count || 8} 个独立创意`, `✓ Extracted ${done.count || 8} ideas from ${f.name}`), 'ok');
+          }
+        } catch (err) {
+          showToast((err as Error).message || t('识别八宫格纸失败，请重试', 'Failed to recognize Crazy 8s sheet'), 'error');
+        } finally {
+          busy = false;
+          c8Input.value = '';
+          renderTopbar();
+          render();
+        }
+      };
+      c8Upload.addEventListener('click', (ev) => { if (ev.target !== c8Input) c8Input.click(); });
+      c8Input.addEventListener('change', () => { if (c8Input.files?.length) void processCrazy8Files(Array.from(c8Input.files)); });
+      c8Upload.addEventListener('dragover', (ev) => { ev.preventDefault(); c8Upload.classList.add('is-dragover'); });
+      c8Upload.addEventListener('dragleave', () => c8Upload.classList.remove('is-dragover'));
+      c8Upload.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        c8Upload.classList.remove('is-dragover');
+        if (ev.dataTransfer?.files?.length) void processCrazy8Files(Array.from(ev.dataTransfer.files));
+      });
+      box.append(c8Upload);
+
+      if (sheets.length > 0) {
+        const listWrap = document.createElement('div');
+        listWrap.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin:8px 0';
+        sheets.forEach((sh) => {
+          const card = document.createElement('div');
+          card.style.cssText = 'border:1px solid var(--border);border-radius:10px;padding:8px;background:#fff';
+          card.innerHTML = `
+            <img src="${sh.dataUrl}" alt="${escapeHtml(sh.name)}" style="width:100%;height:110px;object-fit:contain;background:#f5f3ee;border-radius:6px;display:block;margin-bottom:6px" />
+            <strong style="font-size:12px;display:block;margin-bottom:4px">${escapeHtml(sh.name)}</strong>
+            <ol style="margin:0;padding-left:18px;font-size:11.5px;line-height:1.45;color:#333">${(sh.ideas || []).map((idTxt) => `<li>${escapeHtml(idTxt)}</li>`).join('')}</ol>
+          `;
+          listWrap.append(card);
+        });
+        box.append(listWrap);
+      }
+
+      const nextRow = document.createElement('div');
+      nextRow.className = 'actions';
+      const toRound2 = document.createElement('button');
+      toRound2.type = 'button';
+      toRound2.className = 'primary';
+      toRound2.textContent = t('进入第 2 轮：30 分钟集体头脑风暴 →', 'Next: Round 2 · 30-Min Team Brainstorm →');
+      toRound2.onclick = () => { step4Stage = 'brainstorm'; render(); };
+      nextRow.append(toRound2);
+      box.append(nextRow);
+
+      box.querySelector('#btn-print-crazy8')?.addEventListener('click', () => {
+        if (!workshop) return;
+        void downloadPdfFromHtml(buildCrazy8sPrintableHtml(workshop), t('Crazy-8s-八宫格速写纸.pdf', 'Crazy-8s-Worksheet.pdf'), 'a4-landscape');
+      });
       box.querySelector('#timer-toggle')?.addEventListener('click', () => {
         if (crazyTimerId) {
           clearInterval(crazyTimerId);
@@ -4092,19 +4195,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             if (crazySeconds > 0) {
               crazySeconds--;
               const clock = document.getElementById('crazy-clock');
-              if (clock) {
-                clock.textContent = `${String(Math.floor(crazySeconds / 60)).padStart(2, '0')}:${String(crazySeconds % 60).padStart(2, '0')}`;
-              }
-              const doneCount = Math.floor((480 - crazySeconds) / 60);
-              const hintEl = document.getElementById('crazy-panel-hint');
-              if (hintEl) {
-                const pNum = Math.min(8, doneCount + 1);
-                hintEl.textContent = t(`当前建议：第 ${pNum} / 8 格`, `Suggested panel: ${pNum} / 8`);
-              }
-              const gridEl = document.getElementById('crazy-8-grid');
-              if (gridEl) {
-                gridEl.innerHTML = renderGridBoxes(doneCount, crazySeconds);
-              }
+              if (clock) clock.textContent = `${String(Math.floor(crazySeconds / 60)).padStart(2, '0')}:${String(crazySeconds % 60).padStart(2, '0')}`;
             } else if (crazyTimerId) {
               clearInterval(crazyTimerId);
               crazyTimerId = null;
@@ -4114,135 +4205,203 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         render();
       });
       box.querySelector('#timer-reset')?.addEventListener('click', () => {
-        if (crazyTimerId) {
-          clearInterval(crazyTimerId);
-          crazyTimerId = null;
-        }
+        if (crazyTimerId) { clearInterval(crazyTimerId); crazyTimerId = null; }
         crazySeconds = 480;
         render();
       });
-    } else if (flow.phase === 'sketch') {
-      box.innerHTML = `<strong>${t('逐人分享速写', 'Share Sketch Ideas')}</strong><p>${t('每次在下方输入框提交一个点子（说明帮谁、怎么帮）。提交后选一个作为 SCAMPER 改造起点。', 'Submit one idea at a time below (who it helps & how), then choose a seed idea for SCAMPER.')}</p>`;
-      flow.sketches.forEach((text, i) => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0';
-        row.innerHTML = `<span>${i + 1}. ${escapeHtml(text)}</span>`;
-        const b = document.createElement('button');
-        b.dataset.pickSeed = String(i);
-        b.textContent = t('选为改造起点', 'Pick as Seed');
-        b.disabled = busy;
-        b.onclick = () => runStepAction(3, { action: 'ideas_seed', seed: text }, []);
-        row.append(b);
-        box.append(row);
-      });
+    } else if (step4Stage === 'brainstorm') {
+      box.innerHTML = `
+        <strong>${t('第 2 轮 · 30 分钟集体头脑风暴（白板 + 便利贴 + 实时录音）', 'Round 2 · 30-Min Team Brainstorming (Whiteboard + Stickies + Audio)')}</strong>
+        <p>${t('基于第 1 轮 Crazy 8s 创意，在白板上用便利贴自由组合、延伸与碰撞；点击下方开启 30 分钟计时录音，并可随时多次拍照上传白板成果（所有原始创意与讨论资料均完整保留）。', 'Build on Round 1 ideas using stickies and a whiteboard for ~30 minutes. Start live recording and upload whiteboard photos anytime — all original material is preserved.')}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;padding:9px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:9px;font-size:12.5px;margin-bottom:10px">
+          <span>📄 ${t(`Crazy 8s 速写纸：${sheets.length} 张`, `Crazy 8s Sheets: ${sheets.length}`)}</span>
+          <span>·</span>
+          <span>📷 ${t(`白板/便利贴照片：${boardPhotosCount} 张`, `Board Photos: ${boardPhotosCount}`)}</span>
+          <span>·</span>
+          <span>💡 ${t(`累计创意池：${flow.sketches.length} 条`, `Ideas Archived: ${flow.sketches.length}`)}</span>
+        </div>
+      `;
+      const actRow = document.createElement('div');
+      actRow.className = 'actions';
+      const start30Btn = document.createElement('button');
+      start30Btn.type = 'button';
+      start30Btn.className = 'primary';
+      start30Btn.textContent = t('⏱ 开启 30 分钟集体风暴（实时录音 + 白板拍照）', '⏱ Start 30-Min Brainstorm (Live Audio + Photo Upload)');
+      start30Btn.onclick = () => launchStepActivityTimer(3, 1800, false);
+
+      const toScamperBtn = document.createElement('button');
+      toScamperBtn.type = 'button';
+      toScamperBtn.textContent = t('可选：用 SCAMPER 进一步发散 →', 'Optional: Expand with SCAMPER →');
+      toScamperBtn.onclick = () => { step4Stage = 'scamper'; render(); };
+
+      const toTop3Btn = document.createElement('button');
+      toTop3Btn.type = 'button';
+      toTop3Btn.className = 'accent';
+      toTop3Btn.textContent = t('创意已充足 → 跳过 SCAMPER，进入线下投票 Top 3 →', 'Skip SCAMPER → Go to Offline Voting Top 3 →');
+      toTop3Btn.onclick = () => { step4Stage = 'converge'; render(); };
+
+      actRow.append(start30Btn, toScamperBtn, toTop3Btn);
+      box.append(actRow);
+
+      if (flow.sketches.length > 0) {
+        const poolDetails = document.createElement('details');
+        poolDetails.style.marginTop = '8px';
+        poolDetails.innerHTML = `<summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted)">${t(`查看全部已保留的原始创意池（共 ${flow.sketches.length} 条）`, `View All Preserved Ideas (${flow.sketches.length})`)}</summary><ol style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">${flow.sketches.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`;
+        box.append(poolDetails);
+      }
+    } else if (step4Stage === 'scamper') {
+      box.innerHTML = `
+        <strong>${t('第 3 轮 · SCAMPER 深化发散（可选）', 'Round 3 · SCAMPER Idea Expansion (Optional)')}</strong>
+        <p>${t('如果感觉创意还不够丰富，可用 SCAMPER（替代/组合/改造/修改/另用/消除/反转）进一步发散；若已有满意创意，可直接进入线下投票收敛。', 'Use SCAMPER if you want to push ideas further, or jump directly to Offline Voting Top 3.')}</p>
+      `;
       if (st.ideaProposals && st.ideaProposals.length > 0) {
         const propWrap = document.createElement('div');
-        propWrap.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)';
-        propWrap.innerHTML = `<strong style="font-size:13px">${t('✨ AI 启发方案（点击一键选为改造起点）', '✨ AI Idea Options (Click to Pick as Seed)')}</strong>`;
-        st.ideaProposals.forEach((ideaText, idxOpt) => {
-          const row = document.createElement('div');
-          row.style.cssText = 'margin:6px 0;padding:8px 10px;background:var(--surface);border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px';
-          row.innerHTML = `<span style="font-size:13px"><strong>${t(`方案 ${idxOpt + 1}：`, `Option ${idxOpt + 1}: `)}</strong>${escapeHtml(ideaText)}</span>`;
-          const pickB = document.createElement('button');
-          pickB.type = 'button';
-          pickB.className = 'primary';
-          pickB.textContent = t('选用此点子', 'Use Idea');
-          pickB.disabled = busy;
-          pickB.onclick = () => runStepAction(3, { action: 'ideas_seed', seed: ideaText }, []);
-          row.append(pickB);
-          propWrap.append(row);
-        });
+        propWrap.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
+        propWrap.innerHTML = `<strong style="font-size:12.5px">${t('✨ AI SCAMPER 启发方案', '✨ AI SCAMPER Proposals')}</strong>` +
+          st.ideaProposals.map((txt, i) => `<div style="margin:5px 0;font-size:13px"><strong>${i + 1}. </strong>${escapeHtml(txt)}</div>`).join('');
         box.append(propWrap);
       }
       box.append(
         createOptionIterationPanel({
           draftKey: `step3-ideas-${workshop?.id || ''}`,
-          title: t('💡 补充新想法并让 AI 生成 / 迭代三个创意方案选项', '💡 Add New Ideas & Generate / Iterate 3 Idea Options'),
-          placeholder: t('输入或语音说出你们的新灵感、想结合的技术/服务形式或场景约束…', 'Type or speak new inspirations, formats, or constraints…'),
-          buttonLabel: t('🔄 生成 / 迭代三个创意方案', '🔄 Generate 3 Idea Options'),
+          title: t('💡 输入或语音说出想用 SCAMPER 改造的方向', '💡 Type or Speak a SCAMPER Direction'),
+          placeholder: t('例如：把现有方案结合邻里互助、或者把实体设备做轻量化改造…', 'e.g., Combine with neighbor volunteers or simplify the hardware…'),
+          buttonLabel: t('🔄 生成 3 个 SCAMPER 拓展创意', '🔄 Generate 3 SCAMPER Ideas'),
           disabled: busy,
           onSubmit: (feedback) => runStepAction(3, { action: 'regenerate_idea_suggestions', feedback }, []),
         })
       );
-    } else if (flow.phase === 'scamper') {
-      box.innerHTML = `
-        <strong>${t('SCAMPER 深化改造', 'SCAMPER Idea Evolution')}</strong>
-        <p><strong>${t('改造起点：', 'Seed Idea: ')}</strong>${escapeHtml(flow.seed)}</p>
-        <p style="color:var(--accent)"><strong>${t(`本地模型追问（${escapeHtml(flow.method)}）：`, `AI Prompt (${escapeHtml(tScamper(flow.method))}): `)}</strong>${escapeHtml(flow.scamperQuestion || t('请针对当前维度提交一个改造点子。', 'Submit a variant idea for this SCAMPER dimension below.'))}</p>
-      `;
-      const methodBar = document.createElement('div');
-      methodBar.className = 'actions';
-      for (const m of SCAMPER_METHODS) {
-        const b = document.createElement('button');
-        b.className = m === flow.method ? 'primary' : '';
-        b.textContent = tScamper(m);
-        b.disabled = busy;
-        b.onclick = () => runStepAction(3, { action: 'ideas_scamper_method', method: m }, []);
-        methodBar.append(b);
-      }
-      box.append(methodBar);
-      if (flow.variants.length) {
-        const listDiv = document.createElement('div');
-        listDiv.style.marginTop = '10px';
-        flow.variants.forEach((v) => {
-          const p = document.createElement('p');
-          p.textContent = `• ${tScamper(v.method)}${t('：', ': ')}${v.detail}`;
-          listDiv.append(p);
-        });
-        box.append(listDiv);
-        const toVote = document.createElement('button');
-        toVote.dataset.toVote = '1';
-        toVote.className = 'primary';
-        toVote.textContent = t('完成改造，进入小组投票 →', 'Done Evolving → Team Vote');
-        toVote.onclick = () => runStepAction(3, { action: 'ideas_phase', phase: 'vote' }, []);
-        box.append(toVote);
-      }
-    } else if (flow.phase === 'vote') {
-      box.innerHTML = `<strong>${t('小组归类与投票', 'Group Clustering & Dot-Voting')}</strong><p>${t('对比原始点子与 SCAMPER 变体，记录小组票数后选定一个入选方案。', 'Compare original sketches and SCAMPER variants, tally votes, then lock in one winning concept.')}</p>`;
-      const entries = [...new Set([flow.seed, ...flow.variants.map((v) => v.detail), ...flow.sketches])].filter(
-        Boolean
-      );
-      const maxVotes = Math.max(1, ...entries.map((entry) => flow.votes[entry] || 0));
-      entries.forEach((text, i) => {
-        const votes = flow.votes[text] || 0;
-        const votePct = Math.round((votes / maxVotes) * 100);
-        const row = document.createElement('div');
-        row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px';
-        const voteLabel = t(`${votes} 票`, `${votes} ${votes === 1 ? 'vote' : 'votes'}`);
-        row.innerHTML = `<p style="margin:0 0 6px">${i + 1}. ${escapeHtml(text)} · <strong>${voteLabel}</strong></p><div class="team-progress-bar" title="${voteLabel}"><div class="team-progress-fill" style="width:${votePct}%"></div></div>`;
-        const act = document.createElement('div');
-        act.className = 'actions';
-        const voteBtn = document.createElement('button');
-        voteBtn.dataset.votePlus = String(i);
-        voteBtn.textContent = t('+1 票', '+1 Vote');
-        voteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: 1 }, []);
-        act.append(voteBtn);
-        if (votes > 0) {
-          const undoVoteBtn = document.createElement('button');
-          undoVoteBtn.textContent = t('−1 票', '−1 Vote');
-          undoVoteBtn.onclick = () => runStepAction(3, { action: 'ideas_vote', text, delta: -1 }, []);
-          act.append(undoVoteBtn);
-          const pickBtn = document.createElement('button');
-          pickBtn.dataset.pickWinner = String(i);
-          pickBtn.className = 'primary';
-          pickBtn.textContent = t(`选定方案 ${i + 1}`, `Select Concept ${i + 1}`);
-          pickBtn.onclick = () => runStepAction(3, { action: 'ideas_select_winner', text }, []);
-          act.append(pickBtn);
-        }
-        row.append(act);
-        box.append(row);
-      });
+      const skipRow = document.createElement('div');
+      skipRow.className = 'actions';
+      skipRow.style.marginTop = '10px';
+      const goConv = document.createElement('button');
+      goConv.type = 'button';
+      goConv.className = 'primary';
+      goConv.textContent = t('完成发散 → 进入线下投票收敛 Top 3 →', 'Done Expanding → Offline Voting Top 3 →');
+      goConv.onclick = () => { step4Stage = 'converge'; render(); };
+      skipRow.append(goConv);
+      box.append(skipRow);
     } else {
-      box.innerHTML = `<strong>${t('入选点子：', 'Winning Concept: ')}${escapeHtml(st.fields['一句话点子'] || '')}</strong><p>${
-        flow.phase === 'usage'
-          ? t(
-              '请用大白话写下「用户怎么一步步用这个方案」：第 1 步怎么开始 → 第 2 步做什么操作 → 第 3 步得到什么结果（3–4 步即可）。',
-              'Describe step-by-step how a normal user uses this idea (e.g., Step 1 open/notice -> Step 2 action -> Step 3 result).'
-            )
-          : flow.phase === 'test'
-            ? t('请提交「最想验证什么」，说明原型要验证的核心假设。', 'Share your Key Hypothesis to Test with the prototype.')
-            : t('资料齐备！确认后将在右侧生成点子描述单（4-1）。', 'All inputs ready! Confirm to generate the Idea Concept Card (4-1).')
-      }</p>`;
+      box.innerHTML = `
+        <strong>${t('第 4 环 · 线下投票 Top 3 → 生成 3 张独立创意描述卡 → 自主选 1 个进原型', 'Stage 4 · Offline Vote Top 3 → 3 Idea Cards → Pick 1 for Prototyping')}</strong>
+        <p>${t('请在线下用圆点贴纸投票选出 3 个最佳创意，分别拍照上传（也可补充一句话说明），点击下方按钮由 AI 优化生成 3 张结构化创意描述卡，再由小组自主选择 1 个进入第 05 步原型制作。', 'Vote offline for your top 3 ideas, upload a photo/note for each, let AI polish 3 structured Idea Cards, then pick 1 to enter Step 05 Prototyping.')}</p>
+      `;
+
+      const uploadGrid = document.createElement('div');
+      uploadGrid.className = 'top3-grid';
+      const rawNoteInputs: HTMLInputElement[] = [];
+
+      top3.forEach((card, i) => {
+        const rank = i + 1;
+        const slotEl = document.createElement('div');
+        slotEl.className = `top3-card ${st.selectedTop3Id === card.id ? 'is-selected' : ''}`;
+        slotEl.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <strong style="color:var(--accent)">${t(`🏆 线下投票第 ${rank} 名`, `🏆 Offline Top #${rank}`)}</strong>
+            ${st.selectedTop3Id === card.id ? `<span style="font-size:11px;font-weight:700;color:#0a7a61;background:#e8f7f1;padding:2px 7px;border-radius:999px">${t('✓ 已选进原型', '✓ Selected')}</span>` : ''}
+          </div>
+          <div class="top3-photo-zone" data-top3-drop="${rank}">
+            <input type="file" class="sr-file-input top3-file-input" accept="image/*,.heic,.heif" />
+            ${
+              card.photoDataUrl
+                ? `<img src="${card.photoDataUrl}" alt="Top ${rank}" style="width:100%;height:110px;object-fit:contain;background:#f5f3ee;border-radius:6px;display:block" />`
+                : `<div style="font-size:12px;color:var(--muted);padding:16px 8px;text-align:center">${t(`📷 点击或拖入第 ${rank} 名创意照片`, `📷 Click or drop Top #${rank} photo`)}</div>`
+            }
+          </div>
+          <input type="text" class="top3-raw-input" value="${escapeHtml(card.rawInput || card.title || '')}" placeholder="${t(`可选：一句话补充第 ${rank} 名创意要点…`, `Optional: one-line note for Top #${rank}…`)}" style="width:100%;margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12.5px" />
+        `;
+
+        const zone = slotEl.querySelector('.top3-photo-zone') as HTMLElement;
+        const fInput = slotEl.querySelector('.top3-file-input') as HTMLInputElement;
+        const rInput = slotEl.querySelector('.top3-raw-input') as HTMLInputElement;
+        rawNoteInputs.push(rInput);
+
+        const uploadSlotPhoto = async (file: File) => {
+          if (!workshop) return;
+          try {
+            const dataUrl = await compressImageFileToDataUrl(file, 1400);
+            await runStepAction(3, { action: 'upload_top3_photo', rank, dataUrl, name: file.name, rawInput: rInput.value.trim() }, []);
+          } catch (err) {
+            showToast((err as Error).message || t('上传照片失败', 'Photo upload failed'), 'error');
+          }
+        };
+        zone.addEventListener('click', (ev) => { if (ev.target !== fInput) fInput.click(); });
+        fInput.addEventListener('change', () => { if (fInput.files?.[0]) void uploadSlotPhoto(fInput.files[0]); });
+        zone.addEventListener('dragover', (ev) => { ev.preventDefault(); zone.classList.add('is-dragover'); });
+        zone.addEventListener('dragleave', () => zone.classList.remove('is-dragover'));
+        zone.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          zone.classList.remove('is-dragover');
+          if (ev.dataTransfer?.files?.[0]) void uploadSlotPhoto(ev.dataTransfer.files[0]);
+        });
+
+        if (card.title || card.description) {
+          const detailsDiv = document.createElement('div');
+          detailsDiv.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;line-height:1.5;display:flex;flex-direction:column;gap:4px';
+          detailsDiv.innerHTML = `
+            <div><strong style="color:var(--ink)">${escapeHtml(card.title)}</strong></div>
+            <div style="color:var(--muted)"><b>${t('来源：', 'Source: ')}</b>${escapeHtml(card.source || '—')}</div>
+            <div><b>${t('描述：', 'Idea: ')}</b>${escapeHtml(card.description || '—')}</div>
+            <div><b>${t('使用场景：', 'Scenario: ')}</b>${escapeHtml(card.usageScenario || '—')}</div>
+            <div style="color:#0a7a61"><b>${t('验证目标：', 'Goal: ')}</b>${escapeHtml(card.validationGoal || '—')}</div>
+          `;
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = st.selectedTop3Id === card.id ? 'primary' : 'accent';
+          pickBtn.style.cssText = 'width:100%;margin-top:8px;font-size:12.5px;padding:7px 10px';
+          pickBtn.disabled = busy;
+          pickBtn.textContent =
+            st.selectedTop3Id === card.id
+              ? t('✓ 已选定 · 点击直接进入第 05 步原型制作 →', '✓ Selected · Go to Step 05 Prototyping →')
+              : t(`✓ 选定第 ${rank} 名进入第 05 步原型制作 →`, `✓ Choose #${rank} for Step 05 Prototyping →`);
+          pickBtn.onclick = async () => {
+            if (st.selectedTop3Id === card.id) {
+              await go(4);
+              return;
+            }
+            await runStepAction(3, { action: 'select_top3_idea_card', cardId: card.id }, [5]);
+            await go(4);
+          };
+          detailsDiv.append(pickBtn);
+          slotEl.append(detailsDiv);
+        }
+
+        uploadGrid.append(slotEl);
+      });
+      box.append(uploadGrid);
+
+      const genTop3Row = document.createElement('div');
+      genTop3Row.className = 'actions';
+      genTop3Row.style.marginTop = '12px';
+      const genTop3Btn = document.createElement('button');
+      genTop3Btn.type = 'button';
+      genTop3Btn.className = 'primary';
+      genTop3Btn.disabled = busy;
+      genTop3Btn.textContent = t('✨ AI 优化生成 3 张独立创意描述卡', '✨ AI Polish & Generate 3 Idea Concept Cards');
+      genTop3Btn.onclick = async () => {
+        if (!workshop || busy) return;
+        busy = true;
+        renderTopbar();
+        render();
+        showToast(t('⏳ 正在结合 Top 3 照片与讨论记录生成 3 张独立创意描述卡…', '⏳ Generating 3 structured Idea Concept Cards…'), 'ok');
+        try {
+          const done = await apiWithJobPoll<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/3/action`, {
+            action: 'generate_top3_idea_cards',
+            rawInputs: rawNoteInputs.map((el) => el.value.trim()),
+            engine: currentEnginePayload(),
+          });
+          if (done.workshop) workshop = done.workshop;
+          showToast(t('✓ 已生成 3 张独立创意描述卡，请自主选择 1 个进入第 05 步原型制作！', '✓ Generated 3 Idea Concept Cards! Pick 1 to enter Step 05.'), 'ok');
+        } catch (err) {
+          showToast((err as Error).message || t('生成创意描述卡失败，请重试', 'Failed to generate Top 3 cards'), 'error');
+        } finally {
+          busy = false;
+          renderTopbar();
+          render();
+        }
+      };
+      genTop3Row.append(genTop3Btn);
+      box.append(genTop3Row);
     }
 
     container.append(box);
@@ -4268,9 +4427,23 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       { id: 'illustration', label: t('🖍️ 温暖手绘插画', '🖍️ Warm Illustration') },
       { id: 'photorealistic', label: t('📸 真实摄影场景', '📸 Documentary Photo') },
     ];
-    const curScenario = st.prototypeScenario || 'app';
-    const curStyle = st.prototypeStyle || 'modern-ui';
+    const curScenario = st.prototypeScenario || 'storyboard';
+    const curStyle = st.prototypeStyle || 'storyboard';
     const gallery = st.prototypeGallery || [];
+
+    // Auto-imported chosen idea banner from Step 04 (or direct-entry hint if started directly at Step 05)
+    const s4 = workshop.steps[3];
+    const importedIdea = s4?.fields?.['一句话点子'] || (s4?.ideas as any)?.selected || s4?.ideas?.seed || '';
+    const importedUsage = s4?.fields?.['使用过程'] || '';
+    const importedBanner = document.createElement('div');
+    importedBanner.className = 'card-box';
+    importedBanner.style.cssText = importedIdea
+      ? 'border-color:#b5e3d4;background:#ecf8f4;margin-bottom:10px'
+      : 'border-color:#e6dcc3;background:#fffaf0;margin-bottom:10px';
+    importedBanner.innerHTML = importedIdea
+      ? `<strong style="color:#0a7a61">✨ ${t('已自动导入第 04 步选定创意', 'Auto-Imported Chosen Idea from Step 04')}</strong><p style="margin:5px 0 0;font-weight:600;font-size:13.5px">${escapeHtml(importedIdea)}</p>${importedUsage ? `<small style="display:block;margin-top:4px;color:#4a5a54;line-height:1.45">${escapeHtml(importedUsage.slice(0, 140))}${importedUsage.length > 140 ? '…' : ''}</small>` : ''}`
+      : `<strong style="color:#9a6700">💡 ${t('已支持从第 05 步直接开始原型制作', 'Direct Entry to Step 05 Prototyping')}</strong><p style="margin:4px 0 0;font-size:12.5px;color:#665522">${t('你可以直接在此上传手绘草图、录音口述想法或输入原型用途，无需先走完前四步。', 'You can start prototyping right here by uploading sketches, recording voice ideas, or typing your prototype goal.')}</p>`;
+    container.append(importedBanner);
 
     const box = document.createElement('div');
     box.className = 'card-box proto-studio-box';

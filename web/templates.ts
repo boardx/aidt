@@ -700,6 +700,73 @@ export function getCardPdfFormat(cardIndex: number): PdfExportFormat {
   return 'a4-landscape';
 }
 
+export function buildCrazy8sPrintableHtml(ws: Workshop): string {
+  const hmw = ws.steps[2]?.hmwChoice || ws.steps[0]?.chosen || ws.title || '';
+  const titleText = t('Crazy 8s 八宫格速写纸', 'Crazy 8s Sketch Worksheet');
+  const subText = t('每人独立 8 分钟 · 每格 1 分钟画 1 个创意 · 完成后拍照上传至 AIDT 自动识别', '8 Minutes Solo · 1 Idea per Minute · Snap & Upload to AIDT for Auto-Recognition');
+  const cells = Array.from({ length: 8 }, (_, i) => {
+    const num = String(i + 1).padStart(2, '0');
+    return `
+      <div class="c8-cell">
+        <div class="c8-cell-head">
+          <span class="c8-num">${num}</span>
+          <span class="c8-title-line">${t('创意标题：________________', 'Title: ________________')}</span>
+        </div>
+        <div class="c8-canvas"></div>
+        <div class="c8-note-line">${t('一句话说明：____________________________________', 'One-liner: ____________________________________')}</div>
+      </div>
+    `;
+  }).join('');
+
+  return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(titleText)}</title>
+  <style>
+    @page{size:A4 landscape;margin:0}
+    *{box-sizing:border-box}
+    html,body{margin:0;padding:0;background:#fff;width:1122px;font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;color:#1b1d1f}
+    .c8-page{width:1122px;height:794px;padding:20px 28px 16px;display:flex;flex-direction:column;gap:10px;background:#fff;overflow:hidden}
+    .c8-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #b83a3a;padding-bottom:8px;gap:16px}
+    .c8-brand{display:flex;align-items:center;gap:10px}
+    .c8-brand img.cuc{height:34px;width:auto}
+    .c8-brand img.wx{height:22px;width:auto}
+    .c8-title-wrap{text-align:right}
+    .c8-title-wrap h1{margin:0;font-size:22px;font-weight:800;color:#1b1d1f;letter-spacing:.02em}
+    .c8-title-wrap p{margin:2px 0 0;font-size:11.5px;color:#666}
+    .c8-meta{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:7px 12px;background:#faf8f4;border:1px solid #e6e2da;border-radius:8px;font-size:12px}
+    .c8-hmw{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .c8-hmw strong{color:#b83a3a}
+    .c8-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:10px}
+    .c8-cell{border:1.5px solid #cbc5ba;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;background:#fff}
+    .c8-cell-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+    .c8-num{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#b83a3a;color:#fff;font-size:11.5px;font-weight:800;flex:none}
+    .c8-title-line{font-size:11px;color:#777;white-space:nowrap;overflow:hidden}
+    .c8-canvas{flex:1;border:1px dashed #e5e0d6;border-radius:6px;background:#fdfcfa}
+    .c8-note-line{margin-top:5px;font-size:10.5px;color:#888;white-space:nowrap;overflow:hidden}
+    .c8-foot{display:flex;justify-content:space-between;font-size:11px;color:#777;border-top:1px solid #ece8e0;padding-top:6px}
+  </style>
+  <div class="c8-page">
+    <header class="c8-head">
+      <div class="c8-brand">
+        <img class="cuc" src="${LOGO_HORIZONTAL}" alt="中国传媒大学设计思维学院" />
+        <span style="color:#aaa;font-weight:600">×</span>
+        <img class="wx" src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
+      </div>
+      <div class="c8-title-wrap">
+        <h1>${escapeHtml(titleText)}</h1>
+        <p>${escapeHtml(subText)}</p>
+      </div>
+    </header>
+    <div class="c8-meta">
+      <div class="c8-hmw"><strong>${t('本轮 HMW：', 'HMW: ')}</strong>${escapeHtml(hmw)}</div>
+      <div style="white-space:nowrap;color:#555">${t('姓名：____________　小组：', 'Name: ____________  Team: ')}${escapeHtml(ws.title || '________')}</div>
+    </div>
+    <main class="c8-grid">${cells}</main>
+    <footer class="c8-foot">
+      <span>${t('中国传媒大学 · 设计思维学院 · AIDT · Step 04 Crazy 8s 标准打印模板 · Powered by WorkspaceX', 'CUC School of Design Thinking · AIDT · Step 04 Crazy 8s Template · Powered by WorkspaceX')}</span>
+      <span>${t('请用深色马克笔绘制，完成后拍照上传，AI 自动识别 8 个独立创意', 'Use a dark marker, then snap & upload for AI 8-idea recognition')}</span>
+    </footer>
+  </div>`;
+}
+
 export function buildCardPdfHtml(opts: {
   cardIndex: number;
   cardTitle: string;

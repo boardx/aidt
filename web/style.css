@@ -2810,6 +2810,69 @@ select[data-narrator] {
   flex-wrap: wrap;
 }
 
+/* Step 04 Focused 3-Round Ideation Stepper & Top-3 Idea Cards */
+.step4-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.step4-stage-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.step4-stage-pill.is-active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.top3-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.top3-card {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+.top3-card.is-selected {
+  border-color: #0a7a61;
+  box-shadow: 0 0 0 2px rgba(10, 122, 97, 0.16);
+  background: #f6fcf9;
+}
+
+.top3-photo-zone {
+  position: relative;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 8px;
+  background: #faf9f6;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.top3-photo-zone:hover,
+.top3-photo-zone.is-dragover {
+  border-color: var(--accent);
+  background: #fff4f2;
+}
+
 .field-pills {
   gap: 7px;
   padding: 2px 0;

@@ -2455,6 +2455,311 @@ async fn api_step_action(
                 }));
             }
         }
+        ("upload_crazy8_sheet", 3) => {
+            let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("Crazy8s八宫格速写纸.jpg").trim().to_string();
+            if data_url.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "缺少 Crazy 8s 照片数据");
+            }
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+            let sheet_id = uuid::Uuid::new_v4().to_string();
+
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(&job_id, json!({ "status": "running" }));
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let vision_prompt = "这是一张 Crazy 8s 八宫格速写纸（4列×2行，共8个独立格子）。请按从左到右、从上到下的顺序，仔细识别并提取出全部 8 个独立创意（每格提炼为一句简明中文：创意标题 + 核心做法）。严格每行输出 1 条，共 8 行，不要编造不存在的内容；若某格为空白可标注「空白格」。";
+                    let raw = if !bg_model.trim().is_empty() {
+                        ollama::analyze_image(
+                            &bg_model,
+                            port,
+                            "你是设计思维工作坊视觉助教，擅长准确识别 A4 八宫格手绘草图与手写便利贴。",
+                            vision_prompt,
+                            &data_url,
+                            650,
+                        )
+                        .await
+                        .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let mut extracted: Vec<String> = raw
+                        .lines()
+                        .map(|l| l.trim().trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '、' || c == '-' || c == '•' || c == ' ').trim().to_string())
+                        .filter(|l| !l.is_empty() && !l.contains("空白格"))
+                        .take(8)
+                        .collect();
+                    if extracted.is_empty() {
+                        extracted = (1..=8).map(|n| format!("第 {n} 格创意（已存档原图，可点击补充说明）")).collect();
+                    }
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到该工作坊" }));
+                        return;
+                    };
+                    if latest_ws["steps"][3].get("crazy8Sheets").and_then(|v| v.as_array()).is_none() {
+                        latest_ws["steps"][3]["crazy8Sheets"] = json!([]);
+                    }
+                    if let Some(arr) = latest_ws["steps"][3]["crazy8Sheets"].as_array_mut() {
+                        arr.push(json!({
+                            "id": sheet_id,
+                            "name": name,
+                            "dataUrl": data_url,
+                            "ideas": extracted,
+                            "uploadedAt": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    // Also preserve all recognized ideas in ideas.sketches without losing any existing ideas
+                    if latest_ws["steps"][3]["ideas"].get("sketches").and_then(|v| v.as_array()).is_none() {
+                        latest_ws["steps"][3]["ideas"]["sketches"] = json!([]);
+                    }
+                    if let Some(sk) = latest_ws["steps"][3]["ideas"]["sketches"].as_array_mut() {
+                        for idea in &extracted {
+                            if !idea.contains("可点击补充说明") {
+                                let exists = sk.iter().any(|x| x.as_str() == Some(idea.as_str()));
+                                if !exists {
+                                    sk.push(json!(idea));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(notes) = latest_ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
+                        notes.push(json!({
+                            "value": format!("📷 上传 Crazy 8s 八宫格速写纸：{name}"),
+                            "reply": format!("已从八宫格速写纸中识别并保留 {} 个独立创意，并同步加入创意池：\n{}", extracted.len(), extracted.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect::<Vec<_>>().join("\n")),
+                            "aiPowered": !raw.trim().is_empty(),
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    set_async_job(&bg_job_id, json!({ "status": "done", "result": { "workshop": latest_ws, "count": extracted.len() } }));
+                });
+                return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+            }
+        }
+        ("upload_top3_photo", 3) => {
+            let rank = body.get("rank").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 3) as usize;
+            let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let photo_name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let raw_input = body.get("rawInput").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
+            if ws["steps"][3].get("top3Cards").and_then(|v| v.as_array()).map(|a| a.len() < 3).unwrap_or(true) {
+                ws["steps"][3]["top3Cards"] = json!([
+                    { "id": "top-1", "rank": 1, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                    { "id": "top-2", "rank": 2, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                    { "id": "top-3", "rank": 3, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" }
+                ]);
+            }
+            let slot = rank - 1;
+            if !data_url.is_empty() {
+                ws["steps"][3]["top3Cards"][slot]["photoDataUrl"] = json!(data_url);
+                ws["steps"][3]["top3Cards"][slot]["photoName"] = json!(photo_name);
+            }
+            if let Some(txt) = raw_input {
+                ws["steps"][3]["top3Cards"][slot]["rawInput"] = json!(txt);
+            }
+        }
+        ("generate_top3_idea_cards", 3) => {
+            let raw_inputs: Vec<String> = body
+                .get("rawInputs")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").trim().to_string()).collect())
+                .unwrap_or_default();
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(&job_id, json!({ "status": "running" }));
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到该工作坊" }));
+                        return;
+                    };
+                    if latest_ws["steps"][3].get("top3Cards").and_then(|v| v.as_array()).map(|a| a.len() < 3).unwrap_or(true) {
+                        latest_ws["steps"][3]["top3Cards"] = json!([
+                            { "id": "top-1", "rank": 1, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                            { "id": "top-2", "rank": 2, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                            { "id": "top-3", "rank": 3, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" }
+                        ]);
+                    }
+                    let mut slot_ocr: Vec<String> = Vec::with_capacity(3);
+                    for i in 0..3 {
+                        if let Some(txt) = raw_inputs.get(i) {
+                            if !txt.is_empty() {
+                                latest_ws["steps"][3]["top3Cards"][i]["rawInput"] = json!(txt);
+                            }
+                        }
+                        let photo = latest_ws["steps"][3]["top3Cards"][i]
+                            .get("photoDataUrl")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let ocr = if !photo.is_empty() && !bg_model.trim().is_empty() {
+                            ollama::analyze_image(
+                                &bg_model,
+                                port,
+                                "你是设计思维助教，请识别这张线下投票胜出创意的便利贴/手绘照片文字与草图要点。",
+                                "请简明转写图片中的创意名称、做法和关键细节（120字以内）。",
+                                &photo,
+                                260,
+                            )
+                            .await
+                            .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        let raw = latest_ws["steps"][3]["top3Cards"][i]
+                            .get("rawInput")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        slot_ocr.push(format!("第 {} 名创意：文字说明=「{}」；照片识别=「{}」", i + 1, raw, ocr));
+                    }
+
+                    let hmw = latest_ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let title = latest_ws.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let ctx = collect_step_iteration_context(&latest_ws, 3, "");
+                    let sketches: Vec<String> = latest_ws
+                        .pointer("/steps/3/ideas/sketches")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).take(16).collect())
+                        .unwrap_or_default();
+
+                    let schema = json!({
+                        "type": "object",
+                        "required": ["cards"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "cards": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["title", "source", "description", "usageScenario", "hmwFit", "validationGoal"],
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "title": { "type": "string" },
+                                        "source": { "type": "string" },
+                                        "description": { "type": "string" },
+                                        "usageScenario": { "type": "string" },
+                                        "hmwFit": { "type": "string" },
+                                        "validationGoal": { "type": "string" }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    let prompt = format!(
+                        "请根据小组线下投票选出的 Top 3 最佳创意材料，以及本轮 HMW、全部创意池与讨论记录，优化并生成 3 张独立的「创意描述卡」（每张清晰具体、可直接进入原型制作）：\n\
+                        - 项目主题：{title}\n\
+                        - HMW 命题：{hmw}\n\
+                        - Top 3 原始提交：\n{}\n\
+                        - 全部创意池参考：{}\n\
+                        - 讨论上下文：{ctx}\n\n\
+                        严格输出 3 张卡片，每张必须包含：title（创意名称，10-24字）、source（创意来源，如「Crazy 8s 速写 + 集体风暴优化」）、description（核心创意描述，40-80字）、usageScenario（具体使用场景与分步使用过程，50-100字）、hmwFit（如何回应本轮 HMW，25-50字）、validationGoal（最想验证什么，20-45字）。",
+                        slot_ocr.join("\n"),
+                        sketches.join("；")
+                    );
+                    let parsed_cards = if !bg_model.trim().is_empty() {
+                        ollama::generate_json(&bg_model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.45, 1600)
+                            .await
+                            .ok()
+                            .and_then(|v| v.get("cards").and_then(|c| c.as_array()).cloned())
+                    } else {
+                        None
+                    };
+
+                    for i in 0..3 {
+                        let c = parsed_cards.as_ref().and_then(|a| a.get(i));
+                        let raw_fallback = latest_ws["steps"][3]["top3Cards"][i]
+                            .get("rawInput")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let t_str = c.and_then(|x| x.get("title")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let s_str = c.and_then(|x| x.get("source")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let d_str = c.and_then(|x| x.get("description")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let u_str = c.and_then(|x| x.get("usageScenario")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let h_str = c.and_then(|x| x.get("hmwFit")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let v_str = c.and_then(|x| x.get("validationGoal")).and_then(|v| v.as_str()).unwrap_or("").trim();
+
+                        latest_ws["steps"][3]["top3Cards"][i]["title"] = json!(if !t_str.is_empty() { t_str.to_string() } else if !raw_fallback.is_empty() { raw_fallback.clone() } else { format!("Top {} 优选创意方案", i + 1) });
+                        latest_ws["steps"][3]["top3Cards"][i]["source"] = json!(if !s_str.is_empty() { s_str } else { "线下小组投票 Top 3（Crazy 8s + 集体风暴）" });
+                        latest_ws["steps"][3]["top3Cards"][i]["description"] = json!(if !d_str.is_empty() { d_str.to_string() } else if !raw_fallback.is_empty() { raw_fallback } else { "围绕核心痛点设计的低门槛、可验证的创新体验方案。".to_string() });
+                        latest_ws["steps"][3]["top3Cards"][i]["usageScenario"] = json!(if !u_str.is_empty() { u_str } else { "1. 用户在日常痛点场景中快速发现入口；2. 按清晰步骤完成核心操作；3. 即时获得直观反馈并解决困扰。" });
+                        latest_ws["steps"][3]["top3Cards"][i]["hmwFit"] = json!(if !h_str.is_empty() { h_str.to_string() } else { format!("直接回应本轮 HMW：{hmw}") });
+                        latest_ws["steps"][3]["top3Cards"][i]["validationGoal"] = json!(if !v_str.is_empty() { v_str } else { "验证目标用户是否容易理解并愿意在真实场景中持续使用。" });
+                    }
+
+                    if let Some(notes) = latest_ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
+                        notes.push(json!({
+                            "value": "✨ AI 优化生成 3 张独立创意描述卡（Top 3）",
+                            "reply": "已根据小组线下投票的 Top 3 照片与讨论记录，生成 3 张结构化创意描述卡！请小组自主比较并选定其中 1 个创意进入第 05 步原型制作。",
+                            "aiPowered": parsed_cards.is_some(),
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    set_async_job(&bg_job_id, json!({ "status": "done", "result": { "workshop": latest_ws } }));
+                });
+                return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+            }
+        }
+        ("update_top3_card", 3) => {
+            let card_id = body.get("cardId").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(arr) = ws["steps"][3].get_mut("top3Cards").and_then(|v| v.as_array_mut()) {
+                for item in arr.iter_mut() {
+                    if item.get("id").and_then(|v| v.as_str()) == Some(card_id) {
+                        for k in ["title", "source", "description", "usageScenario", "hmwFit", "validationGoal", "rawInput"] {
+                            if let Some(val) = body.get(k).and_then(|v| v.as_str()) {
+                                item[k] = json!(val.trim());
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        ("select_top3_idea_card", 3) => {
+            let card_id = body.get("cardId").and_then(|v| v.as_str()).unwrap_or("");
+            let found = ws["steps"][3]
+                .get("top3Cards")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|it| it.get("id").and_then(|v| v.as_str()) == Some(card_id)))
+                .cloned();
+            if let Some(card) = found {
+                let title = card.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let desc = card.get("description").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let usage = card.get("usageScenario").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let val_goal = card.get("validationGoal").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let one_liner = if !desc.is_empty() { format!("{title}：{desc}") } else { title.clone() };
+                ws["steps"][3]["selectedTop3Id"] = json!(card_id);
+                ws["steps"][3]["fields"]["一句话点子"] = json!(one_liner);
+                ws["steps"][3]["fields"]["使用过程"] = json!(usage);
+                ws["steps"][3]["fields"]["怎么测试"] = json!(val_goal);
+                ws["steps"][3]["fields"]["最想验证什么"] = json!(val_goal);
+                ws["steps"][3]["ideas"]["selected"] = json!(title);
+                ws["steps"][3]["ideas"]["phase"] = json!("ready");
+                ws["steps"][3]["ready"] = json!(true);
+                // Auto-import chosen idea into Step 05 Prototyping!
+                if ws["steps"][4]["fields"].get("原型用途").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
+                    ws["steps"][4]["fields"]["原型用途"] = json!(format!("围绕「{title}」验证：{val_goal}"));
+                }
+                if let Some(notes) = ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
+                    notes.push(json!({
+                        "value": format!("✓ 选定创意「{title}」进入原型制作"),
+                        "reply": format!("已将「{title}」定稿至右侧点子描述单（4-1），并自动同步导入至第 05 步原型制作！"),
+                        "aiPowered": false,
+                        "timestamp": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+            }
+        }
         ("regenerate_idea_suggestions", 3) => {
             let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
             let extra = collect_step_iteration_context(&ws, 3, feedback);

@@ -49,24 +49,8 @@ pub fn scamper_base_prompt(method: &str) -> &'static str {
     }
 }
 
-pub fn is_unlocked(ws: &Value, step_index: usize) -> bool {
-    if step_index == 0 || step_index == 6 {
-        return true;
-    }
-    let limit = if step_index == 7 { 6 } else { step_index.min(6) };
-    let Some(steps) = ws.get("steps").and_then(|v| v.as_array()) else {
-        return false;
-    };
-    for i in 0..limit {
-        let confirmed = steps
-            .get(i)
-            .and_then(|s| s.get("confirmed"))
-            .and_then(|b| b.as_bool())
-            .unwrap_or(false);
-        if !confirmed {
-            return false;
-        }
-    }
+pub fn is_unlocked(_ws: &Value, _step_index: usize) -> bool {
+    // Users can start from or jump to any step (01–07) freely without sequential locking
     true
 }
 
