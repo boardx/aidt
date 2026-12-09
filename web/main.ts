@@ -1092,23 +1092,23 @@ interface ActivityRoundOverrides {
 function getStep4RoundConfig(round: 'crazy8' | 'brainstorm' | 'scamper'): { seconds: number } & ActivityRoundOverrides {
   if (round === 'crazy8') {
     return {
-      seconds: 480,
-      title: t('第 1 轮 · 8 分钟 Crazy 8s 八宫格速写与分享', 'Round 1 · 8-Min Crazy 8s Sketching & Sharing'),
+      seconds: 1080,
+      title: t('第 1 轮 · 18 分钟 Crazy 8s 速写与分享（8 分钟速写 + 10 分钟小组分享）', 'Round 1 · 18-Min Crazy 8s (8m Sketch + 10m Team Sharing)'),
       guideTip: t(
-        '每位同学拿一张 A4 纸折成 8 格，限时 8 分钟独立快速画出 8 个不同点子，随后在小组内轮流口头分享（系统自动录音记录）。',
-        'Each student folds an A4 sheet into 8 panels, sketches 8 distinct ideas in 8 minutes, then shares aloud with the team.'
+        '前 8 分钟：每位同学拿 A4 纸折成 8 格独立快速画出 8 个点子；后 10 分钟：小组内轮流口头分享各自创意（系统全程自动录音记录）。',
+        'First 8 min: each student folds A4 into 8 panels and sketches 8 ideas. Next 10 min: share ideas aloud in the team while recording.'
       ),
       photoPrompt: t(
-        '请拍下每位同学的「A4 Crazy 8s 八宫格草图纸」上传（支持一次上传多张），AI 将识别全部创意并生成第 1 轮报告。',
+        '请拍下每位同学的「A4 Crazy 8s 八宫格草图纸」上传（支持一次上传多张），AI 将识别全部创意并结合分享录音生成第 1 轮报告。',
         'Snap and upload each student’s A4 Crazy 8s worksheet (multiple photos supported).'
       ),
       startVoicePrompt: t(
-        '欢迎进入第 1 轮 Crazy 8s 八宫格速写！请每位同学拿出 A4 纸折成 8 格，接下来 8 分钟先独立快速画出 8 个不同的创意点子，不要自我审查，画完后在小组内轮流分享，系统已开启高精度录音为您记录。',
-        'Welcome to Round 1 Crazy 8s! Fold an A4 sheet into 8 panels and sketch 8 distinct ideas in 8 minutes, then share aloud.'
+        '欢迎进入第 1 轮 Crazy 8s 八宫格速写与分享！本轮共 18 分钟：前 8 分钟请每位同学拿出 A4 纸折成 8 格，独立快速画出 8 个不同的创意点子，不要自我审查；后 10 分钟请在小组内轮流分享各自的想法，系统已开启高精度录音全程记录。',
+        'Welcome to Round 1 Crazy 8s! 18 minutes total: 8 minutes to sketch 8 distinct ideas on an A4 sheet, followed by 10 minutes of team sharing.'
       ),
       endVoicePrompt: t(
-        '第 1 轮 Crazy 8s 时间到！请大家把 A4 八宫格草图纸拍照上传，我马上为你们生成第 1 轮头脑风暴总结报告。',
-        'Round 1 Crazy 8s is complete! Please upload photos of your A4 sheets while I generate the Round 1 summary report.'
+        '第 1 轮 Crazy 8s 速写与 10 分钟小组分享时间到！请大家把 A4 八宫格草图纸拍照上传，我马上为你们生成第 1 轮头脑风暴总结报告。',
+        'Round 1 Crazy 8s & 10-minute sharing is complete! Please upload photos of your A4 sheets while I generate the Round 1 summary report.'
       ),
     };
   }
@@ -4495,7 +4495,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       const recRound1 = document.createElement('button');
       recRound1.type = 'button';
       recRound1.className = 'accent';
-      recRound1.textContent = t('🎙 开启第 1 轮 Crazy 8s 计时录音（8 分钟 · 速写与分享）', '🎙 Start Round 1 Crazy 8s Recording (8 min)');
+      recRound1.textContent = t('🎙 开启第 1 轮 Crazy 8s 录音（8 分钟速写 + 10 分钟分享）', '🎙 Start Round 1 Crazy 8s Recording (8m Sketch + 10m Share)');
       recRound1.onclick = () => {
         const cfg = getStep4RoundConfig('crazy8');
         launchStepActivityTimer(3, cfg.seconds, false, cfg);
