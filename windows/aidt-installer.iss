@@ -32,6 +32,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+Source: "..\python-runtime\*"; DestDir: "{app}\python-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\speech-output\*"; DestDir: "{app}\speech-output"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -41,7 +42,6 @@ Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime
 Source: "..\forma-runtime\forma.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\ollama-runtime\*"; DestDir: "{app}\ollama-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 Source: "..\stt-runtime\*"; DestDir: "{app}\stt-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace skipifsourcedoesntexist
-Source: "..\python-runtime\*"; DestDir: "{app}\python-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
