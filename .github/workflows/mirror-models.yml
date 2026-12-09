@@ -22,6 +22,7 @@ jobs:
         env:
           MODELS: ${{ github.event.inputs.models || 'qwen3.5:4b qwen3.5:2b qwen2.5:1.5b' }}
         run: |
+          sudo systemctl stop ollama || true
           export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
           mkdir -p "$OLLAMA_MODELS"
           ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
@@ -106,10 +107,10 @@ jobs:
           PY
 
           ls -lh "$STAGE"
-          if ! gh release view models-v1 >/dev/null 2>&1; then
-            gh release create models-v1 --title "AIDT Local Model Mirror (models-v1)" --notes "GitHub Releases high-speed mirror for AIDT local Ollama models."
+          if ! gh release view models-v1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create models-v1 -R "$GITHUB_REPOSITORY" --title "AIDT Local Model Mirror (models-v1)" --notes "GitHub Releases high-speed mirror for AIDT local Ollama models."
           fi
           for f in "$STAGE"/*; do
             echo "Uploading $(basename "$f")..."
-            gh release upload models-v1 "$f" --clobber
+            gh release upload models-v1 "$f" -R "$GITHUB_REPOSITORY" --clobber
           done
