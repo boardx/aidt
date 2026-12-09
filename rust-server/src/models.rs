@@ -642,6 +642,233 @@ impl ModelManager {
     }
 }
 
+const GITHUB_MODELS_MANIFEST_URL: &str =
+    "https://github.com/boardx/aidt/releases/download/models-v1/models-manifest.json";
+
+fn resolve_ollama_models_dir() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("OLLAMA_MODELS") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    Some(PathBuf::from(home).join(".ollama").join("models"))
+}
+
+async fn try_pull_ollama_from_github(
+    model_name: &str,
+    port: u16,
+    id: &str,
+    tasks: Arc<Mutex<HashMap<String, TaskState>>>,
+) -> Result<bool, String> {
+    let Some(ollama_dir) = resolve_ollama_models_dir() else {
+        return Ok(false);
+    };
+    let meta_client = Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent("AIDT-ModelDownloader/2.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = match meta_client.get(GITHUB_MODELS_MANIFEST_URL).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(false),
+    };
+    let manifest: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Ok(false),
+    };
+    let Some(entry) = manifest.pointer(&format!("/models/{model_name}")) else {
+        return Ok(false);
+    };
+    let base_url = manifest
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/boardx/aidt/releases/download/models-v1")
+        .trim_end_matches('/');
+    let manifest_rel = entry
+        .get("manifestPath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let manifest_asset = entry
+        .get("manifestAsset")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let Some(blobs) = entry.get("blobs").and_then(|v| v.as_array()) else {
+        return Ok(false);
+    };
+    if manifest_rel.is_empty() || manifest_asset.is_empty() || blobs.is_empty() {
+        return Ok(false);
+    }
+
+    let total_bytes = entry
+        .get("totalBytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| {
+            blobs
+                .iter()
+                .filter_map(|b| b.get("size").and_then(|v| v.as_u64()))
+                .sum()
+        });
+
+    let blobs_dir = ollama_dir.join("blobs");
+    let manifest_file = ollama_dir.join("manifests").join(manifest_rel);
+    fs::create_dir_all(&blobs_dir).map_err(|e| format!("无法创建 Ollama blobs 目录：{e}"))?;
+    if let Some(parent) = manifest_file.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建 Ollama manifests 目录：{e}"))?;
+    }
+
+    let dl_client = Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .user_agent("AIDT-ModelDownloader/2.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut completed_bytes: u64 = 0;
+    let mut last_tick = Instant::now();
+    let mut last_bytes: u64 = 0;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.total_bytes = total_bytes;
+            st.current_file = format!("GitHub 加速节点已连接 · 准备下载 {model_name}…");
+        }
+    }
+
+    for blob in blobs {
+        let digest = blob.get("digest").and_then(|v| v.as_str()).unwrap_or("");
+        let expected_size = blob.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        let parts = blob.get("parts").and_then(|v| v.as_array());
+        if digest.is_empty() || parts.is_none() {
+            return Err("GitHub 模型清单缺少校验摘要或分片信息".to_string());
+        }
+        let parts = parts.unwrap();
+        let blob_filename = digest.replace(':', "-");
+        let final_path = blobs_dir.join(&blob_filename);
+
+        // Skip already-downloaded intact blob
+        if let Ok(meta) = fs::metadata(&final_path) {
+            if expected_size > 0 && meta.len() == expected_size {
+                completed_bytes = completed_bytes.saturating_add(expected_size);
+                let mut map = tasks.lock().await;
+                if let Some(st) = map.get_mut(id) {
+                    st.downloaded_bytes = completed_bytes.min(total_bytes);
+                }
+                continue;
+            }
+        }
+
+        let part_path = blobs_dir.join(format!("{blob_filename}.aidtpart"));
+        let _ = fs::remove_file(&part_path);
+        let mut out = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| format!("无法写入本地模型缓存：{e}"))?;
+
+        let total_parts = parts.len();
+        for (pi, part_val) in parts.iter().enumerate() {
+            let part_name = part_val.as_str().unwrap_or("");
+            if part_name.is_empty() {
+                continue;
+            }
+            {
+                let mut map = tasks.lock().await;
+                if let Some(st) = map.get_mut(id) {
+                    st.current_file = if total_parts > 1 {
+                        format!("GitHub 加速下载 · {model_name}（第 {}/{total_parts} 段）", pi + 1)
+                    } else {
+                        format!("GitHub 加速下载 · {part_name}")
+                    };
+                }
+            }
+            let url = format!("{base_url}/{part_name}");
+            let r = dl_client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("GitHub 分片下载失败：{e}"))?;
+            if !r.status().is_success() {
+                return Err(format!("GitHub 分片返回 HTTP {} ({part_name})", r.status()));
+            }
+            let mut stream = r.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk.map_err(|e| format!("GitHub 下载流中断：{e}"))?;
+                out.write_all(&bytes)
+                    .await
+                    .map_err(|e| format!("写入本地模型文件失败：{e}"))?;
+                completed_bytes = completed_bytes.saturating_add(bytes.len() as u64);
+
+                let elapsed = last_tick.elapsed().as_secs_f64();
+                if elapsed >= 0.45 {
+                    let delta = completed_bytes.saturating_sub(last_bytes);
+                    let speed = (delta as f64 / elapsed) as u64;
+                    last_tick = Instant::now();
+                    last_bytes = completed_bytes;
+                    let mut map = tasks.lock().await;
+                    if let Some(st) = map.get_mut(id) {
+                        st.downloaded_bytes = completed_bytes.min(total_bytes);
+                        st.total_bytes = total_bytes;
+                        st.speed_bps = speed;
+                    }
+                }
+            }
+        }
+        out.flush().await.map_err(|e| format!("刷新模型缓存失败：{e}"))?;
+        drop(out);
+
+        if expected_size > 0 {
+            let actual_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if actual_len != expected_size {
+                let _ = fs::remove_file(&part_path);
+                return Err(format!(
+                    "模型文件校验大小不一致（预期 {expected_size} 字节，实际 {actual_len} 字节）"
+                ));
+            }
+        }
+        fs::rename(&part_path, &final_path).map_err(|e| format!("保存 Ollama blob 失败：{e}"))?;
+    }
+
+    // Download & write Ollama manifest file
+    let manifest_url = format!("{base_url}/{manifest_asset}");
+    let m_resp = dl_client
+        .get(&manifest_url)
+        .send()
+        .await
+        .map_err(|e| format!("下载模型清单失败：{e}"))?;
+    if !m_resp.status().is_success() {
+        return Err(format!("模型清单返回 HTTP {}", m_resp.status()));
+    }
+    let m_bytes = m_resp.bytes().await.map_err(|e| e.to_string())?;
+    fs::write(&manifest_file, &m_bytes).map_err(|e| format!("写入 Ollama 清单失败：{e}"))?;
+
+    // Refresh Ollama tags so local runtime immediately indexes the new model
+    let _ = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| Client::new())
+        .get(format!("http://127.0.0.1:{port}/api/tags"))
+        .send()
+        .await;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.downloaded_bytes = total_bytes;
+            st.total_bytes = total_bytes;
+            st.speed_bps = 0;
+            st.current_file = format!("✓ 已通过 GitHub 加速安装 {model_name}");
+        }
+    }
+    Ok(true)
+}
+
 async fn pull_ollama_model(
     model_name: &str,
     port: u16,
@@ -654,6 +881,18 @@ async fn pull_ollama_model(
             return Err("本机尚未安装 Ollama 引擎：请先点击页面上方「下载并安装 Ollama」，安装完成后点击「下载模型」即可自动拉取。".to_string());
         }
         return Err(format!("自动启动本机 Ollama 失败：{start_err}"));
+    }
+
+    // Try fast GitHub Releases mirror first; automatically fall back to Ollama registry if unavailable.
+    match try_pull_ollama_from_github(model_name, port, id, tasks.clone()).await {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(_) => {
+            let mut map = tasks.lock().await;
+            if let Some(st) = map.get_mut(id) {
+                st.current_file = format!("GitHub 节点暂不可用，自动切换至 Ollama 官方源拉取 {model_name}…");
+            }
+        }
     }
 
     let client = Client::builder()

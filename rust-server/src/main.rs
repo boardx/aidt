@@ -2774,6 +2774,25 @@ async fn api_step_action(
                         .and_then(|v| v.as_array())
                         .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).take(16).collect())
                         .unwrap_or_default();
+                    let round_reports: Vec<String> = latest_ws
+                        .pointer("/steps/3/activityLogs")
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .enumerate()
+                                .map(|(ri, log)| {
+                                    let t = log.get("title").and_then(|v| v.as_str()).unwrap_or("头脑风暴");
+                                    let s = log.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+                                    format!("【第 {} 轮 · {}】\n{}", ri + 1, t, s)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let round_reports_block = if round_reports.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n各轮次录音总结报告：\n{}\n", round_reports.join("\n\n"))
+                    };
 
                     let schema = json!({
                         "type": "object",
@@ -2799,13 +2818,14 @@ async fn api_step_action(
                         }
                     });
                     let prompt = format!(
-                        "请根据小组线下投票选出的 Top 3 最佳创意材料，以及本轮 HMW、全部创意池与讨论记录，优化并生成 3 张独立的「创意描述卡」（每张清晰具体、可直接进入原型制作）：\n\
+                        "请根据本步各轮次头脑风暴录音总结报告、小组线下投票 Top 3 材料、本轮 HMW 与全部创意池，提炼并生成 3 个方向清晰、差异明显的「候选创意原型卡」（每张清晰具体、可供用户在右侧对比并挑选 1 个直接进入第 05 步原型制作）：\n\
                         - 项目主题：{title}\n\
                         - HMW 命题：{hmw}\n\
+                        {round_reports_block}\
                         - Top 3 原始提交：\n{}\n\
                         - 全部创意池参考：{}\n\
                         - 讨论上下文：{ctx}\n\n\
-                        严格输出 3 张卡片，每张必须包含：title（创意名称，10-24字）、source（创意来源，如「Crazy 8s 速写 + 集体风暴优化」）、description（核心创意描述，40-80字）、usageScenario（具体使用场景与分步使用过程，50-100字）、hmwFit（如何回应本轮 HMW，25-50字）、validationGoal（最想验证什么，20-45字）。",
+                        严格输出 3 张卡片，每张必须包含：title（创意原型名称，10-24字）、source（创意来源，如「第1轮 Crazy 8s + 第2轮集体风暴」）、description（核心创意概念与原型形态描述，45-90字）、usageScenario（具体使用场景与分步使用过程，50-100字）、hmwFit（如何回应本轮 HMW，25-50字）、validationGoal（最想验证什么，20-45字）。",
                         slot_ocr.join("\n"),
                         sketches.join("；")
                     );

@@ -1409,20 +1409,54 @@ pub async fn summarize_activity_discussion(
     let clean_transcript = transcript.trim();
     let mins = (duration_seconds / 60).max(1);
 
-    let prompt = format!(
-        "当前环节：{step_label}（{activity_title}，限时约 {mins} 分钟）。\n\
-本步核心产物关注点：{required}。\n\
-以下是小组讨论的语音转录原文：\n\
+    let round_num = ws
+        .pointer(&format!("/steps/{step_index}/activityLogs"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.len() + 1)
+        .unwrap_or(1);
+    let hmw_ctx = ws
+        .pointer("/steps/2/fields/HMW 机会问题")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+
+    let prompt = if step_index == 3 {
+        format!(
+            "当前环节：第 04 步 · 头脑风暴（第 {round_num} 轮：{activity_title}，讨论时长约 {mins} 分钟，已上传白板/草图照片 {photo_count} 张）。\n\
+本轮聚焦的 HMW 机会问题：{hmw_ctx}\n\
+以下是本轮小组讨论的语音转录与照片识别原文：\n\
 「{clean_transcript}」\n\n\
-请作为现场引导师输出一段简洁清晰的结构化总结（150-260 字，使用中文要点列表）：\n\
-1. 提炼出 3-4 条小组讨论核心共识或关键发现（贴合本步关注点：{required}）；\n\
-2. 指出 1 条下一步可以直接填入本步卡片的建议内容；\n\
-3. 最后用一句话提醒小组成员把线下白板/便利贴拍照上传（当前已上传 {photo_count} 张）。\n\
-严格基于转录原文，不要编造原文中未提及的事实。"
-    );
+请你作为资深设计思维引导师，输出一份结构清晰、可直接用于团队复盘与汇报的《头脑风暴第 {round_num} 轮总结报告》（320-520 字，严格使用以下 5 个中文小节标题，每节用简洁要点呈现，不要编造原文未提及的事实）：\n\
+### 📋 一、轮次概览\n\
+概括本轮（{activity_title}）的讨论焦点、参与素材情况（语音记录 + {photo_count} 张照片）与整体发散广度。\n\
+### 🎯 二、核心发散维度与聚类洞察\n\
+将小组零散想法归纳为 2–3 个清晰的方向/主题集群，指出各方向的核心共性。\n\
+### 💡 三、本轮高潜力创意清单\n\
+提炼 3–5 个最具价值的独立创意（每条格式：`创意名称 — 核心做法与亮点`），保留原始创意的独特洞察。\n\
+### ⚡ 四、关键争议与待深化方向\n\
+指出本轮讨论中出现的分歧、落地约束或尚未充分回答的用户痛点。\n\
+### ➡️ 五、下一步行动建议\n\
+给出进入下一轮发散（如 30 分钟风暴 / SCAMPER）或收敛选出 Top 3 候选创意原型的具体建议。"
+        )
+    } else {
+        format!(
+            "当前环节：{step_label}（第 {round_num} 轮 · {activity_title}，限时约 {mins} 分钟，已上传白板/便利贴照片 {photo_count} 张）。\n\
+本步核心产物关注点：{required}。\n\
+以下是小组讨论的语音转录与照片识别原文：\n\
+「{clean_transcript}」\n\n\
+请作为现场引导师输出一份结构清晰的小组讨论总结报告（200-340 字，严格使用以下中文小节标题，不要编造原文未提及的事实）：\n\
+### 🎯 核心共识与关键发现\n\
+提炼 3–4 条紧扣「{required}」的核心洞察。\n\
+### 📝 可直接填入卡片的建议内容\n\
+给出 1–2 条可直接写入本步标准模板卡片的具体表述。\n\
+### 📸 下一步提醒\n\
+用一句话提醒小组补充或核对白板照片（当前已上传 {photo_count} 张）并推进下一步。"
+        )
+    };
 
     if !clean_transcript.is_empty() {
-        if let Ok(reply) = ollama::generate_text(model, port, AIDT_SYSTEM, &prompt, None, 0.35, 512).await {
+        let max_tokens = if step_index == 3 { 850 } else { 560 };
+        if let Ok(reply) = ollama::generate_text(model, port, AIDT_SYSTEM, &prompt, None, 0.35, max_tokens).await {
             let trimmed = reply.trim().to_string();
             if !trimmed.is_empty() {
                 return (trimmed, true);

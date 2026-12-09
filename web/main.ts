@@ -87,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.18';
+let appVersion = '2.2.19';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1877,8 +1877,140 @@ async function syncMaterializedArtifacts(stepIndex: number, cardIndexes: number[
   workshop = res.workshop;
 }
 
-function renderArtifactPanelHtml(indexes: number[]): string {
-  if (!indexes.length) {
+function formatStructuredReportHtml(raw: string): string {
+  const lines = String(raw || '').split('\n');
+  let html = '';
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      html += '</ul>';
+      inList = false;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      closeList();
+      const heading = line.replace(/^#{1,4}\s+/, '');
+      html += `<h5 class="s4-report-h">${escapeHtml(heading)}</h5>`;
+    } else if (/^[-*•]\s+/.test(line) || /^\d+[.、]\s+/.test(line)) {
+      if (!inList) {
+        html += '<ul class="s4-report-list">';
+        inList = true;
+      }
+      const body = line.replace(/^([-*•]|\d+[.、])\s+/, '');
+      html += `<li>${escapeHtml(body).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</li>`;
+    } else {
+      closeList();
+      html += `<p class="s4-report-p">${escapeHtml(line).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</p>`;
+    }
+  }
+  closeList();
+  return html;
+}
+
+function renderStep4RightWorkbenchHtml(): string {
+  if (!workshop) return '';
+  const st = workshop.steps[3];
+  const logs = st?.activityLogs || [];
+  const cards = (st?.top3Cards || []).filter((c) => Boolean((c.title || c.description || c.rawInput || '').trim()));
+  const selectedId = st?.selectedTop3Id || '';
+
+  const reportsHtml = logs.length
+    ? `
+      <section class="s4-right-section">
+        <div class="s4-right-head">
+          <strong>📋 ${t(`头脑风暴轮次总结报告（共 ${logs.length} 轮）`, `Brainstorming Round Reports (${logs.length})`)}</strong>
+          <small>${t('每轮录音结束后自动沉淀', 'Auto-generated after each recording round')}</small>
+        </div>
+        <div class="s4-round-reports">
+          ${logs
+            .map((log, i) => {
+              const mins = Math.max(1, Math.round((log.durationSeconds || 60) / 60));
+              const timeStr = log.timestamp ? new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+              return `
+                <details class="s4-round-report" ${i === logs.length - 1 ? 'open' : ''}>
+                  <summary>
+                    <span class="s4-round-badge">${t(`第 ${i + 1} 轮`, `Round ${i + 1}`)}</span>
+                    <span class="s4-round-title">${escapeHtml(log.title || t('小组头脑风暴', 'Team Brainstorm'))}</span>
+                    <span class="s4-round-meta">${mins} ${t('分钟', 'min')}${timeStr ? ` · ${timeStr}` : ''}</span>
+                  </summary>
+                  <div class="s4-round-body">${formatStructuredReportHtml(log.summary || '')}</div>
+                </details>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `
+    : `
+      <section class="s4-right-section is-empty">
+        <div class="s4-right-head">
+          <strong>📋 ${t('头脑风暴轮次总结报告', 'Brainstorming Round Reports')}</strong>
+        </div>
+        <p class="s4-right-hint">${t('完成左侧任意一轮（Crazy 8s / 30 分钟头脑风暴 / SCAMPER）录音并点击「结束并 AI 总结」后，每一轮的结构化总结报告都会自动沉淀在这里。', 'Complete any recording round on the left and click "Finish & Summarize" — each round’s structured report will appear here.')}</p>
+      </section>
+    `;
+
+  const protoCardsHtml =
+    cards.length > 0
+      ? `
+        <div class="s4-proto-grid">
+          ${cards
+            .slice(0, 3)
+            .map((c, idx) => {
+              const isSel = selectedId === c.id;
+              return `
+                <article class="s4-proto-card ${isSel ? 'is-selected' : ''}">
+                  <div class="s4-proto-top">
+                    <span class="s4-proto-rank">${t(`候选原型 0${idx + 1}`, `Prototype 0${idx + 1}`)}</span>
+                    ${c.source ? `<span class="s4-proto-source">${escapeHtml(c.source)}</span>` : ''}
+                    ${isSel ? `<span class="s4-proto-picked">✓ ${t('已选定', 'Selected')}</span>` : ''}
+                  </div>
+                  ${c.photoDataUrl ? `<img class="s4-proto-thumb" src="${c.photoDataUrl}" alt="${escapeHtml(c.title || '')}" />` : ''}
+                  <h4 class="s4-proto-title">${escapeHtml(c.title || t(`候选创意原型 ${idx + 1}`, `Idea Prototype ${idx + 1}`))}</h4>
+                  <div class="s4-proto-field"><span>${t('核心原型概念', 'Core Concept')}</span><p>${escapeHtml(c.description || c.rawInput || '—')}</p></div>
+                  <div class="s4-proto-field"><span>${t('典型使用场景', 'Usage Scenario')}</span><p>${escapeHtml(c.usageScenario || '—')}</p></div>
+                  <div class="s4-proto-meta-row">
+                    <div><span>${t('回应 HMW', 'HMW Fit')}</span><p>${escapeHtml(c.hmwFit || '—')}</p></div>
+                    <div><span>${t('验证目标', 'Validation Goal')}</span><p>${escapeHtml(c.validationGoal || '—')}</p></div>
+                  </div>
+                  <div class="s4-proto-actions">
+                    <button type="button" class="${isSel ? 'primary' : 'accent'} s4-btn-pick-proto" data-pick-right-proto="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>
+                      ${isSel ? t('✓ 已选定 · 前往第 05 步原型制作 →', '✓ Selected · Go to Step 05 →') : t('✅ 选定此原型并进入第 05 步 →', '✅ Select & Proceed to Step 05 →')}
+                    </button>
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : `
+        <p class="s4-right-hint">${t('完成一轮或多轮头脑风暴讨论后，点击上方按钮，AI 将综合所有轮次报告、Crazy 8s 草图与白板照片，在此生成 3 个候选创意原型供小组对比挑选 1 个继续往下走。', 'After one or more brainstorming rounds, click above to synthesize 3 Idea Prototypes here for your team to compare and pick 1 to advance to Step 05.')}</p>
+      `;
+
+  return `
+    ${reportsHtml}
+    <section class="s4-right-section">
+      <div class="s4-right-head">
+        <strong>🎯 ${t('三个候选创意原型（选 1 个进入第 05 步）', 'Top 3 Idea Prototypes (Pick 1 for Step 05)')}</strong>
+        <button type="button" class="primary s4-btn-gen-protos" id="btn-s4-right-gen-protos" ${busy ? 'disabled' : ''}>
+          ${cards.length > 0 ? t('🔄 重新提炼 3 个原型', '🔄 Regenerate 3 Prototypes') : t('✨ 一键生成 3 个候选创意原型', '✨ Generate 3 Idea Prototypes')}
+        </button>
+      </div>
+      ${protoCardsHtml}
+    </section>
+  `;
+}
+
+function renderArtifactPanelHtml(indexes: number[], stepIdx?: number): string {
+  const step4Workbench = stepIdx === 3 ? renderStep4RightWorkbenchHtml() : '';
+  if (!indexes.length && !step4Workbench) {
     return `
       <section class="panel artifact-panel">
         <div class="artifactbar"><span>${t('◇ 产物模板', '◇ Artifact Templates')}</span></div>
@@ -1889,9 +2021,10 @@ function renderArtifactPanelHtml(indexes: number[]): string {
   return `
     <section class="panel artifact-panel">
       <div class="artifactbar">
-        <span>${t('◇ 产物模板', '◇ Artifact Templates')}</span>
-        <small style="color:var(--muted);font-weight:400">${t('支持在线微调与 A4/A1 印刷级导出', 'Inline editable · A4/A1 print-ready PDF')}</small>
+        <span>${stepIdx === 3 ? t('◇ 头脑风暴报告与 3 个候选创意原型', '◇ Brainstorming Reports & 3 Idea Prototypes') : t('◇ 产物模板', '◇ Artifact Templates')}</span>
+        <small style="color:var(--muted);font-weight:400">${stepIdx === 3 ? t('每轮自动总结 · 右侧直接挑选 1 个原型继续', 'Per-round reports · Pick 1 prototype to continue') : t('支持在线微调与 A4/A1 印刷级导出', 'Inline editable · A4/A1 print-ready PDF')}</small>
       </div>
+      ${step4Workbench}
       ${indexes
         .map(
           (i) => `
@@ -2890,6 +3023,7 @@ function renderStage() {
     ? Array.from(appEl.querySelectorAll<HTMLElement>('[data-artifact]')).map((el) => Number(el.dataset.artifact))
     : [];
   const canReuseArtifactPanel =
+    idx !== 3 &&
     Boolean(existingChatPanel) &&
     savedIndexes.length > 0 &&
     existingArtifactIndexes.length === savedIndexes.length &&
@@ -2904,9 +3038,80 @@ function renderStage() {
       <section class="panel chat-panel">
         ${chatPanelInnerHtml}
       </section>
-      ${renderArtifactPanelHtml(savedIndexes)}
+      ${renderArtifactPanelHtml(savedIndexes, idx)}
     </div>
   `;
+  }
+
+  // Bind Step 04 right-panel "Generate 3 Idea Prototypes" & "Pick 1 Prototype -> Step 05" actions
+  if (idx === 3) {
+    appEl.querySelector('#btn-s4-right-gen-protos')?.addEventListener('click', async () => {
+      if (!workshop || busy) return;
+      const wsId = workshop.id;
+      busy = true;
+      render();
+      try {
+        const res = await api<{ workshop?: Workshop; jobId?: string }>(
+          `/api/workshops/${wsId}/steps/3/action`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'generate_top3_idea_cards',
+              rawInputs: [],
+              engine: currentEnginePayload(),
+              asyncJob: true,
+            }),
+          }
+        );
+        if (res.jobId) {
+          const done = await pollAsyncJobWithProgress<{ workshop: Workshop }>(res.jobId, undefined, 600_000);
+          workshop = done.workshop;
+        } else if (res.workshop) {
+          workshop = res.workshop;
+        }
+        showToast(t('✓ 已生成 3 个候选创意原型，请在右侧挑选 1 个继续！', '✓ Generated 3 Idea Prototypes — pick 1 on the right!'), 'ok');
+      } catch (err) {
+        showToast((err as Error).message || t('生成候选创意原型失败', 'Failed to generate prototypes'), 'error');
+      } finally {
+        busy = false;
+        render();
+      }
+    });
+
+    appEl.querySelectorAll<HTMLButtonElement>('[data-pick-right-proto]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!workshop || busy) return;
+        const cardId = btn.dataset.pickRightProto || '';
+        if (!cardId) return;
+        busy = true;
+        render();
+        try {
+          const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/3/action`, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'select_top3_idea_card', cardId }),
+          });
+          workshop = res.workshop;
+          await syncMaterializedArtifacts(3, [6]);
+          const confirmRes = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/3/action`, {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'confirm_step',
+              artifacts: [{ index: 6, html: workshop.artifacts.drafts[6] || workshop.artifacts.saved[6] || '' }],
+            }),
+          });
+          workshop = confirmRes.workshop;
+          showToast(t('✓ 已选定创意原型并导入第 05 步，正在进入原型制作…', '✓ Prototype selected & imported into Step 05!'), 'ok');
+          busy = false;
+          await go(4);
+          return;
+        } catch (err) {
+          showToast((err as Error).message || t('选定创意原型失败', 'Failed to select prototype'), 'error');
+        } finally {
+          busy = false;
+          render();
+        }
+      });
+    });
   }
 
   // 0. Step Activity Timer bindings (photo upload lives inside the timer/recording modal)
