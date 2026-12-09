@@ -2036,6 +2036,66 @@ select[data-narrator] {
   line-height: 1.5;
 }
 
+@media (max-width: 640px) {
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+    height: auto;
+  }
+  .topbar-right,
+  .topbar-actions,
+  .topbar-nav {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .facilitator-bar .facilitator-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .facilitator-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .table-action-card {
+    position: static !important;
+    padding: 10px 12px;
+  }
+  .activity-modal {
+    width: 96vw;
+    max-height: 94vh;
+  }
+  .activity-timer-top-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .activity-clock {
+    font-size: 28px;
+  }
+  .activity-timer-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .activity-timer-actions button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .activity-body-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px;
+  }
+  .sheet-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
 .sr-file-input {
   position: absolute;
   width: 1px;
