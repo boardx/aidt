@@ -1,0 +1,157 @@
+name: QA - AIDT 2.2.24 Windows bundled image dependencies
+on:
+  push:
+    branches: [codex/codex/qa-windows-v2-2-24-offline-deps]
+    paths: [.github/workflows/qa-aidt-2-2-24-windows-no-deps.yml]
+permissions:
+  contents: read
+jobs:
+  windows-image:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Install and verify published Windows x64 EXE
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'Expected Windows x64' }
+          $evidence = New-Item -ItemType Directory -Force -Path 'qa-evidence'
+          $exe = Join-Path $env:RUNNER_TEMP 'AIDT-Setup-2.2.24-x64.exe'
+          $app = Join-Path $env:RUNNER_TEMP 'AIDT QA 2.2.24'
+          & curl.exe --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 480 -o $exe 'https://github.com/boardx/aidt/releases/download/v2.2.24/AIDT-Setup-2.2.24-x64.exe'
+          if ($LASTEXITCODE -ne 0) { throw "EXE download failed: $LASTEXITCODE" }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '330ca09bffd3333c32b8b15b045e274685c094603ac220aa6334e339c4264718') { throw "EXE SHA-256 mismatch: $hash" }
+          "EXE SHA-256: $hash" | Set-Content (Join-Path $evidence.FullName 'install.txt')
+          $log = Join-Path $evidence.FullName 'inno-setup.log'
+          $setup = Start-Process -FilePath $exe -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="{0}" /LOG="{1}"' -f $app, $log) -Wait -PassThru
+          "Installer exit code: $($setup.ExitCode)" | Tee-Object -FilePath (Join-Path $evidence.FullName 'install.txt') -Append
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup failed: $($setup.ExitCode)" }
+          foreach ($file in 'AIDT.vbs','aidt-launcher.ps1','runtime\aidt-server.exe','python-runtime\python.exe','image-engine\sd15_lcm_server.py') {
+            if (-not (Test-Path (Join-Path $app $file) -PathType Leaf)) { throw "Missing installed file: $file" }
+          }
+          $bundled = Join-Path $app 'python-runtime\python.exe'
+          $env:PIP_NO_INDEX = '1'
+          $env:UV_OFFLINE = '1'
+          $env:HF_HUB_OFFLINE = '1'
+          $env:PYTHONNOUSERSITE = '1'
+          $v = & $bundled --version
+          if ($LASTEXITCODE -ne 0 -or $v -notmatch '^Python 3\.12\.') { throw "Bundled Python is not 3.12: $v" }
+          & $bundled -I -c "import json,torch,diffusers,transformers,accelerate,peft,PIL,safetensors; from diffusers import DiffusionPipeline,LCMScheduler; assert torch.version.cuda is None; assert not getattr(DiffusionPipeline,'_backends',None); assert torch.ones(1).item()==1; print(json.dumps(dict(torch=torch.__version__,cuda=torch.version.cuda,diffusers=diffusers.__version__,transformers=transformers.__version__,accelerate=accelerate.__version__,peft=peft.__version__,pillow=PIL.__version__,safetensors=safetensors.__version__)))" | Tee-Object -FilePath qa-evidence/bundled-deps.json
+          if ($LASTEXITCODE -ne 0) { throw 'Released installer does not contain a working bundled image runtime' }
+          "AIDT_QA_INSTALL=$app" >> $env:GITHUB_ENV
+          "Bundled $v" | Tee-Object -FilePath (Join-Path $evidence.FullName 'install.txt') -Append
+      - name: Launch installed app and download its SD 1.5 + LCM model
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = $env:AIDT_QA_INSTALL
+          $sandbox = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'aidt-qa-fresh-profile')).FullName
+          $env:APPDATA = $sandbox
+          "AIDT_QA_PROFILE=$sandbox" >> $env:GITHUB_ENV
+          Remove-Item Env:AIDT_IMAGE_PYTHON,Env:PYTHONHOME,Env:PYTHONPATH,Env:VIRTUAL_ENV,Env:SD15_LCM_MODEL,Env:SD15_BASE_MODEL,Env:SD15_LCM_LORA,Env:SD15_LOCAL_FILES_ONLY -ErrorAction SilentlyContinue
+          $env:PIP_NO_INDEX = '1'
+          $env:UV_OFFLINE = '1'
+          $env:HF_HUB_OFFLINE = '1'
+          $env:PYTHONNOUSERSITE = '1'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Test-Path (Join-Path $sandbox 'AIDT\image-venv')) { throw 'Image environment was not clean' }
+          Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList ('"{0}"' -f (Join-Path $app 'AIDT.vbs')) -WorkingDirectory $app
+          $base = 'http://127.0.0.1:13456'
+          $health = $null
+          for ($i = 0; $i -lt 45 -and -not $health; $i++) {
+            try { $health = Invoke-RestMethod "$base/api/health" -TimeoutSec 3 } catch { Start-Sleep 2 }
+          }
+          if (-not $health.ok -or $health.server -ne 'aidt-rust' -or $health.version -ne '2.2.24') { throw 'Installed AIDT v2.2.24 did not become healthy' }
+          $health | ConvertTo-Json | Set-Content qa-evidence/app-health.json
+          $rootPage = Invoke-WebRequest "$base/" -TimeoutSec 10
+          if ($rootPage.StatusCode -ne 200 -or $rootPage.Content -notmatch '<html') { throw 'Installed desktop UI HTML not served' }
+          $model = (Invoke-RestMethod "$base/api/models/catalog" -TimeoutSec 15).models | Where-Object id -eq 'sd15-lcm'
+          if (-not $model -or $model.installed) { throw 'Expected SD 1.5 + LCM to be present in catalog but not installed on fresh profile' }
+          $download = Measure-Command {
+            $initial = Invoke-RestMethod "$base/api/models/download" -Method Post -ContentType 'application/json' -Body '{"id":"sd15-lcm"}' -TimeoutSec 20
+            if (-not $initial.ok) { throw 'App rejected model download' }
+            $until = (Get-Date).AddMinutes(19)
+            $previous = ''
+            do {
+              Start-Sleep -Seconds 12
+              $script:model = (Invoke-RestMethod "$base/api/models/catalog" -TimeoutSec 15).models | Where-Object id -eq 'sd15-lcm'
+              $m = $script:model
+              $m | ConvertTo-Json | Set-Content qa-evidence/model-status.json
+              $msg = "model status=$($m.status); downloaded=$($m.downloadedBytes)/$($m.totalBytes)"
+              if ($msg -ne $previous) { Write-Host $msg; $previous = $msg }
+              if ($m.error -or $m.status -in @('failed','error','paused')) { throw "Model download did not complete: $($m.error)" }
+              if ($m.installed -and $m.status -eq 'completed') { break }
+            } while ((Get-Date) -lt $until)
+            if (-not ($script:model.installed -and $script:model.status -eq 'completed')) { throw 'Model download timed out' }
+          }
+          "First model download seconds: $([Math]::Round($download.TotalSeconds,1))" | Add-Content qa-evidence/install.txt
+      - name: Test local image generation through the installed app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'http://127.0.0.1:13456'
+          $app = $env:AIDT_QA_INSTALL
+          $env:APPDATA = $env:AIDT_QA_PROFILE
+          $py = Join-Path $app 'python-runtime\python.exe'
+          $venv = Join-Path $env:APPDATA 'AIDT\image-venv'
+          if (Test-Path $venv) { throw 'First launch fell back to configuring a user Python venv' }
+          if (-not (Test-Path (Join-Path $env:APPDATA 'AIDT\Models\sd15-lcm\model_index.json'))) { throw 'Downloaded model weights missing' }
+          Stop-Process -Name aidt-server -ErrorAction Stop
+          Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -eq $py -and $_.CommandLine -like '*sd15_lcm_server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+          Start-Sleep 2
+          Remove-Item Env:AIDT_IMAGE_PYTHON,Env:PYTHONHOME,Env:PYTHONPATH,Env:VIRTUAL_ENV,Env:SD15_LCM_MODEL,Env:SD15_BASE_MODEL,Env:SD15_LCM_LORA -ErrorAction SilentlyContinue
+          $env:SD15_LOCAL_FILES_ONLY = '1'
+          $env:PIP_NO_INDEX = '1'
+          $env:UV_OFFLINE = '1'
+          $env:HF_HUB_OFFLINE = '1'
+          $env:PYTHONNOUSERSITE = '1'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList ('"{0}"' -f (Join-Path $app 'AIDT.vbs')) -WorkingDirectory $app
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          $health = $null
+          for ($i = 0; $i -lt 35 -and -not $health; $i++) {
+            try { $health = Invoke-RestMethod "$base/api/health" -TimeoutSec 3 } catch { Start-Sleep 2 }
+          }
+          if (-not $health.ok -or $health.version -ne '2.2.24') { throw 'Installed app did not restart' }
+          $state = Invoke-RestMethod "$base/api/image/start" -Method Post -ContentType 'application/json' -Body '{"port":8090}' -TimeoutSec 35
+          $until = (Get-Date).AddMinutes(14)
+          do {
+            $state | ConvertTo-Json | Set-Content qa-evidence/engine-status.json
+            Write-Host "$($state.message)"
+            if ($state.ok) { break }
+            if (-not $state.installing) { throw "Image engine not ready: $($state.message)" }
+            Start-Sleep -Seconds 12
+            $state = Invoke-RestMethod "$base/api/image/status?port=8090" -TimeoutSec 15
+          } while ((Get-Date) -lt $until)
+          if (-not $state.ok) { throw "Image engine startup timed out: $($state.message)" }
+          $watch.Stop()
+          if (Test-Path $venv) { throw 'Image engine fell back to a user venv instead of the bundled Python' }
+          $proc = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -eq $py -and $_.CommandLine -like '*sd15_lcm_server.py*' }
+          if (-not $proc) { throw 'No running image engine from installed bundled Python' }
+          $proc | Select-Object ProcessId, ExecutablePath, CommandLine | ConvertTo-Json | Tee-Object -FilePath qa-evidence/runtime-process.json
+          $result = Invoke-RestMethod "$base/api/image/test" -Method Post -ContentType 'application/json' -Body '{"port":8090}' -TimeoutSec 145
+          [ordered]@{version='2.2.24'; device=$result.device; model=$result.model; elapsedMs=$result.elapsedMs; engineSetupSeconds=[Math]::Round($watch.Elapsed.TotalSeconds,1); ok=$result.ok; isBlack=$result.isBlack; message=$result.message} | ConvertTo-Json | Set-Content qa-evidence/result.json
+          if ($result.dataUrl -notmatch '^data:image/png;base64,(.+)$') { throw 'Image endpoint returned no PNG data URL' }
+          $png = [Convert]::FromBase64String($Matches[1])
+          $out = Join-Path (Resolve-Path qa-evidence).Path 'windows-sample.png'
+          [IO.File]::WriteAllBytes($out, $png)
+          Add-Type -AssemblyName System.Drawing.Common
+          $bitmap = [System.Drawing.Bitmap]::new($out)
+          try {
+            if ($bitmap.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid -or $bitmap.Width -ne 512 -or $bitmap.Height -ne 512) { throw 'Expected a decodable 512x512 PNG' }
+            $colors = [Collections.Generic.HashSet[int]]::new()
+            for ($y = 4; $y -lt 512; $y += 8) {
+              for ($x = 4; $x -lt 512; $x += 8) { [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb()) }
+            }
+            if ($colors.Count -lt 32) { throw "Image lacks pixel variation: $($colors.Count) sampled colors" }
+          } finally { $bitmap.Dispose() }
+          Get-Content qa-evidence/result.json
+          if (-not $result.ok -or $result.isBlack -or $result.device -ne 'cpu' -or $result.elapsedMs -le 0) { throw "App did not report successful local inference: $($result.message)" }
+      - name: Save Windows QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aidt-2.2.24-windows-image-evidence
+          path: qa-evidence/
+          retention-days: 7
