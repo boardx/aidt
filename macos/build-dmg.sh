@@ -100,6 +100,20 @@ if [ -f "$ollama_res/ollama" ]; then
   fi
 fi
 
+# Bundle standalone Python 3.12 (arm64, ~22 MB) so SD 1.5 + LCM works on clean Macs without Homebrew/Python
+py_cache_dir="$root/macos/.cache"
+py_archive="$py_cache_dir/cpython-3.12.16-macos-arm64.tar.gz"
+mkdir -p "$py_cache_dir"
+if [ ! -f "$py_archive" ]; then
+  echo "    下载独立免安装 Python 3.12 (arm64, ~22 MB)..."
+  curl -fL --retry 3 -o "$py_archive.tmp" "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-aarch64-apple-darwin-install_only_stripped.tar.gz" && mv "$py_archive.tmp" "$py_archive" || rm -f "$py_archive.tmp"
+fi
+if [ -f "$py_archive" ]; then
+  echo "    内置独立免安装 Python 3.12 运行时 (arm64)..."
+  mkdir -p "$app/Contents/Resources/python-runtime"
+  tar -xzf "$py_archive" -C "$app/Contents/Resources/python-runtime"
+fi
+
 echo "4/6 编译原生 macOS 应用壳与 PDF 导出器 (arm64)..."
 swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
   -module-cache-path "$stage/swift-cache" \
@@ -126,6 +140,9 @@ if [ -d "$app/Contents/Resources/stt-runtime" ]; then
 fi
 if [ -f "$app/Contents/Resources/runtime/forma" ]; then
   codesign --force --sign - "$app/Contents/Resources/runtime/forma"
+fi
+if [ -d "$app/Contents/Resources/python-runtime" ]; then
+  find "$app/Contents/Resources/python-runtime" -type f \( -name "*.dylib" -o -name "*.so" -o -name "python3.12" \) -exec codesign --force --sign - {} \; 2>/dev/null || true
 fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

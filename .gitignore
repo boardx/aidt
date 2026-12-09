@@ -10,3 +10,6 @@ third_party/
 ollama-runtime/
 stt-runtime/
 /speech-output/
+
+macos/.cache/
+python-runtime/

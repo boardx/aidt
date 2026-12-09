@@ -290,7 +290,142 @@ fn python_version_tuple(py: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
+const STANDALONE_PY312_MAC_ARM64_URL: &str =
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-aarch64-apple-darwin-install_only_stripped.tar.gz";
+const STANDALONE_PY312_WIN_X64_URL: &str =
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-x86_64-pc-windows-msvc-install_only_stripped.tar.gz";
+
+fn user_standalone_python_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|appdata| PathBuf::from(appdata).join("AIDT").join("python-runtime"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|home| PathBuf::from(home).join("Library/Application Support/AIDT/python-runtime"))
+    }
+}
+
+fn standalone_python_exe(base_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let p1 = base_dir.join("python").join("python.exe");
+        if p1.is_file() {
+            return p1;
+        }
+        base_dir.join("python.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for rel in [
+            "python/bin/python3.12",
+            "python/bin/python3",
+            "bin/python3.12",
+            "bin/python3",
+        ] {
+            let p = base_dir.join(rel);
+            if p.is_file() {
+                return p;
+            }
+        }
+        base_dir.join("python").join("bin").join("python3.12")
+    }
+}
+
+fn find_bundled_or_cached_standalone_python() -> Option<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            dirs.push(exe_dir.join("python-runtime"));
+            if let Some(parent) = exe_dir.parent() {
+                dirs.push(parent.join("python-runtime"));
+                dirs.push(parent.join("Resources").join("python-runtime"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.join("python-runtime"));
+    }
+    if let Some(user_dir) = user_standalone_python_dir() {
+        dirs.push(user_dir);
+    }
+    for d in dirs {
+        let py = standalone_python_exe(&d);
+        if py.is_file() {
+            return Some(py.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn download_standalone_python_312() -> Option<String> {
+    let target_dir = user_standalone_python_dir()?;
+    let existing = standalone_python_exe(&target_dir);
+    if existing.is_file() {
+        return Some(existing.to_string_lossy().to_string());
+    }
+    if std::fs::create_dir_all(&target_dir).is_err() {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    let (url, curl_bin, tar_bin) = (STANDALONE_PY312_WIN_X64_URL, "curl.exe", "tar.exe");
+    #[cfg(not(target_os = "windows"))]
+    let (url, curl_bin, tar_bin) = (STANDALONE_PY312_MAC_ARM64_URL, "curl", "tar");
+
+    let archive = target_dir.join("python-3.12-standalone.tar.gz");
+    set_bootstrap_stage("正在自动下载内置独立 Python 3.12 运行时（仅约 22 MB，免手动安装）...");
+    let mut dl = Command::new(curl_bin);
+    dl.args(["-fL", "--retry", "3", "--connect-timeout", "15", "-o"])
+        .arg(&archive)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut dl);
+    if !dl.status().map(|s| s.success()).unwrap_or(false) {
+        let _ = std::fs::remove_file(&archive);
+        return None;
+    }
+
+    set_bootstrap_stage("正在解压独立 Python 3.12 运行时...");
+    let mut ex = Command::new(tar_bin);
+    ex.args(["-xzf"])
+        .arg(&archive)
+        .arg("-C")
+        .arg(&target_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut ex);
+    let ok = ex.status().map(|s| s.success()).unwrap_or(false);
+    let _ = std::fs::remove_file(&archive);
+    if !ok {
+        return None;
+    }
+    let py = standalone_python_exe(&target_dir);
+    if py.is_file() {
+        Some(py.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 fn find_usable_base_python() -> Option<(String, (u32, u32))> {
+    // 1. Prefer bundled or cached zero-dependency standalone Python 3.12 first!
+    if let Some(standalone) = find_bundled_or_cached_standalone_python() {
+        if let Some((maj, min)) = python_version_tuple(&standalone) {
+            if maj == 3 && (10..=12).contains(&min) {
+                return Some((standalone, (maj, min)));
+            }
+        }
+    }
+
     let mut fallback: Option<(String, (u32, u32))> = None;
     for cand in find_base_python_candidates() {
         if let Some((maj, min)) = python_version_tuple(&cand) {
@@ -300,6 +435,13 @@ fn find_usable_base_python() -> Option<(String, (u32, u32))> {
             if maj == 3 && min >= 9 && fallback.is_none() {
                 fallback = Some((cand, (maj, min)));
             }
+        }
+    }
+
+    // 2. Auto-download official Astral standalone Python 3.12 (~22 MB) on BOTH Windows & macOS!
+    if let Some(downloaded) = download_standalone_python_312() {
+        if let Some((maj, min)) = python_version_tuple(&downloaded) {
+            return Some((downloaded, (maj, min)));
         }
     }
     #[cfg(target_os = "macos")]
@@ -459,7 +601,14 @@ fn summarize_cmd_stderr(stderr: &[u8], stdout: &[u8]) -> String {
 fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
     set_bootstrap_stage("正在检测本机 Python 3.10–3.12 环境并准备图片引擎隔离环境...");
     let (base_py, (maj, min)) = find_usable_base_python().ok_or_else(|| {
-        "未检测到可用的 Python 3.10–3.12（需支持 venv）。请先安装 Python 3.12（macOS 可运行 brew install python@3.12）后重试。".to_string()
+        #[cfg(target_os = "windows")]
+        {
+            "自动获取内置 Python 3.12 运行时失败，请检查网络连接后重试（也可手动安装 Python 3.12 并勾选 Add to PATH）。".to_string()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            "自动获取内置 Python 3.12 运行时失败，请检查网络连接后重试（或运行 brew install python@3.12）。".to_string()
+        }
     })?;
 
     if let Some(parent) = venv_dir.parent() {
@@ -595,63 +744,56 @@ fn bootstrap_image_venv_sync(venv_dir: &Path) -> Result<String, String> {
     }
 
     set_bootstrap_stage(format!(
-        "正在 Python {maj}.{min} 隔离环境中安装 PyTorch / Diffusers / Transformers（首次约需 2–5 分钟，请保持联网）..."
+        "正在 Python {maj}.{min} 隔离环境中安装 PyTorch / Diffusers / Transformers（使用国内高速镜像，首次约需 2–4 分钟）..."
     ));
-    // Tier 1: Try modern torch>=2.6 + latest diffusers (Apple Silicon / CUDA / modern wheels)
-    let mut pip_install = Command::new(&venv_py);
-    pip_install
-        .args([
-            "-m",
-            "pip",
-            "install",
-            "--prefer-binary",
-            "torch>=2.6",
-            "diffusers",
-            "transformers",
-            "accelerate",
-            "peft",
-            "pillow",
-        ])
-        .stdin(Stdio::null());
-    configure_hidden_cmd(&mut pip_install);
-    let out = pip_install
-        .output()
+    let run_pip_args = |args: &[&str], use_mirror: bool| -> std::io::Result<std::process::Output> {
+        let mut cmd = Command::new(&venv_py);
+        cmd.args(["-m", "pip", "install", "--prefer-binary"]);
+        if use_mirror {
+            cmd.args([
+                "-i",
+                "https://pypi.tuna.tsinghua.edu.cn/simple",
+                "--trusted-host",
+                "pypi.tuna.tsinghua.edu.cn",
+            ]);
+        }
+        cmd.args(args).stdin(Stdio::null());
+        configure_hidden_cmd(&mut cmd);
+        cmd.output()
+    };
+
+    // Tier 1: Try modern torch>=2.6 + latest diffusers (Tsinghua mirror first, then official PyPI)
+    let tier1_pkgs = ["torch>=2.6", "diffusers", "transformers", "accelerate", "peft", "pillow"];
+    let mut out = run_pip_args(&tier1_pkgs, true)
         .map_err(|e| format!("调用 pip 安装依赖失败：{e}"))?;
+    if !out.status.success() {
+        out = run_pip_args(&tier1_pkgs, false)
+            .map_err(|e| format!("调用 pip 安装依赖失败：{e}"))?;
+    }
 
     if !out.status.success() || !python_has_image_deps(&venv_py) {
         // Tier 2: Fallback for environments without torch>=2.6 wheels (e.g. older macOS / Intel x86_64)
-        // Pin diffusers<0.33 so it works cleanly with torch 2.1-2.5
         set_bootstrap_stage(format!(
             "正在 Python {maj}.{min} 隔离环境中安装兼容版 PyTorch + Diffusers（适配当前系统架构）..."
         ));
-        let mut pip_compat = Command::new(&venv_py);
-        pip_compat
-            .args([
-                "-m",
-                "pip",
-                "install",
-                "--prefer-binary",
-                "--upgrade",
-                "torch>=2.1,<2.6",
-                "diffusers>=0.27,<0.33",
-                "transformers>=4.38,<4.49",
-                "accelerate>=0.28,<1.4",
-                "peft>=0.10,<0.15",
-                "numpy<2",
-                "pillow",
-            ])
-            .stdin(Stdio::null());
-        configure_hidden_cmd(&mut pip_compat);
-        let compat_out = pip_compat
-            .output()
+        let tier2_pkgs = [
+            "--upgrade",
+            "torch>=2.1,<2.6",
+            "diffusers>=0.27,<0.33",
+            "transformers>=4.38,<4.49",
+            "accelerate>=0.28,<1.4",
+            "peft>=0.10,<0.15",
+            "numpy<2",
+            "pillow",
+        ];
+        let mut compat_out = run_pip_args(&tier2_pkgs, true)
             .map_err(|e| format!("调用 pip 安装兼容版依赖失败：{e}"))?;
         if !compat_out.status.success() {
+            compat_out = run_pip_args(&tier2_pkgs, false)
+                .map_err(|e| format!("调用 pip 安装兼容版依赖失败：{e}"))?;
+        }
+        if !compat_out.status.success() {
             let detail = summarize_cmd_stderr(&compat_out.stderr, &compat_out.stdout);
-            if detail.contains("No matching distribution found for torch") && min >= 13 {
-                return Err(format!(
-                    "当前 Python {maj}.{min} 暂无 PyTorch 预编译包，请安装 Python 3.12（macOS 运行 brew install python@3.12）后重启 AIDT。"
-                ));
-            }
             return Err(format!("安装 PyTorch/Diffusers 失败：{detail}"));
         }
     }

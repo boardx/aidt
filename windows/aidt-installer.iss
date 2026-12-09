@@ -1,5 +1,5 @@
 #define MyAppName "AIDT 七步工作坊"
-#define MyAppVersion "2.2.20"
+#define MyAppVersion "2.2.21"
 #define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
 #define MyAppExeName "AIDT.vbs"
 
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\AIDT
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\output\aidt-windows
-OutputBaseFilename=AIDT-Setup-2.2.20-x64
+OutputBaseFilename=AIDT-Setup-2.2.21-x64
 SetupIconFile=..\public\assets\logo-icon.ico
 UninstallDisplayIcon={app}\public\assets\logo-icon.ico
 Compression=lzma2/ultra64
@@ -41,6 +41,7 @@ Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime
 Source: "..\forma-runtime\forma.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\ollama-runtime\*"; DestDir: "{app}\ollama-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 Source: "..\stt-runtime\*"; DestDir: "{app}\stt-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace skipifsourcedoesntexist
+Source: "..\python-runtime\*"; DestDir: "{app}\python-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -60,7 +61,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
-  // Stop running aidt-server.exe for clean in-place upgrade; user models & workshops in %APPDATA%\AIDT are untouched
+  // Stop running aidt-server.exe & bundled ollama.exe for clean in-place upgrade; user models & workshops in %APPDATA%\AIDT and %USERPROFILE%\.ollama are untouched
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM aidt-server.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ollama.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := '';
 end;

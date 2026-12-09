@@ -131,6 +131,22 @@ jobs:
           & ./speech-output/speech.exe tts ./speech-output/model.gguf --device cpu --voice dylan --language zh -o smoke.wav '你好'
           if ($LASTEXITCODE -ne 0) { throw 'Speech synthesis failed' }
 
+      - name: Bundle standalone Python 3.12 runtime (zero manual Python install for SD 1.5 + LCM)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "python-runtime") { Remove-Item -Recurse -Force "python-runtime" }
+          New-Item -ItemType Directory -Force -Path "python-runtime" | Out-Null
+          $pyUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+          $pyArc = "$env:RUNNER_TEMP\python-3.12-win64.tar.gz"
+          curl.exe -fL --retry 3 -o $pyArc $pyUrl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -xzf $pyArc -C "python-runtime"
+          if (-not (Test-Path "python-runtime\python\python.exe")) {
+            throw "python-runtime\python\python.exe not found after extraction"
+          }
+          & ".\python-runtime\python\python.exe" --version
+
       - name: Build Windows installer with Inno Setup
         shell: pwsh
         run: |
