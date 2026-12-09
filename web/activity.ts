@@ -147,6 +147,8 @@ export interface ActivityModalOptions {
   photoPrompt?: string;
   startVoicePrompt?: string;
   endVoicePrompt?: string;
+  silentPrefixSeconds?: number;
+  phaseSwitchVoicePrompt?: string;
   durationSeconds?: number;
   autoTriggeredByAI?: boolean;
   initialTranscript?: string;
@@ -179,6 +181,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   let totalSeconds = Math.max(30, opts.durationSeconds || spec.defaultSeconds);
   let remainingSeconds = totalSeconds;
   let elapsedSeconds = 0;
+  let silentPrefixRemaining = Math.max(0, Math.min(totalSeconds - 10, opts.silentPrefixSeconds || 0));
+  let inSilentPhase = silentPrefixRemaining > 0;
   let paused = false;
   let finished = false;
   let summarizing = false;
@@ -224,6 +228,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           </div>
         </div>
         <div class="activity-timer-actions">
+          ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前开始分享录音', '🎙 Start Sharing Now')}</button>` : ''}
           <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
           <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1 min')}</button>
           <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并 AI 总结', '✨ Finish & Summarize')}</button>
@@ -286,6 +291,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const photoGridEl = overlay.querySelector('#act-photo-grid') as HTMLElement;
   const photoInputEl = overlay.querySelector('#act-photo-input') as HTMLInputElement;
   const pauseBtn = overlay.querySelector('#act-btn-pause') as HTMLButtonElement;
+  const startShareNowBtn = overlay.querySelector('#act-btn-start-share-now') as HTMLButtonElement | null;
   const addMinBtn = overlay.querySelector('#act-btn-add-min') as HTMLButtonElement;
   const finishBtn = overlay.querySelector('#act-btn-finish') as HTMLButtonElement;
   const doneBtn = overlay.querySelector('#act-btn-done') as HTMLButtonElement;
@@ -996,9 +1002,30 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
   });
 
-  // Start countdown + auto-recording immediately!
+  const beginSharingPhase = (manual = false) => {
+    if (!inSilentPhase || finished) return;
+    inSilentPhase = false;
+    silentPrefixRemaining = 0;
+    if (startShareNowBtn) startShareNowBtn.hidden = true;
+    if (!manual) playGentleChime();
+    if (opts.phaseSwitchVoicePrompt) {
+      opts.onSpeakReminder?.(opts.phaseSwitchVoicePrompt);
+    }
+    startRecording();
+  };
+
+  startShareNowBtn?.addEventListener('click', () => beginSharingPhase(true));
+
+  // Start countdown (+ auto-recording immediately, OR quiet sketching phase first if silentPrefixSeconds > 0!)
   updateClockUI();
-  startRecording();
+  if (inSilentPhase) {
+    recLabelEl.textContent = t(
+      `🤫 静默速写阶段（剩余 ${formatClock(silentPrefixRemaining)} 后自动开启 10 分钟分享录音）`,
+      `🤫 Silent sketching (${formatClock(silentPrefixRemaining)} until auto-recording)`
+    );
+  } else {
+    startRecording();
+  }
   if (opts.startVoicePrompt) {
     opts.onSpeakReminder?.(opts.startVoicePrompt);
   }
@@ -1006,6 +1033,17 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     if (paused || finished) return;
     remainingSeconds -= 1;
     elapsedSeconds += 1;
+    if (inSilentPhase) {
+      silentPrefixRemaining -= 1;
+      if (silentPrefixRemaining <= 0) {
+        beginSharingPhase(false);
+      } else {
+        recLabelEl.textContent = t(
+          `🤫 静默速写阶段（剩余 ${formatClock(silentPrefixRemaining)} 后自动开启 10 分钟分享录音）`,
+          `🤫 Silent sketching (${formatClock(silentPrefixRemaining)} until auto-recording)`
+        );
+      }
+    }
     updateClockUI();
     if (remainingSeconds <= 0) {
       remainingSeconds = 0;

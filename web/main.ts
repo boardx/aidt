@@ -1087,24 +1087,31 @@ interface ActivityRoundOverrides {
   photoPrompt?: string;
   startVoicePrompt?: string;
   endVoicePrompt?: string;
+  silentPrefixSeconds?: number;
+  phaseSwitchVoicePrompt?: string;
 }
 
 function getStep4RoundConfig(round: 'crazy8' | 'brainstorm' | 'scamper'): { seconds: number } & ActivityRoundOverrides {
   if (round === 'crazy8') {
     return {
       seconds: 1080,
-      title: t('第 1 轮 · 18 分钟 Crazy 8s 速写与分享（8 分钟速写 + 10 分钟小组分享）', 'Round 1 · 18-Min Crazy 8s (8m Sketch + 10m Team Sharing)'),
+      silentPrefixSeconds: 480,
+      title: t('第 1 轮 · 18 分钟 Crazy 8s（前 8 分钟静默速写 + 后 10 分钟轮流分享）', 'Round 1 · 18-Min Crazy 8s (8m Silent Sketch + 10m Team Sharing)'),
       guideTip: t(
-        '前 8 分钟：每位同学拿 A4 纸折成 8 格独立快速画出 8 个点子；后 10 分钟：小组内轮流口头分享各自创意（系统全程自动录音记录）。',
-        'First 8 min: each student folds A4 into 8 panels and sketches 8 ideas. Next 10 min: share ideas aloud in the team while recording.'
+        '前 8 分钟（静默）：每位同学拿 A4 纸折成 8 格独立安静手绘 8 个点子；后 10 分钟（自动开启录音）：小组成员轮流展示并讲解各自创意。',
+        'First 8 min (silent): each student independently sketches 8 ideas on folded A4. Next 10 min (auto-recording): share aloud in the team.'
       ),
       photoPrompt: t(
         '请拍下每位同学的「A4 Crazy 8s 八宫格草图纸」上传（支持一次上传多张），AI 将识别全部创意并结合分享录音生成第 1 轮报告。',
         'Snap and upload each student’s A4 Crazy 8s worksheet (multiple photos supported).'
       ),
       startVoicePrompt: t(
-        '欢迎进入第 1 轮 Crazy 8s 八宫格速写与分享！本轮共 18 分钟：前 8 分钟请每位同学拿出 A4 纸折成 8 格，独立快速画出 8 个不同的创意点子，不要自我审查；后 10 分钟请在小组内轮流分享各自的想法，系统已开启高精度录音全程记录。',
-        'Welcome to Round 1 Crazy 8s! 18 minutes total: 8 minutes to sketch 8 distinct ideas on an A4 sheet, followed by 10 minutes of team sharing.'
+        '欢迎进入第 1 轮 Crazy 8s！本轮共 18 分钟：前 8 分钟为静默独立速写阶段，暂不录音，请每位同学拿 A4 纸折成 8 格，安静画出 8 个不同的创意点子；8 分钟结束后系统会自动提醒并开启 10 分钟小组分享录音。',
+        'Welcome to Round 1 Crazy 8s! 18 minutes total: the first 8 minutes are silent individual sketching (mic off). After 8 minutes, recording will start automatically for 10 minutes of team sharing.'
+      ),
+      phaseSwitchVoicePrompt: t(
+        '8 分钟静默速写时间到！现在进入 10 分钟小组轮流分享环节，请各位同学依次向同伴展示并讲解自己的八宫格点子，系统已自动开启高精度录音为您记录。',
+        '8 minutes of silent sketching are up! Now entering 10 minutes of team sharing — recording has started automatically.'
       ),
       endVoicePrompt: t(
         '第 1 轮 Crazy 8s 速写与 10 分钟小组分享时间到！请大家把 A4 八宫格草图纸拍照上传，我马上为你们生成第 1 轮头脑风暴总结报告。',
@@ -1182,6 +1189,8 @@ function launchStepActivityTimer(
     photoPrompt: overrides?.photoPrompt,
     startVoicePrompt: overrides?.startVoicePrompt,
     endVoicePrompt: overrides?.endVoicePrompt,
+    silentPrefixSeconds: overrides?.silentPrefixSeconds,
+    phaseSwitchVoicePrompt: overrides?.phaseSwitchVoicePrompt,
     durationSeconds,
     autoTriggeredByAI,
     initialTranscript: st.liveTranscript || '',
