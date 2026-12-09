@@ -1704,10 +1704,33 @@ async fn generate_storyboard_frames_llm(
                         } else {
                             format!("{num} · {raw_title}")
                         };
-                        let final_desc = if desc.is_empty() {
+                        let mut clean_desc = desc.to_string();
+                        // Strip duplicated title/step prefix such as "01 · 人物与环境 " or "人物与环境："
+                        let bare_title = title
+                            .trim_start_matches(|c: char| c.is_ascii_digit() || c == '·' || c == '.' || c == '、' || c == '-' || c == ' ')
+                            .trim();
+                        for prefix in [title.as_str(), raw_title, bare_title] {
+                            if !prefix.is_empty() && clean_desc.starts_with(prefix) {
+                                clean_desc = clean_desc[prefix.len()..]
+                                    .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
+                                    .trim()
+                                    .to_string();
+                            }
+                        }
+                        if clean_desc.starts_with(&num) {
+                            let after_num = clean_desc[num.len()..]
+                                .trim_start_matches(|c: char| matches!(c, ' ' | '·' | '.' | '、' | '-' | '—' | ':' | '：'));
+                            if !bare_title.is_empty() && after_num.starts_with(bare_title) {
+                                clean_desc = after_num[bare_title.len()..]
+                                    .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
+                                    .trim()
+                                    .to_string();
+                            }
+                        }
+                        let final_desc = if clean_desc.is_empty() {
                             fallback[i]["desc"].as_str().unwrap_or("").to_string()
                         } else {
-                            trim_chars(desc, 75)
+                            trim_chars(&clean_desc, 75)
                         };
                         let final_prompt = if img_p.is_empty() {
                             fallback[i]["imagePrompt"].as_str().unwrap_or("").to_string()

@@ -533,7 +533,21 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
         sbFrames.forEach((frame, idx) => {
           const frameNum = String((typeof frame.index === 'number' ? frame.index : idx) + 1).padStart(2, '0');
           const titleText = frame.title?.trim() || `${t('场景', 'Frame')} ${frameNum}`;
-          const descText = frame.desc?.trim() || '';
+          let descText = frame.desc?.trim() || '';
+          const bareTitle = titleText.replace(/^\s*(?:step\s*)?\d{1,2}\s*[·.\-—、:：]?\s*/i, '').trim();
+          const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const stripPatterns: RegExp[] = [];
+          if (titleText) stripPatterns.push(new RegExp(`^\\s*${escRe(titleText)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
+          if (bareTitle) {
+            stripPatterns.push(new RegExp(`^\\s*(?:step\\s*)?0?${Number(frameNum)}\\s*[·.\\-—、:：]?\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
+            stripPatterns.push(new RegExp(`^\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]+\\s*`, 'i'));
+          }
+          for (const re of stripPatterns) {
+            if (re.test(descText)) {
+              descText = descText.replace(re, '').trim();
+              break;
+            }
+          }
           const fig = doc.createElement('figure');
           fig.className = 'storyboard-frame-card';
           const mediaHtml = frame.dataUrl
