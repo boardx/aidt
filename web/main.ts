@@ -4,7 +4,7 @@ import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, Wo
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage } from './academy';
-import { narratorPicker, narratorVoice, FacilitatorVoiceController, type VoiceStatus } from './voice';
+import { narratorVoice, FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
   compressImageFileToDataUrl,
@@ -86,7 +86,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.15';
+let appVersion = '2.2.16';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1052,9 +1052,7 @@ function formatVoiceState(): string {
 function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
-  const voice = narratorVoice();
-  const extension = voice === 'dylan' || voice === 'vivian' ? 'wav' : 'm4a';
-  void voiceController.playAudioUrl(`/assets/audio/q5-${voice}-${stepNum}.${extension}`, facilitatorSpeechSpeed);
+  void voiceController.playAudioUrl(`/assets/audio/q5-${narratorVoice()}-${stepNum}.wav`, facilitatorSpeechSpeed);
 }
 
 async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
@@ -2732,7 +2730,7 @@ function renderStage() {
               </div>
             </div>
             <div class="facilitator-controls">
-              ${narratorPicker()}
+              <button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
               <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
                 ${
                   voiceLive
@@ -5659,9 +5657,9 @@ function renderReportPage() {
             <div class="facilitator-controls">
               ${
                 facilitatorCompact
-                  ? `${narratorPicker()}
+                  ? `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
               <button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
-                  : `${narratorPicker()}
+                  : `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
               <button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
               <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
@@ -6684,8 +6682,9 @@ async function init() {
 
 init();
 
-document.addEventListener('change', event => {
-  if (!(event.target instanceof HTMLSelectElement) || !event.target.matches('[data-narrator]')) return;
-  localStorage.setItem('aidt_narrator', event.target.value);
-  playStepOpeningVoice(page);
+document.addEventListener('click', event => {
+  if (!(event.target instanceof Element) || !event.target.closest('[data-narrator]')) return;
+  localStorage.setItem('aidt_narrator', narratorVoice() === 'dylan' ? 'vivian' : 'dylan');
+  voiceController.stopSpeaking();
+  render();
 });

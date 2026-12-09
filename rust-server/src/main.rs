@@ -99,17 +99,7 @@ async fn api_voice_tts(
     Json(body): Json<Value>,
 ) -> Response {
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let speaker = match body["voice"].as_str() {
-        Some("vivian") => "vivian",
-        Some("serena") => "serena",
-        Some("uncle_fu") => "uncle_fu",
-        Some("eric") => "eric",
-        Some("ryan") => "ryan",
-        Some("aiden") => "aiden",
-        Some("ono_anna") => "ono_anna",
-        Some("sohee") => "sohee",
-        _ => "dylan",
-    };
+    let speaker = if body["voice"] == "vivian" { "vivian" } else { "dylan" };
     if text.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少朗读文本");
     }
