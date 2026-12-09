@@ -128,7 +128,11 @@ async fn api_voice_stt(
     if audio_b64.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少音频数据");
     }
-    match voice::transcribe_local_audio(&state.store.root_dir, audio_b64).await {
+    let lang = body
+        .get("lang")
+        .and_then(|v| v.as_str())
+        .unwrap_or("zh");
+    match voice::transcribe_local_audio_with_lang(&state.store.root_dir, audio_b64, lang).await {
         Ok(text) => Json(json!({ "ok": true, "text": text })).into_response(),
         Err(e) if e.contains("Base64") || e.contains("解码失败") => json_err(StatusCode::BAD_REQUEST, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),

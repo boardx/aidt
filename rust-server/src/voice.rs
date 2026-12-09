@@ -153,6 +153,14 @@ fn parse_sherpa_output(combined: &str, wav_path: &Path) -> String {
 }
 
 pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<String, String> {
+    transcribe_local_audio_with_lang(root_dir, audio_b64, "auto").await
+}
+
+pub async fn transcribe_local_audio_with_lang(
+    root_dir: &Path,
+    audio_b64: &str,
+    lang: &str,
+) -> Result<String, String> {
     if audio_b64.len() > 20 * 1024 * 1024 {
         return Err("音频 Base64 体积过大（上限 15 MB），请缩短单次录音时长。".to_string());
     }
@@ -175,6 +183,12 @@ pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<
     fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
 
     let wav_for_task = tmp_wav.clone();
+    let sv_lang = match lang.trim().to_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh-tw" => "zh",
+        "en" | "en-us" | "en-gb" => "en",
+        _ => "auto",
+    }
+    .to_string();
     let res = tokio::task::spawn_blocking(move || {
         let bin_dir = bin_path
             .parent()
@@ -185,6 +199,7 @@ pub async fn transcribe_local_audio(root_dir: &Path, audio_b64: &str) -> Result<
         cmd.arg(format!("--sense-voice-model={}", model_path.display()))
             .arg(format!("--tokens={}", tokens_path.display()))
             .arg("--sense-voice-use-itn=true")
+            .arg(format!("--sense-voice-language={sv_lang}"))
             .arg("--num-threads=4")
             .arg(&wav_for_task)
             .current_dir(&bin_dir)

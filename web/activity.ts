@@ -409,16 +409,33 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   };
 
   const encodeAgcWav16k = (samples: Float32Array, srcRate: number): string => {
-    // 1. Software Auto-Gain Control (AGC) + soft tanh limiter for high-sensitivity room pickup
-    let sumSq = 0;
-    for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
-    const rms = Math.sqrt(sumSq / Math.max(1, samples.length));
-    const gain = rms > 0.002 ? Math.min(10.0, Math.max(1.2, 0.18 / rms)) : 1.0;
-
-    // 2. Downsample to 16 kHz mono PCM16
+    // 1. Box-averaging anti-aliased downsample to 16 kHz mono (prevents 48k->16k consonant aliasing!)
     const targetRate = 16000;
     const ratio = srcRate / targetRate;
     const outLen = Math.max(1, Math.floor(samples.length / ratio));
+    const down = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let acc = 0;
+      for (let j = start; j < end; j++) acc += samples[j];
+      down[i] = acc / (end - start);
+    }
+
+    // 2. Gentle Software AGC with peak-aware limiter (boosts quiet room speech without amplifying hiss into hallucinations)
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = 0; i < outLen; i++) {
+      const a = Math.abs(down[i]);
+      if (a > peak) peak = a;
+      sumSq += down[i] * down[i];
+    }
+    const rms = Math.sqrt(sumSq / outLen);
+    const maxSafeGain = peak > 0.001 ? Math.min(5.0, 0.88 / peak) : 1.0;
+    const targetGain = rms > 0.004 ? Math.min(5.0, Math.max(1.0, 0.13 / rms)) : 1.0;
+    const gain = Math.min(targetGain, maxSafeGain * 1.15);
+
+    // 3. Encode 16 kHz 16-bit PCM WAV
     const buf = new ArrayBuffer(44 + outLen * 2);
     const view = new DataView(buf);
     const writeStr = (off: number, s: string) => {
@@ -439,9 +456,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     view.setUint32(40, outLen * 2, true);
     let offset = 44;
     for (let i = 0; i < outLen; i++) {
-      const idx = Math.min(samples.length - 1, Math.floor(i * ratio));
-      const boosted = Math.tanh(samples[idx] * gain);
-      view.setInt16(offset, Math.max(-1, Math.min(1, boosted)) * 0x7fff, true);
+      const v = Math.tanh(down[i] * gain);
+      view.setInt16(offset, Math.max(-1, Math.min(1, v)) * 0x7fff, true);
       offset += 2;
     }
     const bytes = new Uint8Array(buf);
@@ -604,37 +620,83 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           mute.gain.value = 0;
 
           const sampleRate = ctx.sampleRate;
-          const preRollMax = Math.max(2, Math.ceil((0.35 * sampleRate) / 4096));
-          const silenceLimit = Math.max(3, Math.ceil((0.75 * sampleRate) / 4096));
-          const maxSpeechFrames = Math.max(12, Math.ceil((7.0 * sampleRate) / 4096));
-          const overlapFrames = Math.max(2, Math.ceil((0.35 * sampleRate) / 4096));
+          const preRollMax = Math.max(2, Math.ceil((0.3 * sampleRate) / 4096));
+          const silenceLimit = Math.max(2, Math.ceil((0.55 * sampleRate) / 4096));
+          const maxSpeechFrames = Math.max(8, Math.ceil((3.2 * sampleRate) / 4096));
+          const overlapFrames = Math.max(1, Math.ceil((0.25 * sampleRate) / 4096));
 
           let preRoll: Float32Array[] = [];
           let chunks: Float32Array[] = [];
           let heardSpeech = false;
           let silenceFrames = 0;
           let speechFrames = 0;
+          let noiseFloor = 0.004;
 
-          // Serial transcription queue so chunks always land in chronological order without dropping audio
-          let sttChain: Promise<void> = Promise.resolve();
+          // Parallel-fetch, ordered-commit STT pipeline (up to 2 concurrent SenseVoice calls, strict chronological output!)
+          let nextSeq = 0;
+          let commitSeq = 0;
+          const pendingResults = new Map<number, string>();
+          let inFlightCount = 0;
+          const activePromises = new Set<Promise<void>>();
+
+          const flushOrderedCommits = () => {
+            while (pendingResults.has(commitSeq)) {
+              const txt = pendingResults.get(commitSeq) || '';
+              pendingResults.delete(commitSeq);
+              commitSeq += 1;
+              if (txt) appendCommittedText(txt);
+            }
+          };
+
           const enqueueStt = (merged: Float32Array) => {
-            if (merged.length < sampleRate * 0.35) return;
+            if (merged.length < sampleRate * 0.45) return;
+            // Energy gate: skip pure room-hiss chunks that cause short hallucinations ("I.", "Hello,.")
+            let sumSq = 0;
+            for (let i = 0; i < merged.length; i++) sumSq += merged[i] * merged[i];
+            const chunkRms = Math.sqrt(sumSq / merged.length);
+            if (chunkRms < Math.max(0.008, noiseFloor * 1.9)) return;
+
+            const seq = nextSeq++;
             const audioBase64 = encodeAgcWav16k(merged, sampleRate);
-            sttChain = sttChain.then(async () => {
+            const lang = isEn() ? 'en' : 'zh';
+            inFlightCount += 1;
+            if (!paused && !finished) {
+              recLabelEl.textContent = t(
+                `SenseVoice 实时转写中（已收音 · 队列 ${inFlightCount}）…`,
+                `SenseVoice transcribing live (${inFlightCount} in flight)…`
+              );
+            }
+            const p = (async () => {
               try {
                 const res = await fetch('/api/voice/stt', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ audioBase64 }),
+                  body: JSON.stringify({ audioBase64, lang }),
                 });
-                if (!res.ok) return;
+                if (!res.ok) {
+                  pendingResults.set(seq, '');
+                  return;
+                }
                 const data = (await res.json()) as { ok?: boolean; text?: string };
                 const txt = String(data?.text || '').trim();
-                if (txt) {
-                  appendCommittedText(txt);
+                // Filter out 1-char stray English punctuation noise
+                const cleaned = /^[a-zA-Z]?[.,!?。，！？\s]*$/.test(txt) ? '' : txt;
+                pendingResults.set(seq, cleaned);
+              } catch {
+                pendingResults.set(seq, '');
+              } finally {
+                inFlightCount = Math.max(0, inFlightCount - 1);
+                flushOrderedCommits();
+                if (inFlightCount === 0 && recording && !paused && !finished) {
+                  recLabelEl.textContent = t(
+                    'SenseVoice 高精度离线语音已开启 · 自动增益拾音中',
+                    'SenseVoice High-Sensitivity Offline ASR Active · Auto-Gain On'
+                  );
                 }
-              } catch {}
-            });
+              }
+            })();
+            activePromises.add(p);
+            void p.finally(() => activePromises.delete(p));
           };
 
           const flushChunks = (keepOverlap: boolean) => {
@@ -659,7 +721,10 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             if (chunks.length && heardSpeech) {
               flushChunks(false);
             }
-            await sttChain;
+            if (activePromises.size > 0) {
+              await Promise.allSettled(Array.from(activePromises));
+              flushOrderedCommits();
+            }
           };
 
           processor.onaudioprocess = (ev) => {
@@ -673,8 +738,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
               vuFillEl.style.width = `${pct}%`;
             }
 
-            // High-sensitivity VAD threshold (0.0055 picks up quiet/far-field room voices cleanly)
-            if (rms > 0.0055) {
+            // Adaptive noise floor tracking when idle so room hiss doesn't falsely trigger VAD
+            const vadThreshold = Math.max(0.0085, noiseFloor * 2.3);
+            if (rms > vadThreshold) {
               if (!heardSpeech && preRoll.length) {
                 chunks.push(...preRoll);
                 preRoll = [];
@@ -693,6 +759,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
                 flushChunks(false);
               }
             } else {
+              noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.02) * 0.04;
               preRoll.push(new Float32Array(block));
               if (preRoll.length > preRollMax) preRoll.shift();
             }
