@@ -3367,6 +3367,12 @@ async fn api_step_action(
                 .unwrap_or("小组限时讨论")
                 .trim()
                 .to_string();
+            let filter_photos = body.get("filterPhotos").and_then(|v| v.as_bool()).unwrap_or(false);
+            let round_photo_ids: Vec<String> = body
+                .get("roundPhotoIds")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
             let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
 
             if async_job {
@@ -3383,6 +3389,8 @@ async fn api_step_action(
                 let bg_ws_id = id.clone();
                 let bg_job_id = job_id.clone();
                 let bg_model = model.clone();
+                let bg_filter_photos = filter_photos;
+                let bg_round_photo_ids = round_photo_ids.clone();
                 tokio::spawn(async move {
                     let _permit = vision_semaphore().acquire().await;
                     let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
@@ -3401,6 +3409,15 @@ async fn api_step_action(
                         .map(|a| a.len())
                         .unwrap_or(0);
                     for pi in 0..photo_count {
+                        if bg_filter_photos {
+                            let pid = latest_ws
+                                .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/id"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if !bg_round_photo_ids.iter().any(|x| x == pid) {
+                                continue;
+                            }
+                        }
                         let existing_ocr = latest_ws
                             .pointer(&format!("/steps/{idx}/boardPhotos/{pi}/ocrText"))
                             .and_then(|v| v.as_str())
@@ -3522,6 +3539,7 @@ async fn api_step_action(
                             "durationSeconds": duration_secs,
                             "transcript": transcript,
                             "summary": summary,
+                            "photoIds": bg_round_photo_ids,
                             "aiPowered": ai,
                             "timestamp": chrono::Utc::now().to_rfc3339()
                         }));
@@ -3634,6 +3652,7 @@ async fn api_step_action(
                     "durationSeconds": duration_secs,
                     "transcript": transcript,
                     "summary": summary,
+                    "photoIds": round_photo_ids,
                     "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));

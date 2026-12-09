@@ -87,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.27';
+let appVersion = '2.2.28';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1186,29 +1186,30 @@ function launchStepActivityTimer(
         ? ACTIVITY_SPEC_EN[stepIdx].title
         : spec.title);
 
-  if (overrides?.freshTranscript) {
-    st.liveTranscript = '';
-    if (workshop) {
-      void api(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'save_activity_transcript', transcript: '' }),
-      }).catch(() => {});
-    }
+  // Always start each new activity round with a fresh transcript & fresh photo grid
+  // (all previous rounds' transcripts, summaries & photos remain safely archived in activityLogs & boardPhotos!)
+  const priorPhotoIds = new Set((st.boardPhotos || []).map((p) => p.id));
+  st.liveTranscript = '';
+  if (workshop) {
+    void api(`/api/workshops/${workshop.id}/steps/${stepIdx}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'save_activity_transcript', transcript: '' }),
+    }).catch(() => {});
   }
 
   openActivityTimerModal({
     stepIndex: stepIdx,
     title,
-    guideTip: overrides?.guideTip,
-    photoPrompt: overrides?.photoPrompt,
-    startVoicePrompt: overrides?.startVoicePrompt,
-    endVoicePrompt: overrides?.endVoicePrompt,
+    guideTip: overrides?.guideTip || spec.guideTip,
+    photoPrompt: overrides?.photoPrompt || spec.photoPrompt,
+    startVoicePrompt: overrides?.startVoicePrompt || spec.startVoicePrompt,
+    endVoicePrompt: overrides?.endVoicePrompt || spec.endVoicePrompt,
     silentPrefixSeconds: overrides?.silentPrefixSeconds,
     phaseSwitchVoicePrompt: overrides?.phaseSwitchVoicePrompt,
     durationSeconds,
     autoTriggeredByAI,
-    initialTranscript: overrides?.freshTranscript ? '' : st.liveTranscript || '',
-    existingPhotos: st.boardPhotos || [],
+    initialTranscript: '',
+    existingPhotos: [],
     onBeforeStartRecording: () => {
       voiceController.stopSpeaking();
       if (voiceController.isActive()) {
@@ -1227,7 +1228,8 @@ function launchStepActivityTimer(
       workshop = res.workshop;
     },
     onUploadPhoto: async (file) => {
-      return await uploadBoardPhotoForStep(stepIdx, file);
+      const all = await uploadBoardPhotoForStep(stepIdx, file);
+      return all.filter((p) => !priorPhotoIds.has(p.id));
     },
     onDeletePhoto: async (photoId) => {
       if (!workshop) return [];
@@ -1237,9 +1239,9 @@ function launchStepActivityTimer(
       });
       workshop = res.workshop;
       render();
-      return workshop.steps[stepIdx]?.boardPhotos || [];
+      return (workshop.steps[stepIdx]?.boardPhotos || []).filter((p) => !priorPhotoIds.has(p.id));
     },
-    onSummarize: async (transcript, elapsedSeconds, actTitle, onProgress) => {
+    onSummarize: async (transcript, elapsedSeconds, actTitle, onProgress, roundPhotoIds) => {
       if (!workshop) return '';
       const startRes = await api<{ workshop?: Workshop; jobId?: string; async?: boolean }>(
         `/api/workshops/${workshop.id}/steps/${stepIdx}/action`,
@@ -1250,6 +1252,8 @@ function launchStepActivityTimer(
             transcript,
             durationSeconds: elapsedSeconds,
             activityTitle: actTitle,
+            filterPhotos: true,
+            roundPhotoIds: roundPhotoIds || [],
             engine: currentEnginePayload(),
             asyncJob: true,
           }),
@@ -2046,13 +2050,33 @@ function renderStep4RightWorkbenchHtml(): string {
             .map((log, i) => {
               const mins = Math.max(1, Math.round((log.durationSeconds || 60) / 60));
               const timeStr = log.timestamp ? new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+              const logPhotoIds: string[] = Array.isArray((log as any).photoIds) ? (log as any).photoIds : [];
+              const allBoardPhotos = st?.boardPhotos || [];
+              const roundPhotos = logPhotoIds.length
+                ? allBoardPhotos.filter((p) => logPhotoIds.includes(p.id))
+                : i === 0 && logs.length === 1
+                  ? allBoardPhotos
+                  : [];
+              const roundPhotosHtml = roundPhotos.length
+                ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 6px;padding:8px;background:#faf8f4;border-radius:8px;border:1px solid var(--border)">
+                    ${roundPhotos
+                      .map(
+                        (p) => `<div class="s4-round-photo-thumb" data-lightbox-src="${escapeHtml(p.dataUrl)}" data-lightbox-title="${escapeHtml(`第 ${i + 1} 轮 · ${p.name}`)}" style="cursor:zoom-in;display:flex;flex-direction:column;align-items:center;gap:3px;width:82px" title="${t('点击查看大图', 'Click to zoom')}">
+                          <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" style="width:82px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#fff;display:block" />
+                          <span style="font-size:10px;color:var(--muted);max-width:82px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name)}</span>
+                        </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : '';
               return `
                 <details class="s4-round-report" ${i === logs.length - 1 ? 'open' : ''}>
                   <summary>
                     <span class="s4-round-badge">${t(`第 ${i + 1} 轮`, `Round ${i + 1}`)}</span>
                     <span class="s4-round-title">${escapeHtml(log.title || t('小组头脑风暴', 'Team Brainstorm'))}</span>
-                    <span class="s4-round-meta">${mins} ${t('分钟', 'min')}${timeStr ? ` · ${timeStr}` : ''}</span>
+                    <span class="s4-round-meta">${mins} ${t('分钟', 'min')}${roundPhotos.length ? ` · 📷 ${roundPhotos.length}` : ''}${timeStr ? ` · ${timeStr}` : ''}</span>
                   </summary>
+                  ${roundPhotosHtml}
                   <div class="s4-round-body">${formatStructuredReportHtml(log.summary || '')}</div>
                 </details>
               `;
@@ -2095,7 +2119,7 @@ function renderStep4RightWorkbenchHtml(): string {
                   </div>
                   <div class="s4-proto-actions">
                     <button type="button" class="${isSel ? 'primary' : 'accent'} s4-btn-pick-proto" data-pick-right-proto="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>
-                      ${isSel ? t('✓ 已选定 · 前往第 05 步原型制作 →', '✓ Selected · Go to Step 05 →') : t('✅ 选定此原型并进入第 05 步 →', '✅ Select & Proceed to Step 05 →')}
+                      ${isSel ? t('✓ 已选定 · 手动前往第 05 步原型制作 →', '✓ Selected · Go to Step 05 →') : t('✅ 选定此创意作为最终方案', '✅ Select This Idea')}
                     </button>
                   </div>
                 </article>
@@ -3243,6 +3267,11 @@ function renderStage() {
         if (!workshop || busy) return;
         const cardId = btn.dataset.pickRightProto || '';
         if (!cardId) return;
+        const alreadySelected = workshop.steps[3]?.selectedTop3Id === cardId;
+        if (alreadySelected) {
+          await go(4);
+          return;
+        }
         busy = true;
         render();
         try {
@@ -3260,10 +3289,7 @@ function renderStage() {
             }),
           });
           workshop = confirmRes.workshop;
-          showToast(t('✓ 已选定创意原型并导入第 05 步，正在进入原型制作…', '✓ Prototype selected & imported into Step 05!'), 'ok');
-          busy = false;
-          await go(4);
-          return;
+          showToast(t('✓ 已选定此创意并完成第 04 步！准备好后请手动点击「前往第 05 步原型制作 →」。', '✓ Idea selected & Step 04 complete! Click "Go to Step 05" when ready.'), 'ok');
         } catch (err) {
           showToast((err as Error).message || t('选定创意原型失败', 'Failed to select prototype'), 'error');
         } finally {
@@ -3277,7 +3303,15 @@ function renderStage() {
   // 0. Step Activity Timer bindings (photo upload lives inside the timer/recording modal)
   appEl.querySelector('#btn-step-activity-timer')?.addEventListener('click', () => {
     if (idx === 1 && !st.ready) {
-      launchStepActivityTimer(1, 300, false);
+      launchStepActivityTimer(1, 300, false, {
+        title: t('第 1 环 · 5 分钟小组讨论：制定访谈提纲', 'Phase 1 · 5-Min Team Brainstorm: Interview Guide'),
+        guideTip: t('目标：设计出能挖出真实痛点的开放式问题。请小组讨论列出 5–8 个核心问题，多问「为什么」和「最近一次真实经历」。', 'Goal: Craft 5–8 open-ended interview questions focusing on real stories and why.'),
+        startVoicePrompt: t(
+          '欢迎进入第 2 步第 1 环，制定访谈提纲！本轮目标是设计出能挖出真实痛点的开放式访谈问题。请小组一起讨论最想问用户的 5 到 8 个问题，多问为什么和最近一次的真实经历，少问是非题。5 分钟倒计时和录音已自动开启，讨论完我帮你们整理标准访谈提纲！',
+          'Welcome to Step 2 Phase 1: Interview Guide! Your goal is to craft 5 to 8 open-ended questions about real user stories. The 5-minute timer and recording have started.'
+        ),
+        endVoicePrompt: t('5 分钟讨论结束！我马上根据讨论整理标准访谈提纲。', '5-minute brainstorm complete! Generating your interview guide now.'),
+      });
     } else if (idx === 3) {
       if (step4Stage === 'converge') {
         void voiceController.speakText(
@@ -3303,6 +3337,12 @@ function renderStage() {
     img.style.cursor = 'zoom-in';
     img.addEventListener('click', () => {
       openImageLightbox(img.src, img.alt || t('线下白板与便利贴照片', 'Whiteboard & Sticky-Note Photo'));
+    });
+  });
+  appEl.querySelectorAll<HTMLElement>('.s4-round-photo-thumb').forEach((el) => {
+    el.addEventListener('click', () => {
+      const src = el.dataset.lightboxSrc || '';
+      if (src) openImageLightbox(src, el.dataset.lightboxTitle || t('轮次白板照片', 'Round Board Photo'));
     });
   });
   appEl.querySelectorAll<HTMLButtonElement>('[data-del-board-photo]').forEach((btn) => {
@@ -3351,10 +3391,21 @@ function renderStage() {
 
   // 2. Chat history (+ optimistic sent bubble & AI typing indicator when sending)
   const notesSlot = appEl.querySelector('#notes-slot') as HTMLElement;
+  const stepBoardPhotos = st.boardPhotos || [];
   for (const n of st.notes) {
     const userP = document.createElement('p');
     userP.className = 'bubble';
     userP.textContent = n.value;
+    // If this bubble references an uploaded board photo, attach a clickable thumbnail to open full-screen!
+    const matchedPhoto = stepBoardPhotos.find((p) => p.name && n.value.includes(p.name));
+    if (matchedPhoto?.dataUrl) {
+      const thumbWrap = document.createElement('div');
+      thumbWrap.style.cssText = 'margin-top:6px;display:inline-flex;align-items:center;gap:8px;padding:4px 8px;background:rgba(255,255,255,0.85);border:1px solid var(--border);border-radius:8px;cursor:zoom-in';
+      thumbWrap.title = t('点击查看大图', 'Click to view full image');
+      thumbWrap.innerHTML = `<img src="${matchedPhoto.dataUrl}" alt="${escapeHtml(matchedPhoto.name)}" style="width:56px;height:42px;object-fit:cover;border-radius:5px;display:block" /><span style="font-size:11.5px;color:var(--accent);font-weight:600">🔍 ${t('点击查看原图', 'View Photo')}</span>`;
+      thumbWrap.addEventListener('click', () => openImageLightbox(matchedPhoto.dataUrl, matchedPhoto.name));
+      userP.append(document.createElement('br'), thumbWrap);
+    }
     notesSlot.append(userP);
 
     const aiDiv = document.createElement('div');
@@ -4842,15 +4893,15 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           pickBtn.disabled = busy;
           pickBtn.textContent =
             st.selectedTop3Id === card.id
-              ? t('✓ 已选定 · 点击直接进入第 05 步原型制作 →', '✓ Selected · Go to Step 05 Prototyping →')
-              : t(`✓ 选定第 ${rank} 名进入第 05 步原型制作 →`, `✓ Choose #${rank} for Step 05 Prototyping →`);
+              ? t('✓ 已选定 · 手动进入第 05 步原型制作 →', '✓ Selected · Go to Step 05 Prototyping →')
+              : t(`✓ 选定第 ${rank} 名作为最终创意`, `✓ Select #${rank} as Final Idea`);
           pickBtn.onclick = async () => {
             if (st.selectedTop3Id === card.id) {
               await go(4);
               return;
             }
             await runStepAction(3, { action: 'select_top3_idea_card', cardId: card.id }, [5]);
-            await go(4);
+            showToast(t('✓ 已选定此创意！第 04 步已完成，准备好后可手动点击进入第 05 步。', '✓ Idea selected! Click again or use Next to enter Step 05.'), 'ok');
           };
           detailsDiv.append(pickBtn);
           slotEl.append(detailsDiv);
@@ -5493,7 +5544,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const framesGrid = document.createElement('div');
       framesGrid.className = 'proto-gallery-grid';
-      framesGrid.style.marginTop = '12px';
+      framesGrid.style.cssText = 'margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:14px';
       let dragSrcIdx: number | null = null;
       frames.forEach((frame, fIdx) => {
         const card = document.createElement('article');
@@ -5503,23 +5554,23 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         const numLabel = String(fIdx + 1).padStart(2, '0');
         const promptValue = isEn() ? (frame.imagePrompt || frame.englishPrompt || '') : (frame.imagePrompt || '');
         card.innerHTML = `
-          <div class="proto-ver-img-wrap" style="min-height:110px;background:#f5f2eb;display:flex;align-items:center;justify-content:center;cursor:grab" title="${t('可拖拽卡片调整分镜顺序', 'Drag card to reorder')}">
+          <div class="proto-ver-img-wrap" style="min-height:130px;background:#f5f2eb;display:flex;align-items:center;justify-content:center;cursor:grab" title="${t('可拖拽卡片调整分镜顺序', 'Drag card to reorder')}">
             ${
               frame.dataUrl
                 ? `<img src="${frame.dataUrl}" alt="${escapeHtml(frame.title)}" /><span class="proto-ver-zoom" aria-hidden="true">🔍</span>`
-                : `<div style="font-size:12px;color:var(--muted);padding:16px;text-align:center">${t(`第 ${numLabel} 步待生成单场景分镜图`, `Frame ${numLabel} pending`)}</div>`
+                : `<div style="font-size:12.5px;color:var(--muted);padding:16px;text-align:center">${t(`第 ${numLabel} 步待生成单场景分镜图`, `Frame ${numLabel} pending`)}</div>`
             }
             <span class="proto-ver-badge">⋮⋮ ${numLabel}</span>
             ${frames.length > 1 ? `<button type="button" class="sb-del-btn" title="${t('删除此步骤', 'Delete step')}" style="position:absolute;top:6px;right:6px;background:rgba(24,24,27,0.72);color:#fff;border:0;border-radius:999px;width:22px;height:22px;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>` : ''}
           </div>
-          <div class="proto-ver-meta">
-            <input type="text" class="sb-frame-title" value="${escapeHtml(frame.title)}" style="width:100%;font-weight:700;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;margin-bottom:4px" />
-            <textarea class="sb-frame-desc" rows="2" style="width:100%;font-size:11px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;resize:vertical">${escapeHtml(frame.desc)}</textarea>
-            <details style="margin-top:4px" ${promptValue ? 'open' : ''}>
-              <summary style="cursor:pointer;font-size:11px;color:var(--muted)">${t('🎯 画面提示词（中文，可微调）', '🎯 Image Prompt (English, Editable)')}</summary>
-              <textarea class="sb-frame-prompt" rows="2" placeholder="${t('点击上方「✨ 转化为生图提示词」自动生成中文画面描述，或手动微调', 'Click Translate Prompts above or edit English prompt')}" style="width:100%;margin-top:3px;font-size:11px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;resize:vertical">${escapeHtml(promptValue)}</textarea>
+          <div class="proto-ver-meta" style="padding:10px 12px">
+            <input type="text" class="sb-frame-title" value="${escapeHtml(frame.title)}" style="width:100%;font-weight:700;font-size:13.5px;border:1px solid var(--border);border-radius:7px;padding:7px 9px;margin-bottom:6px;box-sizing:border-box" />
+            <textarea class="sb-frame-desc" rows="3" style="width:100%;font-size:13px;line-height:1.55;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(frame.desc)}</textarea>
+            <details style="margin-top:6px" ${promptValue ? 'open' : ''}>
+              <summary style="cursor:pointer;font-size:12px;color:var(--muted);white-space:nowrap">${t('🎯 画面提示词（中文，可微调）', '🎯 Image Prompt (Editable)')}</summary>
+              <textarea class="sb-frame-prompt" rows="3" placeholder="${t('点击上方「✨ 转化为生图提示词」自动生成中文画面描述，或手动微调', 'Click Translate Prompts above or edit prompt')}" style="width:100%;margin-top:5px;font-size:12.5px;line-height:1.5;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(promptValue)}</textarea>
             </details>
-            ${frame.elapsedMs ? `<small style="display:block;margin-top:2px;color:var(--muted)">SD 1.5 + LCM · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
+            ${frame.elapsedMs ? `<small style="display:block;margin-top:4px;color:var(--muted)">SD 1.5 + LCM · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
           </div>
         `;
         card.addEventListener('dragstart', (e) => {

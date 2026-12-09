@@ -1853,34 +1853,59 @@ select[data-narrator] {
 .activity-timer-banner {
   background: #18181b;
   color: #fff;
-  padding: 16px 22px 14px;
+  padding: 12px 20px 10px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.activity-timer-top-row {
+  display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
 }
 
 .activity-clock-wrap {
   display: flex;
   align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
+  gap: 12px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .activity-clock {
-  font-size: 40px;
+  font-size: 36px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .activity-rec-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   color: rgba(255, 255, 255, 0.86);
+}
+
+.activity-timer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .activity-rec-status .rec-dot {

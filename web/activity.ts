@@ -7,6 +7,8 @@ export interface StepActivitySpec {
   defaultSeconds: number;
   guideTip: string;
   photoPrompt: string;
+  startVoicePrompt: string;
+  endVoicePrompt: string;
 }
 
 export const STEP_ACTIVITIES: StepActivitySpec[] = [
@@ -14,43 +16,64 @@ export const STEP_ACTIVITIES: StepActivitySpec[] = [
     stepIndex: 0,
     title: '5 分钟问题聚焦与便利贴归类',
     defaultSeconds: 300,
-    guideTip: '每人拿 3 张便利贴写下「目标用户」「具体场景」「遇到的问题」，贴到白板左侧归类讨论。',
+    guideTip: '目标：锁定核心问题。每人写 3 张便利贴（目标用户 / 具体场景 / 遇到的问题），贴到白板左侧归类讨论并拍照上传。',
     photoPrompt: '请拍下小组归类后的「问题便利贴白板」上传，沉淀本步线下共创证据。',
+    startVoicePrompt: '欢迎进入第 1 步，理解与提出问题！本轮目标是明确我们要解决的核心问题。请大家每人拿 3 张便利贴，分别写下目标用户、具体使用场景和遇到的问题，然后贴到白板左侧归类并一起讨论。5 分钟倒计时和录音已自动开启，结束后记得拍下白板照片上传！',
+    endVoicePrompt: '第 1 步讨论时间到！请拍下白板上的问题便利贴照片上传，我将马上为你们总结本步的核心问题。',
   },
   {
     stepIndex: 1,
-    title: '8 分钟实地访谈复盘与原话梳理',
+    title: '8 分钟实地访谈录音与原话梳理',
     defaultSeconds: 480,
-    guideTip: '小组围桌复盘真实访谈笔记，圈出最打动人的受访者原话与关键现场行为。',
+    guideTip: '目标：挖出真实痛点。围绕访谈提纲倾听受访者故事，圈出最打动人的原话与现场行为，结束后拍照上传笔记。',
     photoPrompt: '请拍下「访谈现场照片」或「手写访谈便利贴墙」上传。',
+    startVoicePrompt: '欢迎进入第 2 步，共情与调研！本轮目标是捕捉受访者最真实的原话与情绪痛点。请围绕访谈提纲直接交流或复盘笔记，多问为什么和最近一次真实经历。8 分钟倒计时和录音已自动开启，结束后记得拍下访谈笔记上传！',
+    endVoicePrompt: '第 2 步访谈录音时间到！请上传访谈笔记或白板照片，我将帮你们提炼受访者核心原话与洞察。',
   },
   {
     stepIndex: 2,
     title: '6 分钟人物画像与 HMW 提炼',
     defaultSeconds: 360,
-    guideTip: '在白板或 A1 纸上合写受访者核心痛点与期望，共同拟定 2–3 条开放式 HMW。',
+    guideTip: '目标：定型典型用户并写出 HMW。把访谈便利贴归类，写下典型用户姓名、核心痛点与期望，拟定「我们如何能够……」挑战句。',
     photoPrompt: '请拍下小组共创的「人物画像与 HMW 白板」上传。',
+    startVoicePrompt: '欢迎进入第 3 步，综合与定义！本轮目标是提炼出典型用户画像和核心 HMW 挑战句。请把访谈便利贴在白板上归类，给典型用户起个名字，写出他的痛点与期望，再一起拟定我们如何能够开头的挑战句。6 分钟倒计时和录音已自动开启，完成后拍下白板上传！',
+    endVoicePrompt: '第 3 步讨论时间到！请拍下人物画像与 HMW 白板上传，我将帮你们整理标准画像和挑战句。',
   },
   {
     stepIndex: 3,
-    title: '8 分钟 Crazy 8s 头脑风暴与投票',
-    defaultSeconds: 480,
-    guideTip: '每人折 A4 纸 8 格限时手绘 8 个点子，贴上白板用圆点贴纸投票选出 1 个方案。',
-    photoPrompt: '请拍下小组的「Crazy 8s 手绘草图」与「白板投票结果」上传。',
+    title: '第 1 轮 · 18 分钟 Crazy 8s（前 8 分钟静默速写 + 后 10 分钟轮流分享）',
+    defaultSeconds: 1080,
+    guideTip: '目标：快速发散 8 个点子。A4 纸对折 3 次成 8 格，前 8 分钟静默画满 8 格（1 分钟 1 格），后 10 分钟自动录音轮流分享贴白板。',
+    photoPrompt: '请拍下「A4 Crazy 8s 八宫格草图纸」上传，AI 将识别全部创意并汇总第 1 轮核心点子。',
+    startVoicePrompt: '欢迎进入第 4 步第 1 轮，Crazy 8s 疯狂八分钟！本轮目标是围绕 HMW 快速画出 8 个创意。请每人拿一张 A4 纸对折三次成八格，前八分钟安静独立速写，一分钟画一格；八分钟到后系统会自动开启十分钟录音，大家轮流分享并贴到白板上。现在开始！',
+    endVoicePrompt: '第 1 轮 Crazy 8s 分享结束！请拍下八宫格草图纸上传，我马上汇总本轮核心点子。',
   },
   {
     stepIndex: 4,
     title: '10 分钟低保真原型共创',
     defaultSeconds: 600,
-    guideTip: '用白板、A4 纸或便签画出可测试的界面草图或九宫格故事板，标清用户操作路径。',
-    photoPrompt: '请拍下小组手绘的「原型草图 / 九宫格故事板」上传。',
+    guideTip: '目标：把选定创意做成可测试原型。讨论核心使用流程、关键分镜或 3D 产品结构，在纸上画出草图并拍照上传。',
+    photoPrompt: '请拍下小组手绘的「原型草图 / 分镜故事板」上传。',
+    startVoicePrompt: '欢迎进入第 5 步，原型制作！本轮目标是把选定的点子做成别人一眼能看懂、能体验的可测试原型。请小组讨论核心使用流程、关键画面或 3D 实体结构，并在纸上画出草图。10 分钟倒计时和录音已自动开启，画完后拍照上传！',
+    endVoicePrompt: '第 5 步原型共创时间到！请上传手绘原型草图，接下来可以在工作坊直接生成高清故事板、3D 模型或界面原型。',
   },
   {
     stepIndex: 5,
     title: '6 分钟用户测试与四格反馈整理',
     defaultSeconds: 360,
-    guideTip: '展示原型请测试者体验，把反馈按「＋有效 / −不顺 / ？疑问 / ✦新点子」贴满四格表。',
+    guideTip: '目标：用真实反馈指导改进。在白板画「田」字四格表（＋有效 / −不顺 / ？疑问 / ✦新点子），边测试边贴便利贴并拍照上传。',
     photoPrompt: '请拍下「四格反馈白板 / 便利贴墙」上传，沉淀本轮迭代证据。',
+    startVoicePrompt: '欢迎进入第 6 步，用户测试与迭代！本轮目标是通过真实用户反馈找出原型最值得改进的地方。请在白板上画一个田字四格表，分别记录有效之处、不顺之处、疑问和新点子，边测试边记录。6 分钟倒计时和录音已自动开启，测完后拍下四格白板上传！',
+    endVoicePrompt: '第 6 步用户测试时间到！请拍下四格反馈白板上传，我马上帮你们提炼下轮优先改进项。',
+  },
+  {
+    stepIndex: 6,
+    title: '5 分钟成果复盘与项目报告梳理',
+    defaultSeconds: 300,
+    guideTip: '目标：完成项目复盘并定稿报告。小组一起回顾白板上的全部成果，口述团队分工、测试成效与后续落地计划。',
+    photoPrompt: '请拍下小组「最终成果全景白板 / 合影」上传，作为项目报告证据。',
+    startVoicePrompt: '欢迎来到第 7 步，成果复盘与项目报告！本轮目标是总结整个设计思维工作坊的核心收获与后续落地计划。请小组回顾白板上的全部成果，口述团队分工、测试成效和下一步计划。5 分钟倒计时和录音已自动开启！',
+    endVoicePrompt: '第 7 步复盘时间到！请上传最终成果全景照片，接下来一键生成完整的六章项目报告吧。',
   },
 ];
 
@@ -161,7 +184,8 @@ export interface ActivityModalOptions {
     transcript: string,
     elapsedSeconds: number,
     title: string,
-    onProgress?: (msg: string, pct: number) => void
+    onProgress?: (msg: string, pct: number) => void,
+    roundPhotoIds?: string[]
   ) => Promise<string>;
   onSpeakReminder?: (text: string) => void;
   onClose?: () => void;
@@ -215,23 +239,28 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           <h2>${title}</h2>
           <p class="activity-guide-tip">📌 ${guideTip}</p>
         </div>
-        <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+          ${opts.startVoicePrompt ? `<button type="button" class="ghost" id="act-btn-replay-guide" style="font-size:12px;padding:4px 9px" title="${t('重播本轮语音指导', 'Replay Voice Guide')}">🔊 ${t('重播指引', 'Replay')}</button>` : ''}
+          <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
+        </div>
       </div>
 
       <div class="activity-timer-banner" id="act-timer-banner">
-        <div class="activity-clock-wrap">
-          <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
-          <div class="activity-rec-status" id="act-rec-status">
-            <span class="rec-dot"></span>
-            <span id="act-rec-label">${t('正在启动 SenseVoice 高精度离线语音与自动增益…', 'Starting SenseVoice high-sensitivity offline ASR…')}</span>
-            <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
+        <div class="activity-timer-top-row">
+          <div class="activity-clock-wrap">
+            <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
+            <div class="activity-rec-status" id="act-rec-status">
+              <span class="rec-dot"></span>
+              <span id="act-rec-label">${t('启动语音中…', 'Starting ASR…')}</span>
+              <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
+            </div>
           </div>
-        </div>
-        <div class="activity-timer-actions">
-          ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前开始分享录音', '🎙 Start Sharing Now')}</button>` : ''}
-          <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
-          <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1 min')}</button>
-          <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并 AI 总结', '✨ Finish & Summarize')}</button>
+          <div class="activity-timer-actions">
+            ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前分享', '🎙 Share Now')}</button>` : ''}
+            <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
+            <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1m')}</button>
+            <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并总结', '✨ Finish')}</button>
+          </div>
         </div>
         <div class="activity-progress-track">
           <div class="activity-progress-fill" id="act-progress-fill" style="width:100%"></div>
@@ -689,8 +718,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
                 flushOrderedCommits();
                 if (inFlightCount === 0 && recording && !paused && !finished) {
                   recLabelEl.textContent = t(
-                    'SenseVoice 高精度离线语音已开启 · 自动增益拾音中',
-                    'SenseVoice High-Sensitivity Offline ASR Active · Auto-Gain On'
+                    '离线录音中',
+                    'Recording'
                   );
                 }
               }
@@ -776,8 +805,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           recording = true;
           recStatusEl.classList.add('is-recording');
           recLabelEl.textContent = t(
-            'SenseVoice 高精度离线语音已开启 · 自动增益远场拾音中',
-            'SenseVoice High-Sensitivity Offline ASR Active · Auto-Gain On'
+            '离线录音中',
+            'Recording'
           );
         } catch {
           // Graceful fallback to native speech bridge / Web SpeechRecognition
@@ -853,13 +882,19 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     `;
 
     try {
-      const summary = await opts.onSummarize(transcript, Math.max(elapsedSeconds, 1), title, (msg, pct) => {
-        const msgEl = summaryBoxEl.querySelector('#act-summary-progress-msg') as HTMLElement | null;
-        const fillEl = summaryBoxEl.querySelector('#act-summary-progress-fill') as HTMLElement | null;
-        if (msgEl && msg) msgEl.textContent = `${msg} (${Math.round(pct)}%)`;
-        if (fillEl) fillEl.style.width = `${Math.max(5, Math.min(100, Math.round(pct)))}%`;
-        finishBtn.textContent = `⏳ ${Math.round(pct)}%`;
-      });
+      const summary = await opts.onSummarize(
+        transcript,
+        Math.max(elapsedSeconds, 1),
+        title,
+        (msg, pct) => {
+          const msgEl = summaryBoxEl.querySelector('#act-summary-progress-msg') as HTMLElement | null;
+          const fillEl = summaryBoxEl.querySelector('#act-summary-progress-fill') as HTMLElement | null;
+          if (msgEl && msg) msgEl.textContent = `${msg} (${Math.round(pct)}%)`;
+          if (fillEl) fillEl.style.width = `${Math.max(5, Math.min(100, Math.round(pct)))}%`;
+          finishBtn.textContent = `⏳ ${Math.round(pct)}%`;
+        },
+        photos.map((p) => p.id)
+      );
       summaryBoxEl.hidden = false;
       summaryBoxEl.innerHTML = `
         <div class="activity-summary-head">${t('✨ AI 引导师自动总结（已写入本步对话）', '✨ AI Facilitator Summary (saved to this step)')}</div>
@@ -1075,20 +1110,23 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     silentPrefixRemaining = 0;
     if (startShareNowBtn) startShareNowBtn.hidden = true;
     if (!manual) playGentleChime();
+    startRecording();
     if (opts.phaseSwitchVoicePrompt) {
       opts.onSpeakReminder?.(opts.phaseSwitchVoicePrompt);
     }
-    startRecording();
   };
 
   startShareNowBtn?.addEventListener('click', () => beginSharingPhase(true));
+  overlay.querySelector('#act-btn-replay-guide')?.addEventListener('click', () => {
+    if (opts.startVoicePrompt) opts.onSpeakReminder?.(opts.startVoicePrompt);
+  });
 
   // Start countdown (+ auto-recording immediately, OR quiet sketching phase first if silentPrefixSeconds > 0!)
   updateClockUI();
   if (inSilentPhase) {
     recLabelEl.textContent = t(
-      `🤫 静默速写阶段（剩余 ${formatClock(silentPrefixRemaining)} 后自动开启 10 分钟分享录音）`,
-      `🤫 Silent sketching (${formatClock(silentPrefixRemaining)} until auto-recording)`
+      `🤫 静默速写 ${formatClock(silentPrefixRemaining)}`,
+      `🤫 Sketch ${formatClock(silentPrefixRemaining)}`
     );
   } else {
     startRecording();
@@ -1106,8 +1144,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         beginSharingPhase(false);
       } else {
         recLabelEl.textContent = t(
-          `🤫 静默速写阶段（剩余 ${formatClock(silentPrefixRemaining)} 后自动开启 10 分钟分享录音）`,
-          `🤫 Silent sketching (${formatClock(silentPrefixRemaining)} until auto-recording)`
+          `🤫 静默速写 ${formatClock(silentPrefixRemaining)}`,
+          `🤫 Sketch ${formatClock(silentPrefixRemaining)}`
         );
       }
     }
