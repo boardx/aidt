@@ -1292,15 +1292,34 @@ pub async fn generate_storyboard_frame_image(
     let total = total_frames.max(1);
     let step_num = frame_index + 1;
 
-    let style_suffix = match style {
-        "wireframe" => "clean UX storyboard ink sketch, crisp dark lines, subtle coral and blue highlights, high detail",
-        "modern-ui" => "clean modern editorial product illustration, bright natural light, crisp details, sharp focus",
-        "industrial" => "realistic industrial product concept illustration, bright studio daylight, clean materials, sharp focus",
-        "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, 35mm lens, sharp focus",
-        _ => "clean cinematic storyboard concept illustration, consistent character, clear environment, crisp details",
+    let (style_prefix, style_name_en) = match style {
+        "wireframe" => (
+            "hand-drawn UX storyboard ink line sketch, clean dark ink lines on warm cream paper, subtle coral and blue accent wash",
+            "hand-drawn ink line sketch",
+        ),
+        "modern-ui" => (
+            "clean modern editorial flat vector illustration, bright natural light, crisp geometric shapes, clean minimal palette",
+            "modern editorial vector illustration",
+        ),
+        "industrial" => (
+            "industrial product design concept rendering, bright studio daylight, clean matte materials, crisp orthographic detail",
+            "industrial product concept rendering",
+        ),
+        "illustration" => (
+            "warm hand-drawn storybook watercolor illustration, soft gouache brushstrokes, cozy warm lighting, expressive illustrated character, picture book art",
+            "warm hand-drawn storybook watercolor illustration",
+        ),
+        "photorealistic" => (
+            "realistic documentary lifestyle photograph, natural window light, 35mm lens, candid real-world photography",
+            "realistic documentary photograph",
+        ),
+        _ => (
+            "cinematic film storyboard concept illustration, expressive framing, cohesive character design, clear visual storytelling",
+            "cinematic storyboard concept illustration",
+        ),
     };
 
-    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, blurry, lowres, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face, dark, black";
+    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, blurry, lowres, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers";
 
     let explicit_clean = explicit_image_prompt.trim();
     let has_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
@@ -1316,53 +1335,74 @@ pub async fn generate_storyboard_frame_image(
         if !prefix_clean.is_empty() {
             parts.push(prefix_clean.to_string());
         }
+        parts.push(style_prefix.to_string());
         parts.push(explicit_clean.to_string());
         if !tweak.is_empty() {
             parts.push(tweak.to_string());
         }
         parts.join(", ")
     } else {
+        // Never fall back to a generic city street; build a meaningful fallback from frame_title/desc if Ollama fails
         let fallback_scene = format!(
-            "single clear scene showing protagonist using design solution in real-world setting, frame {step_num} of {total}"
+            "medium shot of East Asian protagonist in cozy indoor home setting, focused on concrete action, expressive face, single clear scene"
         );
         let subject_tags = if !ollama_model.trim().is_empty() {
             let anchor_hint = if !story_anchor.trim().is_empty() {
-                format!("\nFixed visual anchor (MUST keep same character & setting): {story_anchor}")
+                format!("\nFixed Visual Bible (MUST keep exact character age, ethnicity, hair, clothes): {story_anchor}")
             } else {
                 String::new()
             };
             let source_hint = if !explicit_clean.is_empty() {
-                format!("Visual description to translate literally: {explicit_clean}")
+                format!(
+                    "Scene title: {frame_title}\nScene plot: {frame_desc}\nDetailed visual description to translate faithfully: {explicit_clean}"
+                )
             } else {
-                format!("Frame title: {frame_title}\nFrame description: {frame_desc}\nSolution: {idea}\nPurpose: {purpose}")
+                format!(
+                    "Scene title: {frame_title}\nScene plot: {frame_desc}\nSolution: {idea}\nPurpose: {purpose}"
+                )
             };
             let user_msg = format!(
-                "Translate THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, concrete English Stable Diffusion 1.5 prompt (20-35 words). Put the exact real-world setting, protagonist appearance, specific objects/devices, and visible action FIRST. NO Chinese, NO panels/grids, NO text in image.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
+                "Convert THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, vivid English Stable Diffusion 1.5 prompt (30-48 words, under 60 tokens).\n\
+                STRICT RULES:\n\
+                1. Start with exact camera shot (e.g. 'close-up of', 'medium shot of', 'wide shot of') + exact protagonist appearance (MUST explicitly specify ethnicity e.g. '70-year-old Chinese grandmother, East Asian, silver short hair, navy floral dress' if Chinese character!).\n\
+                2. Clearly describe the EXACT visible action, facial expression, and specific props/objects mentioned in the scene (e.g. holding old smartphone, standing before closed wooden door, pressing glowing smart AI companion speaker on table).\n\
+                3. Clearly describe the EXACT setting and lighting (e.g. dim rainy living room, warm sunlit table).\n\
+                4. Target visual style is '{style_name_en}' — REMOVE any conflicting style words like 'photorealistic' or 'cinematic film' if target style is illustration/sketch.\n\
+                5. Output ONLY comma-separated English visual tags/phrases. NO Chinese, NO quotes, NO markdown, NO panels/grids, NO text in image.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
             );
             let fut = ollama::generate_text(
                 ollama_model,
                 ollama_port,
-                "Output ONLY one concise, literal English Stable Diffusion visual description (20-35 words). Concrete setting, character, props, and action first. No quotes, no markdown, no Chinese.",
+                "You are an expert Stable Diffusion 1.5 prompt engineer. Output ONLY one concise, literal English visual prompt (30-48 words) with exact shot type, character ethnicity/appearance, concrete action, key props, and setting. Zero Chinese, zero markdown, zero explanations.",
                 &user_msg,
                 None,
-                0.25,
-                80,
+                0.2,
+                140,
             );
-            tokio::time::timeout(Duration::from_secs(15), fut)
+            tokio::time::timeout(Duration::from_secs(45), fut)
                 .await
                 .ok()
                 .and_then(|r| r.ok())
-                .map(|s| s.trim().trim_matches('"').replace('\n', ", "))
-                .filter(|s| !s.is_empty() && s.len() < 320)
+                .map(|s| {
+                    s.trim()
+                        .trim_matches('"')
+                        .trim_start_matches("Prompt:")
+                        .trim_start_matches("prompt:")
+                        .replace('\n', ", ")
+                        .trim()
+                        .to_string()
+                })
+                .filter(|s| !s.is_empty() && !has_cjk(s) && s.len() < 520)
                 .unwrap_or(fallback_scene)
         } else {
             fallback_scene
         };
         let prefix_clean = sd_params.prompt_prefix.trim();
+        // Put style_prefix + subject_tags cleanly within SD 1.5's 77-token CLIP window!
         if prefix_clean.is_empty() {
-            format!("{subject_tags}, {style_suffix}")
+            format!("{subject_tags}, {style_prefix}")
         } else {
-            format!("{prefix_clean}, {subject_tags}, {style_suffix}")
+            format!("{prefix_clean}, {subject_tags}, {style_prefix}")
         }
     };
 
@@ -1377,9 +1417,11 @@ pub async fn generate_storyboard_frame_image(
     let eff_height = clamp_dim(sd_params.height.unwrap_or(384));
     let eff_steps = sd_params.steps.clamp(4, 12);
     let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);
-    // Keep a consistent story seed across all frames so character & visual style stay coherent
+    // Deterministic per-frame seed offset so every panel changes composition/pose/camera angle cleanly
+    // instead of cloning the exact same pose across all 9 frames!
     let base_seed = sd_params.seed.filter(|&s| s >= 0).unwrap_or(424242);
-    let eff_seed = Some(base_seed);
+    let frame_seed = base_seed.saturating_add((frame_index as i64) * 137);
+    let eff_seed = Some(frame_seed);
 
     let mut payload = json!({
         "prompt": english_prompt,
@@ -1388,7 +1430,7 @@ pub async fn generate_storyboard_frame_image(
         "height": eff_height,
         "steps": eff_steps,
         "guidance_scale": eff_guidance,
-        "seed": base_seed
+        "seed": frame_seed
     });
     if let Some(prev_img) = prev_frame_data_url.map(str::trim).filter(|s| !s.is_empty()) {
         payload["init_image_base64"] = json!(prev_img);

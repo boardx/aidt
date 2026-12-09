@@ -1598,7 +1598,15 @@ async fn generate_storyboard_frames_llm(
     let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("").trim();
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").trim();
     let expected_outcome = ws.pointer("/steps/2/fields/期望结果").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let visual_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("电影感写实故事板插画").trim();
+    let raw_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard").trim();
+    let visual_style = match raw_style {
+        "illustration" => "温暖手绘水彩插画风格（柔和绘本笔触、暖色调光影、富有情感的人物表情，不要写实摄影）",
+        "wireframe" => "手绘线框草图风格（纸面清晰深色墨线、淡雅点缀色、简洁分镜构图）",
+        "modern-ui" => "现代极简扁平插画风格（明亮自然光、干净几何构图、柔和色彩）",
+        "industrial" => "工业设计产品概念渲染风格（棚拍自然光、清晰产品材质与结构细节）",
+        "photorealistic" => "真实纪实生活摄影风格（35mm 镜头、自然光影、真实人物与环境质感）",
+        _ => "电影感视觉故事板风格（富有张力的镜头景别、统一光影色彩与人物造型）",
+    };
 
     let structure_guide = if target_count == 6 {
         "严格采用【6 步戏剧金字塔结构】：\n\
