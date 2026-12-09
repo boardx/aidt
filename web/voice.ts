@@ -1,7 +1,29 @@
 import { getSpeechLocale, t } from './i18n';
 
+const speakers = [
+  ['Vivian', '明亮的年轻女声 · 中文', 'Bright young female · Chinese'],
+  ['Serena', '温柔的年轻女声 · 中文', 'Warm, gentle young female · Chinese'],
+  ['Uncle_Fu', '成熟醇厚的男声 · 中文', 'Mellow, mature male · Chinese'],
+  ['Dylan', '年轻男声 · 北京口音', 'Youthful male · Beijing Chinese'],
+  ['Eric', '活泼男声 · 成都口音', 'Lively male · Chengdu Chinese'],
+  ['Ryan', '富有节奏感的男声 · 英语', 'Rhythmic, dynamic male · English'],
+  ['Aiden', '阳光男声 · 美式英语', 'Sunny male · American English'],
+  ['Ono_Anna', '俏皮女声 · 日语', 'Playful female · Japanese'],
+  ['Sohee', '温暖女声 · 韩语', 'Warm female · Korean'],
+];
+
 export function narratorVoice() {
-  return localStorage.getItem('aidt_narrator') === 'vivian' ? 'vivian' : 'dylan';
+  const saved = localStorage.getItem('aidt_narrator');
+  return saved && speakers.some(([name]) => name.toLowerCase() === saved) ? saved : 'dylan';
+}
+
+export function narratorPicker() {
+  const selected = narratorVoice();
+  const options = speakers.map(([name, zh, en]) => {
+    const id = name.toLowerCase();
+    return `<option value="${id}" ${id === selected ? 'selected' : ''}>${name} · ${t(zh, en)}</option>`;
+  });
+  return `<label>${t('播报音色', 'Narrator')} <select data-narrator>${options.join('')}</select></label>`;
 }
 
 export interface VoiceStatus {
