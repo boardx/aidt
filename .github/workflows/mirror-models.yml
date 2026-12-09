@@ -1,0 +1,115 @@
+name: Mirror Ollama Models to GitHub Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Space-separated Ollama model names to mirror"
+        required: false
+        default: "qwen3.5:4b qwen3.5:2b qwen2.5:1.5b"
+
+permissions:
+  contents: write
+
+jobs:
+  mirror-models:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Ollama
+        run: curl -fsSL https://ollama.com/install.sh | sh
+
+      - name: Start Ollama & pull models
+        env:
+          MODELS: ${{ github.event.inputs.models || 'qwen3.5:4b qwen3.5:2b qwen2.5:1.5b' }}
+        run: |
+          export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
+          mkdir -p "$OLLAMA_MODELS"
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 1
+          done
+          for m in $MODELS; do
+            echo "=== Pulling $m ==="
+            ollama pull "$m"
+          done
+
+      - name: Split blobs (<=1.75GB) and upload to models-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODELS: ${{ github.event.inputs.models || 'qwen3.5:4b qwen3.5:2b qwen2.5:1.5b' }}
+        run: |
+          export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE"
+
+          python3 - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+
+          ollama_dir = Path(os.environ["OLLAMA_MODELS"])
+          stage = Path(os.environ["RUNNER_TEMP"]) / "stage"
+          models = os.environ["MODELS"].split()
+          chunk_bytes = 1750 * 1024 * 1024
+
+          manifest_out = {
+              "version": 1,
+              "releaseTag": "models-v1",
+              "baseUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/models-v1",
+              "models": {},
+          }
+
+          for m in models:
+              name_part, tag_part = (m.split(":", 1) + ["latest"])[:2]
+              rel_manifest = f"registry.ollama.ai/library/{name_part}/{tag_part}"
+              m_path = ollama_dir / "manifests" / rel_manifest
+              if not m_path.exists():
+                  raise SystemExit(f"Manifest not found: {m_path}")
+              slug = m.replace(":", "-").replace("/", "-")
+              m_asset = f"{slug}.manifest.json"
+              shutil.copy2(m_path, stage / m_asset)
+
+              data = json.loads(m_path.read_text())
+              entries = [data["config"]] + data.get("layers", [])
+              blobs_meta = []
+              total_bytes = 0
+              for idx, item in enumerate(entries):
+                  digest = item["digest"]
+                  size = int(item["size"])
+                  total_bytes += size
+                  blob_file = ollama_dir / "blobs" / digest.replace(":", "-")
+                  if not blob_file.exists():
+                      raise SystemExit(f"Blob not found: {blob_file}")
+                  parts = []
+                  if size <= chunk_bytes:
+                      asset_name = f"{slug}.blob{idx}.{digest.split(':')[1][:10]}"
+                      shutil.copy2(blob_file, stage / asset_name)
+                      parts.append(asset_name)
+                  else:
+                      prefix = stage / f"{slug}.blob{idx}.part"
+                      subprocess.run(
+                          ["split", "-b", str(chunk_bytes), "-d", "-a", "2", str(blob_file), str(prefix)],
+                          check=True,
+                      )
+                      for p in sorted(stage.glob(f"{slug}.blob{idx}.part*")):
+                          parts.append(p.name)
+                  blobs_meta.append({"digest": digest, "size": size, "parts": parts})
+
+              manifest_out["models"][m] = {
+                  "manifestPath": rel_manifest,
+                  "manifestAsset": m_asset,
+                  "totalBytes": total_bytes,
+                  "blobs": blobs_meta,
+              }
+
+          (stage / "models-manifest.json").write_text(json.dumps(manifest_out, indent=2))
+          PY
+
+          ls -lh "$STAGE"
+          if ! gh release view models-v1 >/dev/null 2>&1; then
+            gh release create models-v1 --title "AIDT Local Model Mirror (models-v1)" --notes "GitHub Releases high-speed mirror for AIDT local Ollama models."
+          fi
+          for f in "$STAGE"/*; do
+            echo "Uploading $(basename "$f")..."
+            gh release upload models-v1 "$f" --clobber
+          done
