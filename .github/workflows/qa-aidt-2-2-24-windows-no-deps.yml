@@ -148,6 +148,26 @@ jobs:
           } finally { $bitmap.Dispose() }
           Get-Content qa-evidence/result.json
           if (-not $result.ok -or $result.isBlack -or $result.device -ne 'cpu' -or $result.elapsedMs -le 0) { throw "App did not report successful local inference: $($result.message)" }
+      - name: Generate Cristiano Ronaldo portrait using the installed local engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prompt = 'Photorealistic sports editorial portrait of Cristiano Ronaldo, Portuguese football star, iconic short dark hair, red Portugal jersey, holding a soccer ball on a football pitch, stadium floodlights, head and shoulders, crisp face, natural expression'
+          $payload = [ordered]@{prompt=$prompt;negative_prompt='blurry, low resolution, watermark, text, deformed hands, duplicate face';width=512;height=512;steps=6;guidance_scale=1.5;seed=142857} | ConvertTo-Json -Compress
+          $gen = Invoke-RestMethod 'http://127.0.0.1:8090/api/generate' -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 420
+          [ordered]@{prompt=$prompt;seed=142857;device=$gen.device;elapsedMs=$gen.elapsed_ms;model=$gen.model;steps=$gen.steps;isBlack=$gen.is_black} | ConvertTo-Json | Tee-Object -FilePath qa-evidence/football-result.json
+          if ($gen.mime_type -ne 'image/png' -or -not $gen.image_base64 -or $gen.is_black -or $gen.device -ne 'cpu' -or $gen.elapsed_ms -le 0) { throw 'Local football inference did not return an accepted CPU PNG' }
+          $out = Join-Path (Resolve-Path qa-evidence).Path 'cristiano-ronaldo-local.png'
+          [IO.File]::WriteAllBytes($out, [Convert]::FromBase64String($gen.image_base64))
+          Add-Type -AssemblyName System.Drawing.Common
+          $bmp = [System.Drawing.Bitmap]::new($out)
+          try {
+            if ($bmp.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid -or $bmp.Width -ne 512 -or $bmp.Height -ne 512) { throw 'Expected 512x512 PNG' }
+            $colors = [Collections.Generic.HashSet[int]]::new()
+            for ($y = 4; $y -lt 512; $y += 8) {
+              for ($x = 4; $x -lt 512; $x += 8) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) }
+            }
+            if ($colors.Count -lt 32) { throw 'Football sample lacks pixel variation' }
+          } finally { $bmp.Dispose() }
       - name: Save Windows QA evidence
         if: always()
         uses: actions/upload-artifact@v4
