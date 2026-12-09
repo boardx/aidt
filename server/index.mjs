@@ -60,6 +60,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
 };
 
 function sanitizePdfFilename(raw) {

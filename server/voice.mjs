@@ -164,7 +164,7 @@ export async function duplexTurnMiniCpm({
 export async function synthesizeLocalSpeechMac(text, voice) {
   const runtime = findQwenRuntime();
   if (!runtime) throw new Error('缺少 Qwen Q5_K 播报运行时');
-  const speaker = voice === 'vivian' ? 'vivian' : 'dylan';
+  const speaker = ['vivian', 'serena', 'uncle_fu', 'dylan', 'eric', 'ryan', 'aiden', 'ono_anna', 'sohee'].includes(voice) ? voice : 'dylan';
   const language = /[\u3400-\u9fff]/.test(text) ? 'zh' : 'en';
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aidt-tts-'));
   const wav = path.join(dir, 'output.wav');

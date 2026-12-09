@@ -906,6 +906,19 @@ button.ghost:hover:not(:disabled) {
   flex-wrap: wrap;
 }
 
+select[data-narrator],
+select[data-narrator] option {
+  color-scheme: light;
+  background-color: #fff;
+  color: #202124;
+}
+select[data-narrator] {
+  border: 1px solid #747474;
+  border-radius: 6px;
+  padding: 5px 8px;
+  max-width: 100%;
+}
+
 .facilitator-controls button {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.22);
