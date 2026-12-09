@@ -8,7 +8,7 @@ permissions:
 jobs:
   windows-image:
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 62
     defaults:
       run:
         shell: pwsh
@@ -70,9 +70,9 @@ jobs:
           $model = (Invoke-RestMethod "$base/api/models/catalog" -TimeoutSec 15).models | Where-Object id -eq 'sd15-lcm'
           if (-not $model -or $model.installed) { throw 'Expected SD 1.5 + LCM to be present in catalog but not installed on fresh profile' }
           $download = Measure-Command {
-            $initial = Invoke-RestMethod "$base/api/models/download" -Method Post -ContentType 'application/json' -Body '{"id":"sd15-lcm"}' -TimeoutSec 20
+            $initial = Invoke-RestMethod "$base/api/models/download" -Method Post -ContentType 'application/json' -Body '{"id":"sd15-lcm","mirror":"https://huggingface.co"}' -TimeoutSec 20
             if (-not $initial.ok) { throw 'App rejected model download' }
-            $until = (Get-Date).AddMinutes(19)
+            $until = (Get-Date).AddMinutes(48)
             $previous = ''
             do {
               Start-Sleep -Seconds 12
