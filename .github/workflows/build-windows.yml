@@ -131,6 +131,22 @@ jobs:
           & ./speech-output/speech.exe tts ./speech-output/model.gguf --device cpu --voice dylan --language zh -o smoke.wav '你好'
           if ($LASTEXITCODE -ne 0) { throw 'Speech synthesis failed' }
 
+      - name: Set up uv for the bundled image-engine Python
+        uses: astral-sh/setup-uv@v6
+
+      - name: Bundle Python 3.12 with working venv and pip
+        shell: pwsh
+        run: |
+          $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aidt-managed-python'
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { throw 'Python download failed' }
+          $python = uv python find --managed-python 3.12
+          Copy-Item (Split-Path $python) python-runtime -Recurse
+          & ./python-runtime/python.exe -m venv "$env:RUNNER_TEMP/aidt-image-venv-test"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled Python cannot create venv' }
+          & "$env:RUNNER_TEMP/aidt-image-venv-test/Scripts/python.exe" -m pip --version
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled venv has no pip' }
+
       - name: Build Windows installer with Inno Setup
         shell: pwsh
         run: |
