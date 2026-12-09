@@ -2741,6 +2741,31 @@ async fn api_step_action(
                 ws["steps"][3]["top3Cards"][slot]["rawInput"] = json!(txt);
             }
         }
+        ("upload_top3_combined_photo", 3) => {
+            let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let photo_name = body.get("name").and_then(|v| v.as_str()).unwrap_or("Top3最佳创意合照.jpg").trim().to_string();
+            if data_url.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "缺少 Top 3 合照数据");
+            }
+            ws["steps"][3]["top3CombinedPhoto"] = json!({
+                "dataUrl": data_url,
+                "name": photo_name,
+                "uploadedAt": chrono::Utc::now().to_rfc3339()
+            });
+            if ws["steps"][3].get("top3Cards").and_then(|v| v.as_array()).map(|a| a.len() < 3).unwrap_or(true) {
+                ws["steps"][3]["top3Cards"] = json!([
+                    { "id": "top-1", "rank": 1, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                    { "id": "top-2", "rank": 2, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" },
+                    { "id": "top-3", "rank": 3, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" }
+                ]);
+            }
+            for slot in 0..3 {
+                if ws["steps"][3]["top3Cards"][slot]["photoDataUrl"].as_str().unwrap_or("").is_empty() {
+                    ws["steps"][3]["top3Cards"][slot]["photoDataUrl"] = json!(data_url);
+                    ws["steps"][3]["top3Cards"][slot]["photoName"] = json!(photo_name);
+                }
+            }
+        }
         ("generate_top3_idea_cards", 3) => {
             let raw_inputs: Vec<String> = body
                 .get("rawInputs")
@@ -2767,7 +2792,28 @@ async fn api_step_action(
                             { "id": "top-3", "rank": 3, "photoDataUrl": "", "photoName": "", "rawInput": "", "title": "", "source": "", "description": "", "usageScenario": "", "hmwFit": "", "validationGoal": "" }
                         ]);
                     }
-                    let mut slot_ocr: Vec<String> = Vec::with_capacity(3);
+                    let mut slot_ocr: Vec<String> = Vec::with_capacity(4);
+                    // Support 1 combined photo containing all 3 voted best ideas!
+                    let combined_photo = latest_ws
+                        .pointer("/steps/3/top3CombinedPhoto/dataUrl")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !combined_photo.is_empty() && !bg_model.trim().is_empty() {
+                        let comb_ocr = ollama::analyze_image(
+                            &bg_model,
+                            port,
+                            "你是设计思维助教。这张照片是小组线下投票选出的 3 个最佳创意便利贴/草图放在一起拍的合照。请分别准确识别出照片里的全部 3 个独立创意（编号 1、2、3），逐条写出每个创意的名称、做法和关键细节。",
+                            "请识别这张合照中并排摆放的 3 个投票胜出创意，按 1 / 2 / 3 分别清晰转写（每条 60-120 字）。",
+                            &combined_photo,
+                            520,
+                        )
+                        .await
+                        .unwrap_or_default();
+                        if !comb_ocr.trim().is_empty() {
+                            slot_ocr.push(format!("【Top 3 最佳创意合照识别结果】\n{comb_ocr}"));
+                        }
+                    }
                     for i in 0..3 {
                         if let Some(txt) = raw_inputs.get(i) {
                             if !txt.is_empty() {
@@ -2779,7 +2825,7 @@ async fn api_step_action(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
-                        let ocr = if !photo.is_empty() && !bg_model.trim().is_empty() {
+                        let ocr = if !photo.is_empty() && photo != combined_photo && !bg_model.trim().is_empty() {
                             ollama::analyze_image(
                                 &bg_model,
                                 port,
@@ -2798,7 +2844,9 @@ async fn api_step_action(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
-                        slot_ocr.push(format!("第 {} 名创意：文字说明=「{}」；照片识别=「{}」", i + 1, raw, ocr));
+                        if !raw.is_empty() || !ocr.is_empty() {
+                            slot_ocr.push(format!("第 {} 名创意：文字说明=「{}」；照片识别=「{}」", i + 1, raw, ocr));
+                        }
                     }
 
                     let hmw = latest_ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2946,10 +2994,13 @@ async fn api_step_action(
                 ws["steps"][3]["ideas"]["selected"] = json!(title);
                 ws["steps"][3]["ideas"]["phase"] = json!("ready");
                 ws["steps"][3]["ready"] = json!(true);
-                // Auto-import chosen idea into Step 05 Prototyping!
-                if ws["steps"][4]["fields"].get("原型用途").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
-                    ws["steps"][4]["fields"]["原型用途"] = json!(format!("围绕「{title}」验证：{val_goal}"));
+                // Auto-import chosen idea into Step 05 Prototyping (always sync when student picks/switches card!)
+                ws["steps"][4]["fields"]["原型用途"] = json!(format!("围绕「{title}」验证：{val_goal}"));
+                if !desc.is_empty() {
+                    ws["steps"][4]["fields"]["原型说明"] = json!(format!("{title}：{desc}"));
                 }
+                // Clear stale 3D options so Step 05 generates fresh options matching the newly chosen idea
+                ws["steps"][4]["forma3dOptions"] = json!([]);
                 if let Some(notes) = ws.pointer_mut("/steps/3/notes").and_then(|v| v.as_array_mut()) {
                     notes.push(json!({
                         "value": format!("✓ 选定创意「{title}」进入原型制作"),

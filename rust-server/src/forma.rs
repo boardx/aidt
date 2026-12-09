@@ -171,6 +171,140 @@ enclosure = box(96, 68, 32, z0=0)
   | mat("anodized_teal", color=(0.16, 0.54, 0.58), metallic=0.60, roughness=0.34)"#,
     },
     FormaTemplate {
+        id: "elderly-ai-companion",
+        name: "适老一键呼叫 AI 陪伴终端",
+        name_en: "Elderly One-Touch AI Companion",
+        category: "适老与康养",
+        description: "桌面式适老语音陪伴与一键呼救设备，含大尺寸红色物理呼救键、倾斜高对比大字屏、柔光呼吸灯环与前置声学扬声器。",
+        keywords: &["elderly", "senior", "companion", "sos", "老人", "适老", "陪伴", "呼叫", "独居", "养老", "长辈"],
+        script: r#"units("mm")
+base = box(168, 128, 18, z0=0)
+  | bevel(vertical, 16, segs=3)
+  | mat("warm_oak", color=(0.70, 0.54, 0.36), metallic=0.05, roughness=0.58)
+body = box(156, 98, 118, at=(0, 8, 72))
+  | bevel(vertical, 20, segs=3)
+  | mat("warm_ivory", color=(0.94, 0.91, 0.85), metallic=0.05, roughness=0.45)
+screen = box(124, 10, 74, at=(0, -40, 86))
+  | bevel(vertical, 6, segs=2)
+  | rot(-12, 0, 0)
+  | mat("high_contrast_oled", color=(0.08, 0.14, 0.22), metallic=0.12, roughness=0.12)
+sos_ring = cyl(24, 6, segs=36, z0=130, at=(0, 6, 130))
+  | mat("warm_amber_glow", color=(0.96, 0.72, 0.28), metallic=0.1, roughness=0.22)
+sos_btn = cyl(19, 10, segs=36, z0=132, at=(0, 6, 132))
+  | mat("tactile_crimson", color=(0.84, 0.20, 0.18), metallic=0.15, roughness=0.35)
+speaker_bar = box(112, 8, 20, at=(0, -42, 34))
+  | bevel(vertical, 4, segs=2)
+  | mat("woven_linen", color=(0.64, 0.58, 0.50), metallic=0.0, roughness=0.85)"#,
+    },
+    FormaTemplate {
+        id: "smart-pill-dispenser",
+        name: "智能分格提醒药盒",
+        name_en: "Smart Daily Pill Dispenser",
+        category: "适老与康养",
+        description: "七日分格与声光服药提醒盒，含圆润易开启握持槽、顶置状态灯条与大字显示屏。",
+        keywords: &["pill", "medicine", "health", "药", "药盒", "服药", "医疗", "康复", "健康"],
+        script: r#"units("mm")
+tray = box(196, 92, 34, z0=0)
+  | bevel(vertical, 14, segs=3)
+  | mat("soft_mint", color=(0.74, 0.88, 0.82), metallic=0.05, roughness=0.42)
+lid = box(188, 84, 10, z0=34)
+  | bevel(vertical, 10, segs=2)
+  | mat("frosted_white", color=(0.94, 0.96, 0.95), metallic=0.05, roughness=0.28)
+led_bar = box(156, 6, 4, at=(0, -43, 28))
+  | mat("amber_led", color=(0.98, 0.68, 0.22), metallic=0.1, roughness=0.18)
+display = box(64, 34, 4, at=(-48, 0, 44))
+  | bevel(vertical, 4, segs=2)
+  | mat("display_dark", color=(0.08, 0.13, 0.20), metallic=0.1, roughness=0.10)
+btn = cyl(14, 6, segs=28, at=(62, 0, 44))
+  | mat("coral_accent", color=(0.88, 0.36, 0.28), metallic=0.1, roughness=0.35)"#,
+    },
+    FormaTemplate {
+        id: "wearable-sos-pendant",
+        name: "随身一键呼救挂坠",
+        name_en: "Wearable SOS Pebble Pendant",
+        category: "可穿戴设备",
+        description: "鹅卵石轻量化随身呼救徽章，含防误触凹陷红色按键、顶部挂绳环与软胶防滑边缘。",
+        keywords: &["pendant", "badge", "alarm", "挂坠", "胸牌", "呼救", "定位", "随身", "防走失"],
+        script: r#"units("mm")
+ring = torus(11, 2.8, segs=28)
+  | rot(90, 0, 0)
+  | move(0, 0, 62)
+  | mat("brushed_silver", color=(0.80, 0.83, 0.87), metallic=0.88, roughness=0.22)
+body = box(48, 16, 56, at=(0, 0, 28))
+  | bevel(vertical, 14, segs=3)
+  | mat("matte_ivory", color=(0.92, 0.90, 0.86), metallic=0.08, roughness=0.42)
+sos_btn = cyl(13, 5, segs=32, axis=y, at=(0, -8, 28))
+  | mat("sos_red", color=(0.86, 0.18, 0.16), metallic=0.12, roughness=0.32)
+led = cyl(3, 3, segs=18, axis=y, at=(0, -8, 46))
+  | mat("emerald_led", color=(0.18, 0.78, 0.54), metallic=0.1, roughness=0.18)"#,
+    },
+    FormaTemplate {
+        id: "community-micro-library",
+        name: "社区共享互助驿站柜",
+        name_en: "Community Sharing Micro-Hub",
+        category: "空间与公共设施",
+        description: "社区邻里共享书籍与物品交换微驿站，含防雨坡顶、透明展示格口、双层木质储物柜与立柱底座。",
+        keywords: &["community", "library", "cabinet", "shelf", "社区", "邻里", "互助", "共享", "书亭", "驿站", "储物"],
+        script: r#"units("mm")
+plinth = box(680, 420, 80, z0=0)
+  | bevel(vertical, 16, segs=2)
+  | mat("concrete_base", color=(0.48, 0.50, 0.52), metallic=0.05, roughness=0.85)
+pillars_l = box(64, 64, 720, at=(-260, 0, 440))
+  | mat("powder_steel", color=(0.22, 0.26, 0.30), metallic=0.72, roughness=0.38)
+pillars_r = box(64, 64, 720, at=(260, 0, 440))
+  | mat("powder_steel", color=(0.22, 0.26, 0.30), metallic=0.72, roughness=0.38)
+cabinet = box(640, 360, 680, at=(0, 0, 1120))
+  | bevel(vertical, 18, segs=3)
+  | mat("warm_cedar", color=(0.68, 0.48, 0.30), metallic=0.0, roughness=0.65)
+window = box(520, 14, 460, at=(0, -178, 1140))
+  | mat("clear_glass", color=(0.76, 0.88, 0.94), metallic=0.1, roughness=0.08)
+roof = box(760, 480, 48, at=(0, 0, 1480))
+  | bevel(vertical, 18, segs=2)
+  | mat("forest_teal", color=(0.14, 0.44, 0.42), metallic=0.35, roughness=0.40)"#,
+    },
+    FormaTemplate {
+        id: "smart-study-timer",
+        name: "专注番茄钟桌面伴侣",
+        name_en: "Focus Study Timer Companion",
+        category: "消费硬件",
+        description: "面向学生与自习场景的桌面实体计时伴侣，含倾斜墨水屏、顶部旋转调时旋钮与暖光氛围底座。",
+        keywords: &["timer", "study", "focus", "clock", "学习", "专注", "番茄钟", "学生", "桌面", "计时", "提醒"],
+        script: r#"units("mm")
+glow_base = cyl(54, 12, segs=40, z0=0)
+  | mat("warm_glow", color=(0.98, 0.84, 0.56), metallic=0.05, roughness=0.25)
+body = cyl(52, 86, segs=44, z0=10)
+  | mat("matte_sage", color=(0.38, 0.52, 0.46), metallic=0.10, roughness=0.50)
+dial = cyl(44, 16, segs=40, z0=94)
+  | mat("warm_brass", color=(0.84, 0.68, 0.32), metallic=0.86, roughness=0.24)
+face = box(62, 10, 46, at=(0, -48, 56))
+  | bevel(vertical, 6, segs=2)
+  | mat("eink_screen", color=(0.92, 0.93, 0.90), metallic=0.0, roughness=0.40)"#,
+    },
+    FormaTemplate {
+        id: "eco-sorting-bin",
+        name: "社区智能分类回收站",
+        name_en: "Smart Eco Sorting Station",
+        category: "空间与公共设施",
+        description: "双仓分类环保回收终端，含倾斜投口顶盖、交互识别屏与底部防滑底座。",
+        keywords: &["recycle", "eco", "trash", "bin", "环保", "垃圾", "分类", "回收", "低碳", "绿色"],
+        script: r#"units("mm")
+base = box(720, 420, 48, z0=0)
+  | bevel(vertical, 16, segs=2)
+  | mat("dark_steel", color=(0.18, 0.20, 0.24), metallic=0.65, roughness=0.40)
+bin_l = box(330, 360, 760, at=(-175, 0, 425))
+  | bevel(vertical, 18, segs=3)
+  | mat("eco_green", color=(0.20, 0.58, 0.40), metallic=0.15, roughness=0.45)
+bin_r = box(330, 360, 760, at=(175, 0, 425))
+  | bevel(vertical, 18, segs=3)
+  | mat("recycle_blue", color=(0.20, 0.46, 0.72), metallic=0.15, roughness=0.45)
+hood = box(710, 390, 140, at=(0, 0, 865))
+  | bevel(vertical, 20, segs=3)
+  | mat("matte_ivory", color=(0.92, 0.92, 0.89), metallic=0.10, roughness=0.42)
+screen = box(180, 14, 100, at=(0, -196, 865))
+  | bevel(vertical, 6, segs=2)
+  | mat("oled_dark", color=(0.08, 0.14, 0.22), metallic=0.12, roughness=0.10)"#,
+    },
+    FormaTemplate {
         id: "minimalist-device-dock",
         name: "极简手机平板支架",
         name_en: "Minimalist Phone & Tablet Dock",
@@ -232,6 +366,7 @@ pub fn sand3d_prototype_templates() -> Value {
                 "nameEn": t.name_en,
                 "category": t.category,
                 "description": t.description,
+                "keywords": t.keywords,
                 "script": t.script,
             })
         })
@@ -249,12 +384,14 @@ fn find_template(id: &str) -> Option<&'static FormaTemplate> {
 
 fn pick_fallback_template(idea: &str, description: &str) -> &'static FormaTemplate {
     let haystack = format!("{} {}", idea, description).to_lowercase();
+    let mut best: Option<(&'static FormaTemplate, usize)> = None;
     for tpl in SAND3D_TEMPLATES {
-        if tpl.keywords.iter().any(|kw| haystack.contains(kw)) {
-            return tpl;
+        let score = tpl.keywords.iter().filter(|kw| haystack.contains(**kw)).count();
+        if score > 0 && best.map(|(_, s)| score > s).unwrap_or(true) {
+            best = Some((tpl, score));
         }
     }
-    &SAND3D_TEMPLATES[0]
+    best.map(|(t, _)| t).unwrap_or(&SAND3D_TEMPLATES[0])
 }
 
 fn forma_bin_name() -> &'static str {
