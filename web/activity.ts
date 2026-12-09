@@ -143,6 +143,10 @@ function formatClock(totalSeconds: number): string {
 export interface ActivityModalOptions {
   stepIndex: number;
   title?: string;
+  guideTip?: string;
+  photoPrompt?: string;
+  startVoicePrompt?: string;
+  endVoicePrompt?: string;
   durationSeconds?: number;
   autoTriggeredByAI?: boolean;
   initialTranscript?: string;
@@ -170,6 +174,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     ? { ...specZh, title: specEn.title, guideTip: specEn.guideTip, photoPrompt: specEn.photoPrompt }
     : specZh;
   const title = opts.title || spec.title;
+  const guideTip = opts.guideTip || spec.guideTip;
+  const photoPrompt = opts.photoPrompt || spec.photoPrompt;
   let totalSeconds = Math.max(30, opts.durationSeconds || spec.defaultSeconds);
   let remainingSeconds = totalSeconds;
   let elapsedSeconds = 0;
@@ -184,6 +190,11 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   let recognition: any = null;
   let usingNativeSpeech = false;
   let prevNativeHandler: any = null;
+  let usingSenseVoice = false;
+  let svStream: MediaStream | null = null;
+  let svCtx: AudioContext | null = null;
+  let svProcessor: ScriptProcessorNode | null = null;
+  let svFlushNow: (() => Promise<void>) | null = null;
   let committedBase = (opts.initialTranscript || '').trim();
   let interimLine = '';
   let lastSavedText = committedBase;
@@ -198,7 +209,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         <div>
           <span class="activity-step-badge">${t(`第 0${opts.stepIndex + 1} 步`, `Step 0${opts.stepIndex + 1}`)} · ${opts.autoTriggeredByAI ? t('AI 引导师自动启动计时', 'Auto-Started by AI Facilitator') : t('小组限时共创活动', 'Timed Team Activity')}</span>
           <h2>${title}</h2>
-          <p class="activity-guide-tip">📌 ${spec.guideTip}</p>
+          <p class="activity-guide-tip">📌 ${guideTip}</p>
         </div>
         <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
       </div>
@@ -208,7 +219,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
           <div class="activity-rec-status" id="act-rec-status">
             <span class="rec-dot"></span>
-            <span id="act-rec-label">${t('正在自动开启小组讨论录音与实时转录…', 'Starting automatic team recording & live transcription…')}</span>
+            <span id="act-rec-label">${t('正在启动 SenseVoice 高精度离线语音与自动增益…', 'Starting SenseVoice high-sensitivity offline ASR…')}</span>
+            <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
           </div>
         </div>
         <div class="activity-timer-actions">
@@ -236,7 +248,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             <strong>${t('📷 线下白板 / 便利贴拍照上传', '📷 Whiteboard / Sticky-Note Photos')}</strong>
             <span id="act-photo-count" class="activity-photo-count">${t(`已上传 ${photos.length} 张`, `${photos.length} uploaded`)}</span>
           </div>
-          <p class="activity-photo-prompt">${spec.photoPrompt}</p>
+          <p class="activity-photo-prompt">${photoPrompt}</p>
           <div class="activity-upload-dropzone" id="act-photo-dropzone" role="button" tabindex="0">
             <input type="file" id="act-photo-input" accept="image/*,.heic,.heif" multiple class="sr-file-input" />
             <div class="activity-upload-title">${t('📷 点击选择照片，或直接拖拽图片到此处', '📷 Click to select photos, or drag & drop here')}</div>
@@ -259,6 +271,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const progressFillEl = overlay.querySelector('#act-progress-fill') as HTMLElement;
   const recStatusEl = overlay.querySelector('#act-rec-status') as HTMLElement;
   const recLabelEl = overlay.querySelector('#act-rec-label') as HTMLElement;
+  const vuFillEl = overlay.querySelector('#act-vu-fill') as HTMLElement | null;
   const saveStatusEl = overlay.querySelector('#act-save-status') as HTMLElement;
   const transcriptEl = overlay.querySelector('#act-transcript') as HTMLTextAreaElement;
   let lastManualEditAt = 0;
@@ -389,10 +402,72 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     void persistTranscriptNow(false);
   };
 
+  const encodeAgcWav16k = (samples: Float32Array, srcRate: number): string => {
+    // 1. Software Auto-Gain Control (AGC) + soft tanh limiter for high-sensitivity room pickup
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
+    const rms = Math.sqrt(sumSq / Math.max(1, samples.length));
+    const gain = rms > 0.002 ? Math.min(10.0, Math.max(1.2, 0.18 / rms)) : 1.0;
+
+    // 2. Downsample to 16 kHz mono PCM16
+    const targetRate = 16000;
+    const ratio = srcRate / targetRate;
+    const outLen = Math.max(1, Math.floor(samples.length / ratio));
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const view = new DataView(buf);
+    const writeStr = (off: number, s: string) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + outLen * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, outLen * 2, true);
+    let offset = 44;
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(samples.length - 1, Math.floor(i * ratio));
+      const boosted = Math.tanh(samples[idx] * gain);
+      view.setInt16(offset, Math.max(-1, Math.min(1, boosted)) * 0x7fff, true);
+      offset += 2;
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  };
+
   const stopRecording = () => {
     recording = false;
     interimLine = '';
     recStatusEl.classList.remove('is-recording');
+    if (vuFillEl) vuFillEl.style.width = '0%';
+    if (usingSenseVoice) {
+      usingSenseVoice = false;
+      svFlushNow = null;
+      try {
+        svProcessor?.disconnect();
+      } catch {}
+      svProcessor = null;
+      try {
+        void svCtx?.close();
+      } catch {}
+      svCtx = null;
+      try {
+        svStream?.getTracks().forEach((tr) => tr.stop());
+      } catch {}
+      svStream = null;
+    }
     if (usingNativeSpeech) {
       usingNativeSpeech = false;
       try {
@@ -416,10 +491,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
   };
 
-  const startRecording = () => {
-    if (recording || finished) return;
-    opts.onBeforeStartRecording?.();
-
+  const startFallbackSpeech = () => {
     const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
     if (hasNative) {
       recording = true;
@@ -427,9 +499,11 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       recStatusEl.classList.add('is-recording');
       recLabelEl.textContent = t('原生中文语音识别已开启 · 自动记录小组讨论', 'Native speech recognition active · Recording team discussion');
       prevNativeHandler = (window as any).__aidtNativeSpeechEvent || null;
-      (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
+      (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string; level?: number }) => {
         if (!recording || paused) return;
-        if (ev.type === 'interim' && typeof ev.text === 'string') {
+        if (ev.type === 'level' && typeof ev.level === 'number' && vuFillEl) {
+          vuFillEl.style.width = `${Math.min(100, Math.round(ev.level * 100))}%`;
+        } else if (ev.type === 'interim' && typeof ev.text === 'string') {
           interimLine = ev.text.trim();
           renderTranscriptBox();
           schedulePersistTranscript(1500);
@@ -449,7 +523,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
 
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      recLabelEl.textContent = t('当前浏览器不支持自动语音转录，可直接打字补充讨论要点', 'Live transcription not supported in this browser · Type discussion notes directly');
+      recLabelEl.textContent = t('当前环境不支持自动语音转录，可直接打字补充讨论要点', 'Live transcription not supported · Type discussion notes directly');
       return;
     }
     try {
@@ -496,6 +570,153 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
   };
 
+  const startRecording = () => {
+    if (recording || finished) return;
+    opts.onBeforeStartRecording?.();
+
+    // Primary engine: Built-in SenseVoice-Small INT8 + Software AGC + Continuous Zero-Drop VAD (macOS & Windows!)
+    if (navigator.mediaDevices?.getUserMedia) {
+      void (async () => {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          if (finished) {
+            stream.getTracks().forEach((tr) => tr.stop());
+            return;
+          }
+          const ctx = new AudioContext();
+          const source = ctx.createMediaStreamSource(stream);
+          const processor = ctx.createScriptProcessor(4096, 1, 1);
+          const mute = ctx.createGain();
+          mute.gain.value = 0;
+
+          const sampleRate = ctx.sampleRate;
+          const preRollMax = Math.max(2, Math.ceil((0.35 * sampleRate) / 4096));
+          const silenceLimit = Math.max(3, Math.ceil((0.75 * sampleRate) / 4096));
+          const maxSpeechFrames = Math.max(12, Math.ceil((7.0 * sampleRate) / 4096));
+          const overlapFrames = Math.max(2, Math.ceil((0.35 * sampleRate) / 4096));
+
+          let preRoll: Float32Array[] = [];
+          let chunks: Float32Array[] = [];
+          let heardSpeech = false;
+          let silenceFrames = 0;
+          let speechFrames = 0;
+
+          // Serial transcription queue so chunks always land in chronological order without dropping audio
+          let sttChain: Promise<void> = Promise.resolve();
+          const enqueueStt = (merged: Float32Array) => {
+            if (merged.length < sampleRate * 0.35) return;
+            const audioBase64 = encodeAgcWav16k(merged, sampleRate);
+            sttChain = sttChain.then(async () => {
+              try {
+                const res = await fetch('/api/voice/stt', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ audioBase64 }),
+                });
+                if (!res.ok) return;
+                const data = (await res.json()) as { ok?: boolean; text?: string };
+                const txt = String(data?.text || '').trim();
+                if (txt) {
+                  appendCommittedText(txt);
+                }
+              } catch {}
+            });
+          };
+
+          const flushChunks = (keepOverlap: boolean) => {
+            if (!chunks.length) return;
+            const totalLen = chunks.reduce((a, b) => a + b.length, 0);
+            const merged = new Float32Array(totalLen);
+            let off = 0;
+            for (const c of chunks) {
+              merged.set(c, off);
+              off += c.length;
+            }
+            const tailOverlap = keepOverlap ? chunks.slice(-overlapFrames) : [];
+            chunks = keepOverlap ? [...tailOverlap] : [];
+            preRoll = [];
+            heardSpeech = keepOverlap && tailOverlap.length > 0;
+            silenceFrames = 0;
+            speechFrames = keepOverlap ? tailOverlap.length : 0;
+            enqueueStt(merged);
+          };
+
+          svFlushNow = async () => {
+            if (chunks.length && heardSpeech) {
+              flushChunks(false);
+            }
+            await sttChain;
+          };
+
+          processor.onaudioprocess = (ev) => {
+            if (!recording || paused || finished) return;
+            const block = ev.inputBuffer.getChannelData(0);
+            let sum = 0;
+            for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
+            const rms = Math.sqrt(sum / block.length);
+            if (vuFillEl) {
+              const pct = Math.min(100, Math.round(Math.pow(Math.min(1, rms * 14), 0.7) * 100));
+              vuFillEl.style.width = `${pct}%`;
+            }
+
+            // High-sensitivity VAD threshold (0.0055 picks up quiet/far-field room voices cleanly)
+            if (rms > 0.0055) {
+              if (!heardSpeech && preRoll.length) {
+                chunks.push(...preRoll);
+                preRoll = [];
+              }
+              heardSpeech = true;
+              silenceFrames = 0;
+              speechFrames += 1;
+              chunks.push(new Float32Array(block));
+              if (speechFrames >= maxSpeechFrames) {
+                flushChunks(true);
+              }
+            } else if (heardSpeech) {
+              chunks.push(new Float32Array(block));
+              silenceFrames += 1;
+              if (silenceFrames >= silenceLimit) {
+                flushChunks(false);
+              }
+            } else {
+              preRoll.push(new Float32Array(block));
+              if (preRoll.length > preRollMax) preRoll.shift();
+            }
+          };
+
+          source.connect(processor);
+          processor.connect(mute);
+          mute.connect(ctx.destination);
+
+          svStream = stream;
+          svCtx = ctx;
+          svProcessor = processor;
+          usingSenseVoice = true;
+          recording = true;
+          recStatusEl.classList.add('is-recording');
+          recLabelEl.textContent = t(
+            'SenseVoice 高精度离线语音已开启 · 自动增益远场拾音中',
+            'SenseVoice High-Sensitivity Offline ASR Active · Auto-Gain On'
+          );
+        } catch {
+          // Graceful fallback to native speech bridge / Web SpeechRecognition
+          startFallbackSpeech();
+        }
+      })();
+      return;
+    }
+
+    startFallbackSpeech();
+  };
+
   const updateClockUI = () => {
     clockEl.textContent = formatClock(remainingSeconds);
     const pct = totalSeconds > 0 ? Math.max(0, Math.min(100, (remainingSeconds / totalSeconds) * 100)) : 0;
@@ -520,6 +741,13 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     if (interimLine) {
       appendCommittedText(interimLine);
     }
+    // Flush any remaining SenseVoice buffered audio before stopping so the last sentence is never lost
+    if (svFlushNow) {
+      recLabelEl.textContent = t('正在完成最后一段语音转写…', 'Finishing final speech segment…');
+      try {
+        await svFlushNow();
+      } catch {}
+    }
     stopRecording();
     if (autoEnded) {
       playGentleChime();
@@ -534,12 +762,13 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     photoCardEl.classList.add('is-highlighted');
 
     const transcript = transcriptEl.value.trim();
-    if (autoEnded) {
+    if (autoEnded || opts.endVoicePrompt) {
       opts.onSpeakReminder?.(
-        t(
-          '时间到！请小组成员把白板和便利贴上的讨论成果拍照上传，我马上为你们总结刚才的讨论要点。',
-          'Time is up! Please snap and upload photos of your whiteboard and sticky notes while I summarize your discussion.'
-        )
+        opts.endVoicePrompt ||
+          t(
+            '时间到！请小组成员把白板和便利贴上的讨论成果拍照上传，我马上为你们总结刚才的讨论要点。',
+            'Time is up! Please snap and upload photos of your whiteboard and sticky notes while I summarize your discussion.'
+          )
       );
     }
 
@@ -770,6 +999,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   // Start countdown + auto-recording immediately!
   updateClockUI();
   startRecording();
+  if (opts.startVoicePrompt) {
+    opts.onSpeakReminder?.(opts.startVoicePrompt);
+  }
   timerId = window.setInterval(() => {
     if (paused || finished) return;
     remainingSeconds -= 1;

@@ -5274,3 +5274,23 @@ select[data-narrator] {
   width: 100%;
   font-weight: 600;
 }
+
+/* ===== v2.2.22: Live Microphone VU Meter in Activity Recording Modal ===== */
+.activity-vu-wrap {
+  display: inline-block;
+  width: 68px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  vertical-align: middle;
+  margin-left: 8px;
+}
+.activity-vu-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #eab308 70%, #ef4444);
+  transition: width 0.08s linear;
+}

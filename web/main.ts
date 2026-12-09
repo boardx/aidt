@@ -87,7 +87,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.21';
+let appVersion = '2.2.22';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1081,21 +1081,107 @@ async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
   return workshop.steps[stepIdx]?.boardPhotos || [];
 }
 
-function launchStepActivityTimer(stepIdx: number, customSeconds?: number, autoTriggeredByAI = false) {
+interface ActivityRoundOverrides {
+  title?: string;
+  guideTip?: string;
+  photoPrompt?: string;
+  startVoicePrompt?: string;
+  endVoicePrompt?: string;
+}
+
+function getStep4RoundConfig(round: 'crazy8' | 'brainstorm' | 'scamper'): { seconds: number } & ActivityRoundOverrides {
+  if (round === 'crazy8') {
+    return {
+      seconds: 480,
+      title: t('第 1 轮 · 8 分钟 Crazy 8s 八宫格速写与分享', 'Round 1 · 8-Min Crazy 8s Sketching & Sharing'),
+      guideTip: t(
+        '每位同学拿一张 A4 纸折成 8 格，限时 8 分钟独立快速画出 8 个不同点子，随后在小组内轮流口头分享（系统自动录音记录）。',
+        'Each student folds an A4 sheet into 8 panels, sketches 8 distinct ideas in 8 minutes, then shares aloud with the team.'
+      ),
+      photoPrompt: t(
+        '请拍下每位同学的「A4 Crazy 8s 八宫格草图纸」上传（支持一次上传多张），AI 将识别全部创意并生成第 1 轮报告。',
+        'Snap and upload each student’s A4 Crazy 8s worksheet (multiple photos supported).'
+      ),
+      startVoicePrompt: t(
+        '欢迎进入第 1 轮 Crazy 8s 八宫格速写！请每位同学拿出 A4 纸折成 8 格，接下来 8 分钟先独立快速画出 8 个不同的创意点子，不要自我审查，画完后在小组内轮流分享，系统已开启高精度录音为您记录。',
+        'Welcome to Round 1 Crazy 8s! Fold an A4 sheet into 8 panels and sketch 8 distinct ideas in 8 minutes, then share aloud.'
+      ),
+      endVoicePrompt: t(
+        '第 1 轮 Crazy 8s 时间到！请大家把 A4 八宫格草图纸拍照上传，我马上为你们生成第 1 轮头脑风暴总结报告。',
+        'Round 1 Crazy 8s is complete! Please upload photos of your A4 sheets while I generate the Round 1 summary report.'
+      ),
+    };
+  }
+  if (round === 'brainstorm') {
+    return {
+      seconds: 1800,
+      title: t('第 2 轮 · 30 分钟团队白板便利贴头脑风暴', 'Round 2 · 30-Min Whiteboard Sticky-Note Brainstorming'),
+      guideTip: t(
+        '基于第 1 轮创意，小组成员在白板上用便利贴自由发散、归类、联想与组合新点子，追求数量、暂不批评。',
+        'Build on Round 1 ideas directly on the whiteboard with sticky notes — cluster, combine, and expand freely for 30 minutes.'
+      ),
+      photoPrompt: t(
+        '请拍下小组的「白板便利贴头脑风暴墙」上传（支持多角度多张拍照），完整留存所有便利贴与原始讨论资料。',
+        'Snap and upload photos of your whiteboard sticky-note wall (multiple angles supported).'
+      ),
+      startVoicePrompt: t(
+        '欢迎进入第 2 轮 30 分钟团队白板便利贴头脑风暴！请大家基于第 1 轮的想法，直接在白板上贴便利贴展开充分讨论，互相激发、归类与组合更多创意，系统已开启高灵敏度录音持续记录。',
+        'Welcome to Round 2: 30-minute team whiteboard sticky-note brainstorming! Post ideas on the whiteboard, cluster and build on each other.'
+      ),
+      endVoicePrompt: t(
+        '第 2 轮 30 分钟白板便利贴头脑风暴时间到！请大家拍下白板上的所有便利贴照片上传，我马上为你们整理第 2 轮结构化总结报告。',
+        'Round 2 whiteboard brainstorming is complete! Please upload photos of your sticky-note wall for the Round 2 summary report.'
+      ),
+    };
+  }
+  return {
+    seconds: 600,
+    title: t('第 3 轮 · 10 分钟 SCAMPER 创意深度拓展', 'Round 3 · 10-Min SCAMPER Idea Expansion'),
+    guideTip: t(
+      '围绕 SCAMPER 七大维度（替代 S / 合并 C / 改造 A / 修改 M / 他用 P / 消除 E / 重排 R）对前两轮的高潜力创意做二次升级与跨界组合。',
+      'Challenge and upgrade your best ideas using SCAMPER (Substitute, Combine, Adapt, Modify, Put to another use, Eliminate, Reverse).'
+    ),
+    photoPrompt: t(
+      '请拍下小组新增的「SCAMPER 拓展便利贴与升级草图」上传，完善最终候选创意池。',
+      'Upload photos of your new SCAMPER expansion stickies and upgraded sketches.'
+    ),
+    startVoicePrompt: t(
+      '欢迎进入第 3 轮 SCAMPER 创意深度拓展！请大家从替代、合并、改造、放大缩小、其他用途、消除和重排七个角度，升级前两轮最有潜力的创意，录音已自动开启。',
+      'Welcome to Round 3 SCAMPER expansion! Push your strongest ideas further across Substitute, Combine, Adapt, Modify, Put to other use, Eliminate, and Reverse.'
+    ),
+    endVoicePrompt: t(
+      '第 3 轮 SCAMPER 拓展时间到！请把新增的拓展便利贴拍照上传，我马上生成第 3 轮总结报告，随后你们可以在右侧查看并挑选 3 个候选创意原型。',
+      'Round 3 SCAMPER is complete! Upload your new sticky notes for the Round 3 report, then pick from 3 Idea Prototypes on the right.'
+    ),
+  };
+}
+
+function launchStepActivityTimer(
+  stepIdx: number,
+  customSeconds?: number,
+  autoTriggeredByAI = false,
+  overrides?: ActivityRoundOverrides
+) {
   if (!workshop || stepIdx < 0 || stepIdx > 5) return;
   const spec = STEP_ACTIVITIES[stepIdx] || STEP_ACTIVITIES[0];
   const st = workshop.steps[stepIdx];
   const durationSeconds = customSeconds || spec.defaultSeconds;
   const mins = Math.max(1, Math.round(durationSeconds / 60));
-  const title = customSeconds
-    ? t(`${mins} 分钟小组限时头脑风暴与共创`, `${mins}-Min Team Brainstorm & Co-Creation`)
-    : isEn() && ACTIVITY_SPEC_EN[stepIdx]
-      ? ACTIVITY_SPEC_EN[stepIdx].title
-      : spec.title;
+  const title =
+    overrides?.title ||
+    (customSeconds
+      ? t(`${mins} 分钟小组限时头脑风暴与共创`, `${mins}-Min Team Brainstorm & Co-Creation`)
+      : isEn() && ACTIVITY_SPEC_EN[stepIdx]
+        ? ACTIVITY_SPEC_EN[stepIdx].title
+        : spec.title);
 
   openActivityTimerModal({
     stepIndex: stepIdx,
     title,
+    guideTip: overrides?.guideTip,
+    photoPrompt: overrides?.photoPrompt,
+    startVoicePrompt: overrides?.startVoicePrompt,
+    endVoicePrompt: overrides?.endVoicePrompt,
     durationSeconds,
     autoTriggeredByAI,
     initialTranscript: st.liveTranscript || '',
@@ -3118,6 +3204,11 @@ function renderStage() {
   appEl.querySelector('#btn-step-activity-timer')?.addEventListener('click', () => {
     if (idx === 1 && !st.ready) {
       launchStepActivityTimer(1, 300, false);
+    } else if (idx === 3) {
+      const roundKey: 'crazy8' | 'brainstorm' | 'scamper' =
+        step4Stage === 'brainstorm' ? 'brainstorm' : step4Stage === 'scamper' ? 'scamper' : 'crazy8';
+      const cfg = getStep4RoundConfig(roundKey);
+      launchStepActivityTimer(3, cfg.seconds, false, cfg);
     } else {
       launchStepActivityTimer(idx);
     }
@@ -4401,12 +4492,20 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const nextRow = document.createElement('div');
       nextRow.className = 'actions';
+      const recRound1 = document.createElement('button');
+      recRound1.type = 'button';
+      recRound1.className = 'accent';
+      recRound1.textContent = t('🎙 开启第 1 轮 Crazy 8s 计时录音（8 分钟 · 速写与分享）', '🎙 Start Round 1 Crazy 8s Recording (8 min)');
+      recRound1.onclick = () => {
+        const cfg = getStep4RoundConfig('crazy8');
+        launchStepActivityTimer(3, cfg.seconds, false, cfg);
+      };
       const toRound2 = document.createElement('button');
       toRound2.type = 'button';
       toRound2.className = 'primary';
-      toRound2.textContent = t('进入第 2 轮：30 分钟集体头脑风暴 →', 'Next: Round 2 · 30-Min Team Brainstorm →');
+      toRound2.textContent = t('进入第 2 轮：30 分钟白板便利贴风暴 →', 'Next: Round 2 · 30-Min Whiteboard Brainstorm →');
       toRound2.onclick = () => { step4Stage = 'brainstorm'; render(); };
-      nextRow.append(toRound2);
+      nextRow.append(recRound1, toRound2);
       box.append(nextRow);
 
       box.querySelector('#btn-print-crazy8')?.addEventListener('click', () => {
@@ -4453,8 +4552,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       const start30Btn = document.createElement('button');
       start30Btn.type = 'button';
       start30Btn.className = 'primary';
-      start30Btn.textContent = t('⏱ 开启 30 分钟集体风暴（实时录音 + 白板拍照）', '⏱ Start 30-Min Brainstorm (Live Audio + Photo Upload)');
-      start30Btn.onclick = () => launchStepActivityTimer(3, 1800, false);
+      start30Btn.textContent = t('🎙 开启第 2 轮 30 分钟白板便利贴风暴录音（实时录音 + 白板拍照）', '🎙 Start Round 2 Whiteboard Sticky-Note Brainstorm (30 min)');
+      start30Btn.onclick = () => {
+        const cfg = getStep4RoundConfig('brainstorm');
+        launchStepActivityTimer(3, cfg.seconds, false, cfg);
+      };
 
       const toScamperBtn = document.createElement('button');
       toScamperBtn.type = 'button';
@@ -4501,12 +4603,20 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       const skipRow = document.createElement('div');
       skipRow.className = 'actions';
       skipRow.style.marginTop = '10px';
+      const recRound3 = document.createElement('button');
+      recRound3.type = 'button';
+      recRound3.className = 'accent';
+      recRound3.textContent = t('🎙 开启第 3 轮 SCAMPER 拓展讨论录音（10 分钟）', '🎙 Start Round 3 SCAMPER Recording (10 min)');
+      recRound3.onclick = () => {
+        const cfg = getStep4RoundConfig('scamper');
+        launchStepActivityTimer(3, cfg.seconds, false, cfg);
+      };
       const goConv = document.createElement('button');
       goConv.type = 'button';
       goConv.className = 'primary';
       goConv.textContent = t('完成发散 → 进入线下投票收敛 Top 3 →', 'Done Expanding → Offline Voting Top 3 →');
       goConv.onclick = () => { step4Stage = 'converge'; render(); };
-      skipRow.append(goConv);
+      skipRow.append(recRound3, goConv);
       box.append(skipRow);
     } else {
       box.innerHTML = `
