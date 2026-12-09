@@ -143,9 +143,9 @@ jobs:
           $python = uv python find --managed-python 3.12
           Copy-Item (Split-Path $python) python-runtime -Recurse
           $py = (Resolve-Path ./python-runtime/python.exe).Path
-          uv pip install --python $py --only-binary :all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.8.0'
+          uv pip install --break-system-packages --python $py --only-binary :all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.8.0'
           if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle CPU PyTorch' }
-          uv pip install --python $py --only-binary :all: 'diffusers==0.35.2' 'transformers==4.57.1' 'accelerate==1.10.1' 'peft==0.17.1' pillow safetensors
+          uv pip install --break-system-packages --python $py --only-binary :all: 'diffusers==0.35.2' 'transformers==4.57.1' 'accelerate==1.10.1' 'peft==0.17.1' pillow safetensors
           if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle image inference dependencies' }
           $env:HF_HUB_OFFLINE = '1'
           & $py -I -c "import torch, accelerate, peft, PIL, safetensors; from transformers import CLIPTextModel, CLIPTokenizer; from diffusers import DiffusionPipeline, LCMScheduler, StableDiffusionPipeline, AutoPipelineForImage2Image; assert not getattr(DiffusionPipeline, '_backends', None); assert torch.ones(1).item() == 1"
