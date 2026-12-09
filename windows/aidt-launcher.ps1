@@ -11,6 +11,7 @@ $HealthUrl = "$Url/api/health"
 
 $ImagePythonDir = Join-Path $AppDir "python-runtime"
 if (Test-Path (Join-Path $ImagePythonDir "python.exe")) {
+    $env:AIDT_IMAGE_PYTHON = Join-Path $ImagePythonDir "python.exe"
     $env:Path = "$ImagePythonDir;$env:Path"
 }
 $env:AIDT_PORT = "$Port"
