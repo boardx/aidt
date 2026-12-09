@@ -9,6 +9,11 @@ $Port = 13456
 $Url = "http://127.0.0.1:$Port"
 $HealthUrl = "$Url/api/health"
 
+$ImagePythonDir = Join-Path $AppDir "python-runtime"
+if (Test-Path (Join-Path $ImagePythonDir "python.exe")) {
+    $env:AIDT_IMAGE_PYTHON = Join-Path $ImagePythonDir "python.exe"
+    $env:Path = "$ImagePythonDir;$env:Path"
+}
 $env:AIDT_PORT = "$Port"
 $env:AIDT_DATA_DIR = Join-Path $env:APPDATA "AIDT\Workshops"
 $env:AIDT_OUTPUT_DIR = Join-Path $env:APPDATA "AIDT\Output"

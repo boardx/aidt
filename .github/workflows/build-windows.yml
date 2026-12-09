@@ -131,21 +131,25 @@ jobs:
           & ./speech-output/speech.exe tts ./speech-output/model.gguf --device cpu --voice dylan --language zh -o smoke.wav '你好'
           if ($LASTEXITCODE -ne 0) { throw 'Speech synthesis failed' }
 
-      - name: Bundle standalone Python 3.12 runtime (zero manual Python install for SD 1.5 + LCM)
+      - name: Set up uv for the bundled image-engine Python
+        uses: astral-sh/setup-uv@v6
+
+      - name: Bundle and verify offline Python image runtime
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "python-runtime") { Remove-Item -Recurse -Force "python-runtime" }
-          New-Item -ItemType Directory -Force -Path "python-runtime" | Out-Null
-          $pyUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
-          $pyArc = "$env:RUNNER_TEMP\python-3.12-win64.tar.gz"
-          curl.exe -fL --retry 3 -o $pyArc $pyUrl
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          tar -xzf $pyArc -C "python-runtime"
-          if (-not (Test-Path "python-runtime\python\python.exe")) {
-            throw "python-runtime\python\python.exe not found after extraction"
-          }
-          & ".\python-runtime\python\python.exe" --version
+          $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aidt-managed-python'
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { throw 'Python download failed' }
+          $python = uv python find --managed-python 3.12
+          Copy-Item (Split-Path $python) python-runtime -Recurse
+          $py = (Resolve-Path ./python-runtime/python.exe).Path
+          uv pip install --python $py --only-binary :all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.8.0'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle CPU PyTorch' }
+          uv pip install --python $py --only-binary :all: 'diffusers==0.35.2' 'transformers==4.57.1' 'accelerate==1.10.1' 'peft==0.17.1' pillow safetensors
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle image inference dependencies' }
+          $env:HF_HUB_OFFLINE = '1'
+          & $py -I -c "import torch, accelerate, peft, PIL, safetensors; from transformers import CLIPTextModel, CLIPTokenizer; from diffusers import DiffusionPipeline, LCMScheduler, StableDiffusionPipeline, AutoPipelineForImage2Image; assert not getattr(DiffusionPipeline, '_backends', None); assert torch.ones(1).item() == 1"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled offline image runtime failed its smoke test' }
 
       - name: Build Windows installer with Inno Setup
         shell: pwsh
