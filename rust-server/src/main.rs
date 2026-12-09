@@ -657,6 +657,375 @@ async fn api_step_voice_duplex(
 }
 
 static ASYNC_JOBS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::OnceLock::new();
+static UPDATE_STATE: std::sync::OnceLock<std::sync::Mutex<Value>> = std::sync::OnceLock::new();
+
+fn update_state_map() -> &'static std::sync::Mutex<Value> {
+    UPDATE_STATE.get_or_init(|| {
+        std::sync::Mutex::new(json!({
+            "status": "idle",
+            "downloadedBytes": 0u64,
+            "totalBytes": 0u64,
+            "percent": 0u64,
+            "filePath": "",
+            "filename": "",
+            "error": ""
+        }))
+    })
+}
+
+fn set_update_state(val: Value) {
+    if let Ok(mut g) = update_state_map().lock() {
+        *g = val;
+    }
+}
+
+fn get_update_state() -> Value {
+    update_state_map()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| json!({ "status": "idle", "downloadedBytes": 0, "totalBytes": 0, "percent": 0, "filePath": "", "filename": "", "error": "" }))
+}
+
+fn parse_semver(v: &str) -> (u64, u64, u64) {
+    let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
+    let mut parts = clean.split('.').map(|s| s.split('-').next().unwrap_or("0").parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn current_platform_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+async fn api_update_check() -> impl IntoResponse {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let platform = current_platform_key();
+    let manifest_url = "https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/latest.json";
+    let download_page = "https://workspacex.cn/zh/aidt/";
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent(format!("AIDT/{current}"))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let mut latest = current.clone();
+    let mut notes: Vec<String> = Vec::new();
+    let mut download_url = String::new();
+    let mut filename = String::new();
+    let mut page_url = download_page.to_string();
+    let mut source = "oss";
+
+    if let Ok(resp) = client.get(manifest_url).send().await {
+        if resp.status().is_success() {
+            if let Ok(m) = resp.json::<Value>().await {
+                if let Some(v) = m.get("version").and_then(|x| x.as_str()) {
+                    latest = v.trim().trim_start_matches('v').to_string();
+                }
+                if let Some(arr) = m.get("notes").and_then(|x| x.as_array()) {
+                    notes = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                }
+                if let Some(p) = m.get("downloadPageUrl").and_then(|x| x.as_str()) {
+                    if !p.trim().is_empty() {
+                        page_url = p.trim().to_string();
+                    }
+                }
+                if let Some(plat) = m.get(platform) {
+                    download_url = plat.get("url").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                    filename = plat.get("filename").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                }
+            }
+        }
+    }
+
+    // Fallback to GitHub Releases latest API if OSS manifest didn't return a version
+    if latest == current && download_url.is_empty() {
+        source = "github";
+        if let Ok(resp) = client.get("https://api.github.com/repos/boardx/aidt/releases/latest").send().await {
+            if resp.status().is_success() {
+                if let Ok(rel) = resp.json::<Value>().await {
+                    if let Some(tag) = rel.get("tag_name").and_then(|x| x.as_str()) {
+                        latest = tag.trim().trim_start_matches('v').to_string();
+                    }
+                    if let Some(body) = rel.get("body").and_then(|x| x.as_str()) {
+                        notes = body
+                            .lines()
+                            .map(|l| l.trim().trim_start_matches('-').trim())
+                            .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("http"))
+                            .take(5)
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+                    if platform == "macos" {
+                        filename = format!("AIDT-{latest}-arm64.dmg");
+                        download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
+                    } else if platform == "windows" {
+                        filename = format!("AIDT-Setup-{latest}-x64.exe");
+                        download_url = format!("https://github.com/boardx/aidt/releases/download/v{latest}/{filename}");
+                    }
+                }
+            }
+        }
+    }
+
+    let has_update = parse_semver(&latest) > parse_semver(&current);
+    Json(json!({
+        "currentVersion": current,
+        "latestVersion": latest,
+        "hasUpdate": has_update,
+        "platform": platform,
+        "downloadUrl": download_url,
+        "filename": filename,
+        "notes": notes,
+        "downloadPageUrl": page_url,
+        "source": source,
+        "downloadState": get_update_state()
+    }))
+}
+
+async fn api_update_status() -> impl IntoResponse {
+    Json(get_update_state())
+}
+
+async fn api_update_download(Json(body): Json<Value>) -> Response {
+    let url = body.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let filename_raw = body.get("filename").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if url.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
+        return json_err(StatusCode::BAD_REQUEST, "无效的安装包下载地址");
+    }
+    let cur = get_update_state();
+    if cur.get("status").and_then(|v| v.as_str()) == Some("downloading") {
+        return Json(cur).into_response();
+    }
+
+    let filename = if !filename_raw.is_empty() {
+        filename_raw.replace(['/', '\\', ':'], "-")
+    } else {
+        url.rsplit('/').next().unwrap_or("AIDT-Update").to_string()
+    };
+
+    let downloads_dir = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let _ = std::fs::create_dir_all(&downloads_dir);
+    let final_path = downloads_dir.join(&filename);
+    let part_path = downloads_dir.join(format!("{filename}.part"));
+
+    set_update_state(json!({
+        "status": "downloading",
+        "downloadedBytes": 0u64,
+        "totalBytes": 0u64,
+        "percent": 0u64,
+        "filePath": final_path.to_string_lossy().to_string(),
+        "filename": filename,
+        "error": ""
+    }));
+
+    tokio::spawn(async move {
+        let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .user_agent(format!("AIDT/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        let resp = match client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                set_update_state(json!({
+                    "status": "error",
+                    "downloadedBytes": 0,
+                    "totalBytes": 0,
+                    "percent": 0,
+                    "filePath": "",
+                    "filename": filename,
+                    "error": format!("下载安装包失败（HTTP {}），请点击下方前往官网下载", r.status())
+                }));
+                return;
+            }
+            Err(e) => {
+                set_update_state(json!({
+                    "status": "error",
+                    "downloadedBytes": 0,
+                    "totalBytes": 0,
+                    "percent": 0,
+                    "filePath": "",
+                    "filename": filename,
+                    "error": format!("网络连接失败：{e}")
+                }));
+                return;
+            }
+        };
+
+        let total = resp.content_length().unwrap_or(0);
+        let mut file = match tokio::fs::File::create(&part_path).await {
+            Ok(f) => f,
+            Err(e) => {
+                set_update_state(json!({
+                    "status": "error",
+                    "downloadedBytes": 0,
+                    "totalBytes": total,
+                    "percent": 0,
+                    "filePath": "",
+                    "filename": filename,
+                    "error": format!("无法创建下载文件：{e}")
+                }));
+                return;
+            }
+        };
+
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let mut stream = resp.bytes_stream();
+        let mut downloaded: u64 = 0;
+        let mut last_update = std::time::Instant::now();
+
+        while let Some(chunk_res) = stream.next().await {
+            match chunk_res {
+                Ok(chunk) => {
+                    if let Err(e) = file.write_all(&chunk).await {
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        set_update_state(json!({
+                            "status": "error",
+                            "downloadedBytes": downloaded,
+                            "totalBytes": total,
+                            "percent": 0,
+                            "filePath": "",
+                            "filename": filename,
+                            "error": format!("写入磁盘失败：{e}")
+                        }));
+                        return;
+                    }
+                    downloaded += chunk.len() as u64;
+                    if last_update.elapsed().as_millis() >= 250 {
+                        let pct = if total > 0 { ((downloaded * 100) / total).min(99) } else { 0 };
+                        set_update_state(json!({
+                            "status": "downloading",
+                            "downloadedBytes": downloaded,
+                            "totalBytes": total,
+                            "percent": pct,
+                            "filePath": final_path.to_string_lossy().to_string(),
+                            "filename": filename,
+                            "error": ""
+                        }));
+                        last_update = std::time::Instant::now();
+                    }
+                }
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    set_update_state(json!({
+                        "status": "error",
+                        "downloadedBytes": downloaded,
+                        "totalBytes": total,
+                        "percent": 0,
+                        "filePath": "",
+                        "filename": filename,
+                        "error": format!("下载中断：{e}")
+                    }));
+                    return;
+                }
+            }
+        }
+        let _ = file.flush().await;
+        drop(file);
+
+        if total > 0 && downloaded < total {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            set_update_state(json!({
+                "status": "error",
+                "downloadedBytes": downloaded,
+                "totalBytes": total,
+                "percent": 0,
+                "filePath": "",
+                "filename": filename,
+                "error": "安装包下载不完整，请重试或前往官网下载"
+            }));
+            return;
+        }
+
+        let _ = tokio::fs::remove_file(&final_path).await;
+        if let Err(e) = tokio::fs::rename(&part_path, &final_path).await {
+            set_update_state(json!({
+                "status": "error",
+                "downloadedBytes": downloaded,
+                "totalBytes": total,
+                "percent": 0,
+                "filePath": "",
+                "filename": filename,
+                "error": format!("保存安装包失败：{e}")
+            }));
+            return;
+        }
+
+        set_update_state(json!({
+            "status": "ready",
+            "downloadedBytes": downloaded,
+            "totalBytes": total.max(downloaded),
+            "percent": 100u64,
+            "filePath": final_path.to_string_lossy().to_string(),
+            "filename": filename,
+            "error": ""
+        }));
+    });
+
+    Json(get_update_state()).into_response()
+}
+
+async fn api_update_install(Json(body): Json<Value>) -> Response {
+    let reveal_only = body.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
+    let state_val = get_update_state();
+    let file_path = body
+        .get("filePath")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| state_val.get("filePath").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
+
+    if file_path.is_empty() || !std::path::Path::new(&file_path).is_file() {
+        return json_err(StatusCode::BAD_REQUEST, "未找到已下载的安装包，请先下载新版本");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if reveal_only {
+            cmd.arg("-R").arg(&file_path);
+        } else {
+            cmd.arg(&file_path);
+        }
+        if let Err(e) = cmd.spawn() {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法打开安装包：{e}"));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if reveal_only {
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", file_path))
+                .spawn();
+        } else {
+            let res = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &file_path])
+                .spawn();
+            if let Err(e) = res {
+                return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动安装向导：{e}"));
+            }
+        }
+    }
+
+    Json(json!({ "ok": true, "filePath": file_path, "platform": current_platform_key() })).into_response()
+}
 
 fn async_jobs_map() -> &'static std::sync::Mutex<HashMap<String, Value>> {
     ASYNC_JOBS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
@@ -2967,6 +3336,10 @@ async fn main() {
 
     let app = Router::new()
         .route("/api/health", get(api_health))
+        .route("/api/update/check", get(api_update_check))
+        .route("/api/update/status", get(api_update_status))
+        .route("/api/update/download", post(api_update_download))
+        .route("/api/update/install", post(api_update_install))
         .route("/api/engine/status", get(api_engine_status))
         .route("/api/engine/start", post(api_engine_start))
         .route("/api/engine/test", post(api_engine_test))

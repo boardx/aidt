@@ -86,7 +86,251 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.14';
+let appVersion = '2.2.15';
+interface UpdateCheckInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  platform: 'macos' | 'windows' | 'linux' | string;
+  downloadUrl: string;
+  filename: string;
+  notes: string[];
+  downloadPageUrl: string;
+  downloadState?: {
+    status: 'idle' | 'downloading' | 'ready' | 'error';
+    downloadedBytes: number;
+    totalBytes: number;
+    percent: number;
+    filePath: string;
+    filename: string;
+    error: string;
+  };
+}
+let appUpdateInfo: UpdateCheckInfo | null = null;
+let updatePollTimer: number | null = null;
+
+async function checkForAppUpdate(manual = false) {
+  try {
+    const info = await api<UpdateCheckInfo>('/api/update/check');
+    appUpdateInfo = info;
+    if (info.currentVersion) appVersion = info.currentVersion;
+    renderTopbar();
+    if (manual) {
+      if (info.hasUpdate) {
+        openUpdateModal();
+      } else {
+        showToast(t(`✓ 当前已是最新版本 v${appVersion}`, `✓ You're up to date (v${appVersion})`), 'ok');
+      }
+    }
+  } catch {
+    if (manual) {
+      showToast(t('检查更新失败，请检查网络或访问官网 workspacex.cn/zh/aidt/', 'Update check failed. Please check network.'), 'warn');
+    }
+  }
+}
+
+function formatBytesMb(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function openUpdateModal() {
+  document.getElementById('aidt-update-modal-overlay')?.remove();
+  const info = appUpdateInfo;
+  if (!info) return;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'aidt-update-modal-overlay';
+  overlay.className = 'update-modal-overlay';
+
+  const isMac = info.platform === 'macos';
+  const isWin = info.platform === 'windows';
+  const platLabel = isMac ? 'macOS (Apple Silicon)' : isWin ? 'Windows x64' : info.platform;
+  const notesHtml = (info.notes && info.notes.length > 0
+    ? info.notes
+    : [t('包含最新功能优化与稳定性修复，建议立即升级。', 'Includes the latest improvements and stability fixes.')]
+  )
+    .map((n) => `<li>${escapeHtml(n)}</li>`)
+    .join('');
+
+  overlay.innerHTML = `
+    <div class="update-modal" role="dialog" aria-modal="true">
+      <div class="update-modal-head">
+        <div>
+          <strong style="font-size:17px;color:var(--ink)">${t('🎉 发现 AIDT 新版本', '🎉 New AIDT Version Available')}</strong>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:3px">${t(`适用于 ${platLabel} · 保留全部本地模型与数据，无需重新下载模型`, `For ${platLabel} · Preserves all local AI models & workshops`)}</div>
+        </div>
+        <button type="button" class="ghost" id="upd-btn-close" style="font-size:16px;padding:2px 8px">×</button>
+      </div>
+      <div class="update-modal-body">
+        <div class="update-ver-row">
+          <span class="update-ver-chip">${t('当前版本', 'Current')} v${escapeHtml(info.currentVersion)}</span>
+          <span style="color:var(--muted);font-weight:700">→</span>
+          <span class="update-ver-chip new">${t('最新版本', 'Latest')} v${escapeHtml(info.latestVersion)}</span>
+        </div>
+        <div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:6px">${t('本次更新亮点', "What's New")}</div>
+          <ul class="update-notes">${notesHtml}</ul>
+        </div>
+        <div id="upd-progress-wrap" class="update-progress-wrap" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600">
+            <span id="upd-status-text">${t('准备下载安装包…', 'Preparing download…')}</span>
+            <span id="upd-pct-text" class="tabular-nums">0%</span>
+          </div>
+          <div class="update-progress-track"><div id="upd-progress-fill" class="update-progress-fill" style="width:0%"></div></div>
+          <small id="upd-bytes-text" style="color:var(--muted)"></small>
+        </div>
+        <div id="upd-done-tip" style="display:none;padding:10px 12px;border-radius:10px;background:#e8f7f1;border:1px solid #b5e3d4;color:#0a7a61;font-size:13px;line-height:1.55"></div>
+        <div id="upd-err-tip" style="display:none;padding:10px 12px;border-radius:10px;background:#fdf0ee;border:1px solid #f2c3bc;color:#b83a3a;font-size:13px;line-height:1.55"></div>
+      </div>
+      <div class="update-modal-foot">
+        <a href="${escapeHtml(info.downloadPageUrl || 'https://workspacex.cn/zh/aidt/')}" target="_blank" rel="noopener" style="font-size:12.5px;color:var(--muted);text-decoration:underline">${t('🌐 前往官网下载页', '🌐 Open Download Page')}</a>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" id="upd-btn-reveal" hidden>${t('📂 打开所在文件夹', '📂 Show in Folder')}</button>
+          <button type="button" class="primary" id="upd-btn-action">${t('🚀 一键下载并启动升级', '🚀 Download & Upgrade Now')}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  const closeModal = () => {
+    if (updatePollTimer !== null) {
+      window.clearInterval(updatePollTimer);
+      updatePollTimer = null;
+    }
+    overlay.remove();
+  };
+
+  overlay.querySelector('#upd-btn-close')?.addEventListener('click', closeModal);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) closeModal();
+  });
+
+  const progWrap = overlay.querySelector('#upd-progress-wrap') as HTMLElement;
+  const statusTxt = overlay.querySelector('#upd-status-text') as HTMLElement;
+  const pctTxt = overlay.querySelector('#upd-pct-text') as HTMLElement;
+  const fillEl = overlay.querySelector('#upd-progress-fill') as HTMLElement;
+  const bytesTxt = overlay.querySelector('#upd-bytes-text') as HTMLElement;
+  const doneTip = overlay.querySelector('#upd-done-tip') as HTMLElement;
+  const errTip = overlay.querySelector('#upd-err-tip') as HTMLElement;
+  const actionBtn = overlay.querySelector('#upd-btn-action') as HTMLButtonElement;
+  const revealBtn = overlay.querySelector('#upd-btn-reveal') as HTMLButtonElement;
+
+  let launchedOnce = false;
+  const launchInstaller = async (reveal = false) => {
+    try {
+      await api('/api/update/install', { method: 'POST', body: JSON.stringify({ reveal }) });
+      if (!reveal) {
+        doneTip.style.display = 'block';
+        doneTip.innerHTML = isMac
+          ? t(
+              '<strong>✓ 安装包已自动打开！</strong><br/>请在弹出的窗口中将 <b>AIDT.app</b> 拖入「应用程序」文件夹替换旧版，重新打开即可完成升级（已下载的本地模型与工作坊数据 100% 自动保留，无需重新下载模型）。',
+              '<strong>✓ Installer opened!</strong><br/>Drag <b>AIDT.app</b> into Applications to replace the previous version, then relaunch (all downloaded AI models & workshops are preserved).'
+            )
+          : t(
+              '<strong>✓ Windows 安装向导已自动启动！</strong><br/>请按向导提示点击「下一步」覆盖安装即可无缝完成升级（已下载的本地模型与工作坊数据 100% 自动保留，无需重新下载模型）。',
+              '<strong>✓ Windows Setup launched!</strong><br/>Follow the wizard prompts to upgrade in place (all downloaded AI models & workshops are preserved).'
+            );
+      }
+    } catch (err) {
+      errTip.style.display = 'block';
+      errTip.textContent = (err as Error).message || t('无法自动打开安装包，请点击「打开所在文件夹」手动运行', 'Unable to launch installer automatically');
+    }
+  };
+
+  const applyDownloadState = (st: NonNullable<UpdateCheckInfo['downloadState']>) => {
+    if (st.status === 'downloading') {
+      progWrap.hidden = false;
+      errTip.style.display = 'none';
+      statusTxt.textContent = t(`正在高速下载 ${st.filename || info.filename}…`, `Downloading ${st.filename || info.filename}…`);
+      pctTxt.textContent = `${st.percent}%`;
+      fillEl.style.width = `${st.percent}%`;
+      bytesTxt.textContent =
+        st.totalBytes > 0
+          ? `${formatBytesMb(st.downloadedBytes)} / ${formatBytesMb(st.totalBytes)}`
+          : formatBytesMb(st.downloadedBytes);
+      actionBtn.disabled = true;
+      actionBtn.textContent = t(`⏳ 下载中 (${st.percent}%)…`, `⏳ Downloading (${st.percent}%)…`);
+    } else if (st.status === 'ready') {
+      progWrap.hidden = false;
+      errTip.style.display = 'none';
+      statusTxt.textContent = t('✓ 安装包下载完成并校验完整', '✓ Download complete');
+      pctTxt.textContent = '100%';
+      fillEl.style.width = '100%';
+      bytesTxt.textContent = st.filePath ? `${t('保存位置：', 'Saved to: ')}${st.filePath}` : '';
+      actionBtn.disabled = false;
+      actionBtn.textContent = isMac ? t('📦 打开 DMG 完成升级', '📦 Open DMG to Upgrade') : t('⚙️ 启动安装向导完成升级', '⚙️ Launch Installer');
+      revealBtn.hidden = false;
+      if (updatePollTimer !== null) {
+        window.clearInterval(updatePollTimer);
+        updatePollTimer = null;
+      }
+      if (!launchedOnce) {
+        launchedOnce = true;
+        void launchInstaller(false);
+      }
+    } else if (st.status === 'error') {
+      progWrap.hidden = true;
+      errTip.style.display = 'block';
+      errTip.textContent = st.error || t('下载失败，请重试或点击左下角前往官网下载', 'Download failed, please retry or use the website link');
+      actionBtn.disabled = false;
+      actionBtn.textContent = t('🔄 重试下载', '🔄 Retry Download');
+      if (updatePollTimer !== null) {
+        window.clearInterval(updatePollTimer);
+        updatePollTimer = null;
+      }
+    }
+  };
+
+  const startPolling = () => {
+    if (updatePollTimer !== null) window.clearInterval(updatePollTimer);
+    updatePollTimer = window.setInterval(async () => {
+      try {
+        const st = await api<NonNullable<UpdateCheckInfo['downloadState']>>('/api/update/status');
+        if (appUpdateInfo) appUpdateInfo.downloadState = st;
+        applyDownloadState(st);
+      } catch {}
+    }, 600);
+  };
+
+  if (info.downloadState && info.downloadState.status !== 'idle') {
+    applyDownloadState(info.downloadState);
+    if (info.downloadState.status === 'downloading') startPolling();
+  }
+
+  revealBtn.addEventListener('click', () => void launchInstaller(true));
+
+  actionBtn.addEventListener('click', async () => {
+    if (appUpdateInfo?.downloadState?.status === 'ready') {
+      void launchInstaller(false);
+      return;
+    }
+    if (!info.downloadUrl) {
+      window.open(info.downloadPageUrl || 'https://workspacex.cn/zh/aidt/', '_blank');
+      return;
+    }
+    errTip.style.display = 'none';
+    doneTip.style.display = 'none';
+    actionBtn.disabled = true;
+    actionBtn.textContent = t('⏳ 正在启动下载…', '⏳ Starting download…');
+    try {
+      const st = await api<NonNullable<UpdateCheckInfo['downloadState']>>('/api/update/download', {
+        method: 'POST',
+        body: JSON.stringify({ url: info.downloadUrl, filename: info.filename }),
+      });
+      if (appUpdateInfo) appUpdateInfo.downloadState = st;
+      applyDownloadState(st);
+      if (st.status === 'downloading') startPolling();
+    } catch (err) {
+      errTip.style.display = 'block';
+      errTip.textContent = (err as Error).message || t('无法启动下载', 'Failed to start download');
+      actionBtn.disabled = false;
+      actionBtn.textContent = t('🔄 重试下载', '🔄 Retry Download');
+    }
+  });
+}
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
@@ -1265,7 +1509,7 @@ function renderTopbar() {
         <div class="brand-subtitle">
           <div style="display:flex;align-items:center;gap:6px">
             <strong>${t('AIDT 七步工作坊', 'AIDT 7-Step Workshop')}</strong>
-            <span class="app-version-badge" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(184,58,58,0.28);letter-spacing:0.02em;line-height:1.4">v${escapeHtml(appVersion)}</span>
+            <span class="app-version-badge" id="btn-check-update" title="${t('点击检查新版本', 'Click to check for updates')}" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(184,58,58,0.28);letter-spacing:0.02em;line-height:1.4">v${escapeHtml(appVersion)}</span>
           </div>
           <small>${escapeHtml(subtitleText)}</small>
         </div>
@@ -1273,6 +1517,11 @@ function renderTopbar() {
       ${breadcrumbHtml}
     </div>
     <div class="topbar-right">
+      ${
+        appUpdateInfo?.hasUpdate
+          ? `<button class="update-pill" id="btn-open-update" type="button" title="${t(`发现新版本 v${appUpdateInfo.latestVersion}，点击一键升级`, `New version v${appUpdateInfo.latestVersion} available`)}">⬆️ ${t(`新版本 v${escapeHtml(appUpdateInfo.latestVersion)} · 升级`, `Update v${escapeHtml(appUpdateInfo.latestVersion)}`)}</button>`
+          : ''
+      }
       <button class="engine-pill" id="btn-toggle-drawer" type="button">
         <span class="engine-dot" data-state="${dotState}"></span>
         <span>${escapeHtml(engineLabel)}</span>
@@ -1286,6 +1535,13 @@ function renderTopbar() {
     </div>
   `;
 
+  topbarEl.querySelector('#btn-check-update')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    void checkForAppUpdate(true);
+  });
+  topbarEl.querySelector('#btn-open-update')?.addEventListener('click', () => {
+    openUpdateModal();
+  });
   topbarEl.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
     setLang(isEn() ? 'zh' : 'en');
     renderTopbar();
@@ -6390,6 +6646,9 @@ async function init() {
   } else {
     ensureImageBootstrapPoll();
   }
+
+  // Check for newer AIDT release in the background (non-blocking, macOS + Windows)
+  void checkForAppUpdate(false);
 
   const hasLocalLlm =
     engineStatus.models.length > 0 ||
