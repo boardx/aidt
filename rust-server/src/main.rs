@@ -2065,6 +2065,672 @@ async fn generate_storyboard_frames_llm(
     (String::new(), fallback)
 }
 
+fn upsert_storyboard_gallery_entry(ws: &mut Value, create_new: bool, title_override: Option<&str>) {
+    let frames = ws
+        .pointer("/steps/4/storyboardFrames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if frames.is_empty() {
+        return;
+    }
+    let style = ws
+        .pointer("/steps/4/prototypeStyle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("illustration")
+        .to_string();
+    let anchor = ws
+        .pointer("/steps/4/storyboardAnchor")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let idea = ws
+        .pointer("/steps/3/fields/一句话点子")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if ws["steps"][4].get("storyboardGallery").and_then(|v| v.as_array()).is_none() {
+        ws["steps"][4]["storyboardGallery"] = json!([]);
+    }
+    let active_id = ws
+        .pointer("/steps/4/activeStoryboardId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if !create_new && !active_id.is_empty() {
+        if let Some(arr) = ws["steps"][4]["storyboardGallery"].as_array_mut() {
+            if let Some(item) = arr.iter_mut().find(|v| v.get("id").and_then(|s| s.as_str()) == Some(active_id.as_str())) {
+                item["frames"] = json!(frames);
+                item["style"] = json!(style);
+                if !anchor.is_empty() {
+                    item["anchor"] = json!(anchor);
+                }
+                return;
+            }
+        }
+    }
+
+    let next_ver = ws["steps"][4]["storyboardGallery"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.get("version").and_then(|n| n.as_u64())).max().unwrap_or(0) + 1)
+        .unwrap_or(1);
+    let new_id = format!("sb-v{}-{}", next_ver, chrono::Utc::now().timestamp_millis());
+    let title = title_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if !idea.is_empty() {
+                format!("故事板 V{next_ver} · {}", idea.chars().take(24).collect::<String>())
+            } else {
+                format!("故事板 V{next_ver}（{} 格）", frames.len())
+            }
+        });
+    if let Some(arr) = ws["steps"][4]["storyboardGallery"].as_array_mut() {
+        arr.push(json!({
+            "id": new_id,
+            "version": next_ver,
+            "title": title,
+            "style": style,
+            "anchor": anchor,
+            "frames": frames,
+            "createdAt": chrono::Utc::now().to_rfc3339()
+        }));
+    }
+    ws["steps"][4]["activeStoryboardId"] = json!(new_id);
+}
+
+fn upsert_ppt_gallery_entry(ws: &mut Value, create_new: bool) {
+    let slides = ws
+        .pointer("/steps/4/pptSlides")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if slides.is_empty() {
+        return;
+    }
+    let style = ws
+        .pointer("/steps/4/pptStyle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modern-deck")
+        .to_string();
+    let title = ws
+        .pointer("/steps/4/pptTitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let subtitle = ws
+        .pointer("/steps/4/pptSubtitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if ws["steps"][4].get("pptGallery").and_then(|v| v.as_array()).is_none() {
+        ws["steps"][4]["pptGallery"] = json!([]);
+    }
+    let active_id = ws
+        .pointer("/steps/4/activePptId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if !create_new && !active_id.is_empty() {
+        if let Some(arr) = ws["steps"][4]["pptGallery"].as_array_mut() {
+            if let Some(item) = arr.iter_mut().find(|v| v.get("id").and_then(|s| s.as_str()) == Some(active_id.as_str())) {
+                item["slides"] = json!(slides);
+                item["style"] = json!(style);
+                if !title.is_empty() {
+                    item["title"] = json!(title);
+                }
+                item["subtitle"] = json!(subtitle);
+                return;
+            }
+        }
+    }
+
+    let next_ver = ws["steps"][4]["pptGallery"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.get("version").and_then(|n| n.as_u64())).max().unwrap_or(0) + 1)
+        .unwrap_or(1);
+    let new_id = format!("ppt-v{}-{}", next_ver, chrono::Utc::now().timestamp_millis());
+    let deck_title = if !title.is_empty() {
+        title
+    } else {
+        format!("项目提案 PPT V{next_ver}")
+    };
+    if let Some(arr) = ws["steps"][4]["pptGallery"].as_array_mut() {
+        arr.push(json!({
+            "id": new_id,
+            "version": next_ver,
+            "title": deck_title,
+            "subtitle": subtitle,
+            "style": style,
+            "slides": slides,
+            "createdAt": chrono::Utc::now().to_rfc3339()
+        }));
+    }
+    ws["steps"][4]["activePptId"] = json!(new_id);
+}
+
+fn default_ppt_slides(ws: &Value, count: usize) -> (String, String, Vec<Value>) {
+    let target = count.clamp(4, 12);
+    let theme = ws.get("title").and_then(|v| v.as_str()).unwrap_or("创新产品方案").trim();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let persona = ws.pointer("/steps/2/personaDetails/姓名").and_then(|v| v.as_str()).unwrap_or("核心用户").trim();
+    let pain = ws
+        .pointer("/steps/1/fields/发现")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()))
+        .unwrap_or("现有流程繁琐、信息割裂，缺乏及时可靠的协助")
+        .trim();
+    let deck_title = if !idea.is_empty() {
+        idea.chars().take(28).collect::<String>()
+    } else {
+        format!("{theme} · 原型提案")
+    };
+    let deck_subtitle = if !hmw.is_empty() {
+        hmw.to_string()
+    } else {
+        "设计思维工作坊 · 概念原型演示文稿".to_string()
+    };
+
+    let base: Vec<(&str, Vec<String>, &str, &str, &str)> = vec![
+        (
+            "01 · 方案封面与核心愿景",
+            vec![
+                format!("核心方案：{}", if idea.is_empty() { theme } else { idea }),
+                format!("面向群体：{persona} 及同类高频场景用户"),
+                "设计目标：以低门槛、高信任感的新体验重构关键旅程".to_string(),
+            ],
+            "开场用一句话点明我们的核心创新方案以及它要解决的真实人类需求。",
+            "cover",
+            "现代极简科技发布会主视觉，温暖明亮的真实生活空间中展现创新产品概念全景，柔和自然光，高级编辑插画质感，无文字",
+        ),
+        (
+            "02 · 真实痛点与用户洞察",
+            vec![
+                format!("典型用户：{persona}"),
+                format!("核心痛点：{}", pain.chars().take(48).collect::<String>()),
+                "现状落差：传统工具停留在单点功能，未解决关键时刻的无助感".to_string(),
+            ],
+            "结合我们在共情访谈中收集的一线观察，还原用户最真实、最迫切的困境。",
+            "problem",
+            "真实生活场景广角镜头，一位普通用户在日常环境中面对繁琐流程显得困惑犹豫，温暖纪实摄影光线，场景细节丰富，无文字",
+        ),
+        (
+            "03 · 创新方案与核心机制",
+            vec![
+                format!("HMW 聚焦：{}", if hmw.is_empty() { "如何让关键体验更简单、更有温度？" } else { hmw }),
+                format!("核心解法：{}", if idea.is_empty() { "软硬协同的一站式智能陪伴方案" } else { idea }),
+                "差异化亮点：化繁为简，在关键节点主动响应而非被动等待".to_string(),
+            ],
+            "介绍我们从头脑风暴收敛出的最优方案，重点讲清它为什么比现有办法更好。",
+            "solution",
+            "现代产品设计展示场景，桌面与空间中优雅呈现核心创新产品原型，干净柔和的工业设计摄影光线，留白构图，无文字",
+        ),
+        (
+            "04 · 典型使用旅程与交互体验",
+            vec![
+                "第 1 步触发：用户在真实场景中一键唤醒或自然进入服务".to_string(),
+                "第 2 步协同：系统提供清晰直观的反馈，降低理解与操作负担".to_string(),
+                "第 3 步闭环：快速完成任务并形成持续可信赖的正向体验".to_string(),
+            ],
+            "带领听众走一遍典型用户的 30 秒真实使用流程，突出流畅度与情绪价值。",
+            "flow",
+            "中全景真实互动场景，用户在明亮舒适的室内或社区空间中轻松操作新产品并与同伴微笑交流，自然日光，电影感广角，无文字",
+        ),
+        (
+            "05 · 核心价值与预期成效",
+            vec![
+                "用户价值：显著缩短操作耗时，减少焦虑并提升掌控感".to_string(),
+                "场景适配：兼顾首次使用的新手与高频使用的核心人群".to_string(),
+                "落地可行性：依托现有成熟技术，可快速进入小范围试点".to_string(),
+            ],
+            "用清晰可感知的改变说明方案对用户与社会带来的长期价值。",
+            "impact",
+            "充满生机与希望的现代社区与生活空间全景，人们和谐高效地享受科技带来的便利，温暖阳光，高级杂志插画风，无文字",
+        ),
+        (
+            "06 · 下一步测试与迭代计划",
+            vec![
+                "验证假设：核心交互入口是否足够直观、反馈是否令人安心".to_string(),
+                "用户测试：邀请 3–5 位目标用户进行真实任务走查与反馈收集".to_string(),
+                "快速迭代：基于测试反馈网格优化细节，准备下一轮原型".to_string(),
+            ],
+            "明确下一步用户测试的关键问题，邀请评审与用户提出宝贵建议。",
+            "closing",
+            "创意设计工作室场景，团队成员围绕原型展示板和便利贴热烈讨论迭代方案，明亮自然光，现代设计思维氛围，无文字",
+        ),
+    ];
+
+    let mut slides = Vec::new();
+    for i in 0..target {
+        let (title, bullets, notes, layout, prompt): (String, Vec<String>, String, String, String) = if i < base.len() {
+            let b = &base[i];
+            (b.0.to_string(), b.1.clone(), b.2.to_string(), b.3.to_string(), b.4.to_string())
+        } else {
+            let num = format!("{:02}", i + 1);
+            (
+                format!("{num} · 扩展场景与深化设计"),
+                vec![
+                    "延伸应用：覆盖更多高频子场景与边缘需求".to_string(),
+                    "体验打磨：针对特殊人群增强无障碍与容错设计".to_string(),
+                    "生态协同：与现有服务流程自然衔接".to_string(),
+                ],
+                "补充方案在扩展场景下的延展潜力与细节打磨方向。".to_string(),
+                "solution".to_string(),
+                "现代创新设计场景全景，温暖自然光下展示多元化的产品应用环境，高级编辑插画质感，无文字".to_string(),
+            )
+        };
+        slides.push(json!({
+            "index": i,
+            "title": title,
+            "bullets": bullets,
+            "speakerNotes": notes,
+            "layout": layout,
+            "imagePrompt": prompt
+        }));
+    }
+    (deck_title, deck_subtitle, slides)
+}
+
+async fn generate_ppt_slides_llm(
+    ws: &Value,
+    count: usize,
+    extra_context: &str,
+    style: &str,
+    model: &str,
+    port: u16,
+) -> (String, String, Vec<Value>) {
+    let target_count = count.clamp(4, 12);
+    let fallback = default_ppt_slides(ws, target_count);
+    if model.trim().is_empty() {
+        return fallback;
+    }
+
+    let theme = ws.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let audience = ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let scenario = ws
+        .pointer("/steps/0/fields/具体场景")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    let persona_name = ws.pointer("/steps/2/personaDetails/姓名").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let user_needs = ws.pointer("/steps/2/fields/核心需求").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let pain = ws
+        .pointer("/steps/1/fields/发现")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").trim();
+
+    let style_desc = match style {
+        "editorial-warm" => "温暖人文手绘插画风（水彩/水粉绘本编辑插画、16:9 横幅宽景构图、干净留白、温暖自然光、画面中不要出现任何文字或字母）",
+        _ => "现代商务科技发布会主视觉风（极简高级概念摄影/3D产品场景渲染、16:9 横幅宽景构图、明亮自然光影、构图大气留白、画面中不要出现任何文字或字母）",
+    };
+
+    let extra_block = if extra_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n- 用户最新补充要求（请务必体现到 PPT 大纲与每页内容中）：{}\n", extra_context.trim())
+    };
+
+    let schema = json!({
+        "type": "object",
+        "required": ["deckTitle", "deckSubtitle", "slides"],
+        "additionalProperties": false,
+        "properties": {
+            "deckTitle": { "type": "string" },
+            "deckSubtitle": { "type": "string" },
+            "slides": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["title", "bullets", "speakerNotes", "layout", "imagePrompt"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "title": { "type": "string" },
+                        "bullets": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                        },
+                        "speakerNotes": { "type": "string" },
+                        "layout": { "type": "string" },
+                        "imagePrompt": { "type": "string" }
+                    }
+                }
+            }
+        }
+    });
+
+    let prompt = format!(
+        "你是一位顶级设计思维顾问与 Keynote/PPT 提案设计师。请根据以下工作坊项目资料，严格推理并生成一套共 {target_count} 页的高质量项目提案 PPT 大纲、每页核心内容与配图提示词。\n\
+        项目上下文：\n\
+        - 主题：{theme}\n\
+        - 目标用户：{audience}（典型画像：{persona_name}）\n\
+        - 具体场景：{scenario}\n\
+        - 核心痛点：{pain}\n\
+        - 用户需求：{user_needs}\n\
+        - HMW 挑战：{hmw}\n\
+        - 选定核心点子：{idea}\n\
+        - 使用过程：{usage}\n\
+        - 原型用途：{purpose}\n\
+        - 视觉风格：{style_desc}{extra_block}\n\
+        严格要求：\n\
+        1. slides 数组必须正好包含 {target_count} 页，逻辑严密递进（封面愿景 → 用户痛点洞察 → 核心创新方案 → 关键体验/使用流程 → 方案亮点与价值 → 测试与落地计划；页数更多时自然展开细分功能/商业或社会价值/原型验证）。\n\
+        2. 每页 title 使用「01 · 简明有力的观点标题」格式（10-18字）。\n\
+        3. 每页 bullets 包含 3 到 4 条精炼要点（每条 12-30 字），信息具体、紧扣本项目，拒绝空泛套话。\n\
+        4. speakerNotes 为 1-2 句流畅的口头演讲提示词（35-70 字）。\n\
+        5. layout 取值之一：cover / problem / solution / flow / impact / closing。\n\
+        6. imagePrompt 为该页 16:9 幻灯片配图的中文画面描述（35-75 字）：必须描绘具体环境、产品或人物互动场景，严格符合上述视觉风格，并明确要求「纯视觉画面、无文字无水印」，绝不要生成纯大头照。\n\
+        只输出合法 JSON，不要输出任何额外解释。"
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .unwrap_or_default();
+    let payload = json!({
+        "model": model,
+        "stream": false,
+        "think": false,
+        "format": schema,
+        "messages": [
+            { "role": "system", "content": "你是专业设计思维与演示文稿策划专家，严格输出符合 JSON Schema 的中文内容。" },
+            { "role": "user", "content": prompt }
+        ],
+        "options": { "temperature": 0.6, "num_predict": 2400 }
+    });
+
+    if let Ok(resp) = client
+        .post(format!("http://127.0.0.1:{port}/api/chat"))
+        .json(&payload)
+        .send()
+        .await
+    {
+        if let Ok(val) = resp.json::<Value>().await {
+            let content = val
+                .pointer("/message/content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let parsed_opt = serde_json::from_str::<Value>(content).ok().or_else(|| {
+                let s = content.find('{')?;
+                let e = content.rfind('}')?;
+                serde_json::from_str::<Value>(&content[s..=e]).ok()
+            });
+            if let Some(parsed) = parsed_opt {
+                if let Some(arr) = parsed.get("slides").and_then(|v| v.as_array()) {
+                    if !arr.is_empty() {
+                        let deck_title = parsed
+                            .get("deckTitle")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| fallback.0.clone());
+                        let deck_subtitle = parsed
+                            .get("deckSubtitle")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_else(|| fallback.1.clone());
+                        let mut out = Vec::new();
+                        for (i, item) in arr.iter().take(target_count).enumerate() {
+                            let num = format!("{:02}", i + 1);
+                            let raw_t = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            let title = if raw_t.is_empty() {
+                                format!("{num} · 核心页")
+                            } else if raw_t.starts_with(&num) {
+                                raw_t.to_string()
+                            } else {
+                                format!("{num} · {}", raw_t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '·' || c == ' '))
+                            };
+                            let bullets: Vec<String> = item
+                                .get("bullets")
+                                .and_then(|v| v.as_array())
+                                .map(|b| {
+                                    b.iter()
+                                        .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                                        .filter(|s| !s.is_empty())
+                                        .take(5)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let notes = item.get("speakerNotes").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                            let layout = item.get("layout").and_then(|v| v.as_str()).unwrap_or("solution").trim().to_string();
+                            let img_prompt = item.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                            out.push(json!({
+                                "index": i,
+                                "title": title,
+                                "bullets": if bullets.is_empty() { vec![notes.clone()] } else { bullets },
+                                "speakerNotes": notes,
+                                "layout": layout,
+                                "imagePrompt": img_prompt
+                            }));
+                        }
+                        if !out.is_empty() {
+                            return (deck_title, deck_subtitle, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fallback
+}
+
+async fn api_step4_generate_ppt_slide(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    if body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        set_async_job(&job_id, json!({ "status": "running" }));
+        let job_id_bg = job_id.clone();
+        tokio::spawn(async move {
+            let resp = api_step4_generate_ppt_slide_sync(state, id, body).await;
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 40 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            if status.is_success() {
+                set_async_job(&job_id_bg, json!({ "status": "done", "result": parsed }));
+            } else {
+                let err_msg = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("PPT 配图生成失败")
+                    .to_string();
+                set_async_job(&job_id_bg, json!({ "status": "error", "error": err_msg }));
+            }
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+    }
+    api_step4_generate_ppt_slide_sync(state, id, body).await
+}
+
+async fn api_step4_generate_ppt_slide_sync(
+    state: Arc<AppState>,
+    id: String,
+    body: Value,
+) -> Response {
+    let Some(mut ws) = state.store.load_workshop(&id) else {
+        return json_err(StatusCode::NOT_FOUND, "未找到该工作坊");
+    };
+    let slide_index = body.get("slideIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    if slide_index >= 12 {
+        return json_err(StatusCode::BAD_REQUEST, "PPT 页码超出范围（0-11）");
+    }
+    let total_slides = body.get("totalSlides").and_then(|v| v.as_u64()).unwrap_or(6).clamp(1, 12) as usize;
+    let ppt_style = body
+        .get("style")
+        .and_then(|v| v.as_str())
+        .or_else(|| ws.pointer("/steps/4/pptStyle").and_then(|v| v.as_str()))
+        .unwrap_or("modern-deck")
+        .to_string();
+    let mapped_render_style = if ppt_style == "editorial-warm" {
+        "illustration"
+    } else {
+        "photorealistic"
+    };
+    let img_port = body.get("imagePort").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
+    let sd_obj = body.get("sdParams");
+    let steps = sd_obj.and_then(|p| p.get("steps")).and_then(|v| v.as_i64()).unwrap_or(8);
+    let guidance_scale = sd_obj.and_then(|p| p.get("guidanceScale")).and_then(|v| v.as_f64()).unwrap_or(2.0);
+    let width = sd_obj.and_then(|p| p.get("width")).and_then(|v| v.as_i64());
+    let height = sd_obj.and_then(|p| p.get("height")).and_then(|v| v.as_i64());
+    let seed = sd_obj.and_then(|p| p.get("seed")).and_then(|v| v.as_i64());
+    let prompt_prefix = sd_obj.and_then(|p| p.get("promptPrefix")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let negative_prompt = sd_obj.and_then(|p| p.get("negativePrompt")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let backend = body
+        .get("imageBackend")
+        .or_else(|| sd_obj.and_then(|p| p.get("backend")))
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto")
+        .trim()
+        .to_string();
+    let sd_params = image::SdParams {
+        steps,
+        guidance_scale,
+        width,
+        height,
+        seed,
+        prompt_prefix,
+        negative_prompt,
+        backend,
+    };
+    let (model, port) = extract_engine(&body, &ws);
+    let models_dir = state.store.data_dir.join("models");
+    if sd_params.backend == "sd15-lcm"
+        || (sd_params.backend == "auto" && !image::is_z_image_ready(&state.store.root_dir, &models_dir))
+    {
+        let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
+    }
+
+    if ws["steps"][4].get("pptSlides").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+        let (dt, ds, def_slides) = default_ppt_slides(&ws, total_slides);
+        ws["steps"][4]["pptTitle"] = json!(dt);
+        ws["steps"][4]["pptSubtitle"] = json!(ds);
+        ws["steps"][4]["pptSlides"] = json!(def_slides);
+    }
+
+    let existing_slide = ws.pointer(&format!("/steps/4/pptSlides/{slide_index}")).cloned().unwrap_or_else(|| json!({}));
+    let slide_title = body
+        .get("slideTitle")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| existing_slide.get("title").and_then(|v| v.as_str()).unwrap_or("幻灯片").to_string());
+    let bullets: Vec<String> = body
+        .get("bullets")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| {
+            existing_slide
+                .get("bullets")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default()
+        });
+    let speaker_notes = body
+        .get("speakerNotes")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| existing_slide.get("speakerNotes").and_then(|v| v.as_str()).unwrap_or("").to_string());
+    let layout = body
+        .get("layout")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| existing_slide.get("layout").and_then(|v| v.as_str()).unwrap_or("solution").to_string());
+    let image_prompt = body
+        .get("imagePrompt")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| existing_slide.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").to_string());
+
+    let desc_for_img = if !bullets.is_empty() {
+        bullets.join("；")
+    } else {
+        speaker_notes.clone()
+    };
+    let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let deck_title = ws.pointer("/steps/4/pptTitle").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let anchor = format!(
+        "16:9 presentation slide key visual for '{}', clean modern editorial composition, wide scenic frame, no text, no letters, no watermark",
+        if deck_title.is_empty() { &idea } else { &deck_title }
+    );
+
+    match image::generate_storyboard_frame_image(
+        &state.store.root_dir,
+        &models_dir,
+        img_port,
+        slide_index,
+        total_slides,
+        &slide_title,
+        &desc_for_img,
+        &image_prompt,
+        &anchor,
+        None,
+        0.74,
+        &idea,
+        &purpose,
+        mapped_render_style,
+        "presentation slide key visual, clean composition, no text",
+        &sd_params,
+        &model,
+        port,
+    )
+    .await
+    {
+        Ok(rendered) => {
+            let mut updated_slide = json!({
+                "index": slide_index,
+                "title": slide_title,
+                "bullets": bullets,
+                "speakerNotes": speaker_notes,
+                "layout": layout,
+                "imagePrompt": image_prompt,
+                "dataUrl": rendered.get("dataUrl").cloned().unwrap_or(json!("")),
+                "englishPrompt": rendered.get("englishPrompt").cloned().unwrap_or(json!("")),
+                "elapsedMs": rendered.get("elapsedMs").cloned().unwrap_or(json!(0)),
+            });
+            if let Some(arr) = ws["steps"][4]["pptSlides"].as_array_mut() {
+                while arr.len() <= slide_index {
+                    let i = arr.len();
+                    arr.push(json!({ "index": i, "title": format!("{:02} · 幻灯片", i + 1), "bullets": [] }));
+                }
+                arr[slide_index] = updated_slide.clone();
+            }
+            ws["steps"][4]["prototypeScenario"] = json!("ppt");
+            ws["steps"][4]["pptStyle"] = json!(ppt_style);
+            ws["steps"][4]["canConfirm"] = json!(true);
+            if ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !idea.is_empty() {
+                ws["steps"][4]["fields"]["原型用途"] = json!(format!("通过项目提案 PPT 与多类型原型全面呈现「{idea}」"));
+            }
+            upsert_ppt_gallery_entry(&mut ws, false);
+            let _ = state.store.save_workshop(&mut ws);
+            updated_slide["index"] = json!(slide_index);
+            Json(json!({ "workshop": ws, "slide": updated_slide })).into_response()
+        }
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
 async fn api_step4_generate_storyboard_frame(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
@@ -2285,6 +2951,7 @@ async fn api_step4_generate_storyboard_frame_sync(
                 ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {total_frames} 步 · 每步独立 SD 1.5 + LCM 单场景渲染）"));
             }
             ws["steps"][4]["canConfirm"] = json!(true);
+            upsert_storyboard_gallery_entry(&mut ws, false, None);
             if frame_index + 1 >= total_frames {
                 if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                     notes.push(json!({
@@ -3740,8 +4407,190 @@ async fn api_step_action(
             if let Some(frames) = body.get("frames").and_then(|v| v.as_array()) {
                 if !frames.is_empty() && frames.len() <= 12 {
                     ws["steps"][4]["storyboardFrames"] = json!(frames);
+                    upsert_storyboard_gallery_entry(&mut ws, false, None);
                 }
             }
+        }
+        ("select_storyboard_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if let Some(found) = ws["steps"][4]
+                .get("storyboardGallery")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|item| item.get("id").and_then(|s| s.as_str()) == Some(vid)))
+                .cloned()
+            {
+                ws["steps"][4]["activeStoryboardId"] = json!(vid);
+                if let Some(frames) = found.get("frames").cloned() {
+                    ws["steps"][4]["storyboardFrames"] = frames;
+                }
+                if let Some(anchor) = found.get("anchor").and_then(|v| v.as_str()) {
+                    ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                }
+                if let Some(st_v) = found.get("style").and_then(|v| v.as_str()) {
+                    ws["steps"][4]["prototypeStyle"] = json!(st_v);
+                }
+                ws["steps"][4]["prototypeScenario"] = json!("storyboard");
+            }
+        }
+        ("delete_storyboard_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let was_active = ws.pointer("/steps/4/activeStoryboardId").and_then(|v| v.as_str()) == Some(vid.as_str());
+            let mut next_active: Option<Value> = None;
+            if let Some(arr) = ws["steps"][4].get_mut("storyboardGallery").and_then(|v| v.as_array_mut()) {
+                arr.retain(|item| item.get("id").and_then(|s| s.as_str()) != Some(vid.as_str()));
+                if was_active {
+                    next_active = arr.last().cloned();
+                }
+            }
+            if was_active {
+                if let Some(last) = next_active {
+                    ws["steps"][4]["activeStoryboardId"] = last.get("id").cloned().unwrap_or(json!(""));
+                    ws["steps"][4]["storyboardFrames"] = last.get("frames").cloned().unwrap_or(json!([]));
+                } else {
+                    ws["steps"][4]["activeStoryboardId"] = json!("");
+                    ws["steps"][4]["storyboardFrames"] = json!([]);
+                }
+            }
+        }
+        ("update_ppt_slides", 4) => {
+            if let Some(slides) = body.get("slides").and_then(|v| v.as_array()) {
+                if !slides.is_empty() && slides.len() <= 12 {
+                    ws["steps"][4]["pptSlides"] = json!(slides);
+                }
+            }
+            if let Some(t) = body.get("pptTitle").and_then(|v| v.as_str()) {
+                ws["steps"][4]["pptTitle"] = json!(t.trim());
+            }
+            if let Some(sub) = body.get("pptSubtitle").and_then(|v| v.as_str()) {
+                ws["steps"][4]["pptSubtitle"] = json!(sub.trim());
+            }
+            if let Some(st_v) = body.get("pptStyle").and_then(|v| v.as_str()) {
+                ws["steps"][4]["pptStyle"] = json!(st_v.trim());
+            }
+            upsert_ppt_gallery_entry(&mut ws, false);
+        }
+        ("select_ppt_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if let Some(found) = ws["steps"][4]
+                .get("pptGallery")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|item| item.get("id").and_then(|s| s.as_str()) == Some(vid)))
+                .cloned()
+            {
+                ws["steps"][4]["activePptId"] = json!(vid);
+                ws["steps"][4]["pptSlides"] = found.get("slides").cloned().unwrap_or(json!([]));
+                ws["steps"][4]["pptTitle"] = found.get("title").cloned().unwrap_or(json!(""));
+                ws["steps"][4]["pptSubtitle"] = found.get("subtitle").cloned().unwrap_or(json!(""));
+                if let Some(st_v) = found.get("style").and_then(|v| v.as_str()) {
+                    ws["steps"][4]["pptStyle"] = json!(st_v);
+                }
+                ws["steps"][4]["prototypeScenario"] = json!("ppt");
+            }
+        }
+        ("delete_ppt_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let was_active = ws.pointer("/steps/4/activePptId").and_then(|v| v.as_str()) == Some(vid.as_str());
+            let mut next_active: Option<Value> = None;
+            if let Some(arr) = ws["steps"][4].get_mut("pptGallery").and_then(|v| v.as_array_mut()) {
+                arr.retain(|item| item.get("id").and_then(|s| s.as_str()) != Some(vid.as_str()));
+                if was_active {
+                    next_active = arr.last().cloned();
+                }
+            }
+            if was_active {
+                if let Some(last) = next_active {
+                    ws["steps"][4]["activePptId"] = last.get("id").cloned().unwrap_or(json!(""));
+                    ws["steps"][4]["pptSlides"] = last.get("slides").cloned().unwrap_or(json!([]));
+                    ws["steps"][4]["pptTitle"] = last.get("title").cloned().unwrap_or(json!(""));
+                    ws["steps"][4]["pptSubtitle"] = last.get("subtitle").cloned().unwrap_or(json!(""));
+                } else {
+                    ws["steps"][4]["activePptId"] = json!("");
+                    ws["steps"][4]["pptSlides"] = json!([]);
+                }
+            }
+        }
+        ("delete_prototype_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if let Some(arr) = ws["steps"][4].get_mut("prototypeGallery").and_then(|v| v.as_array_mut()) {
+                arr.retain(|item| item.get("id").and_then(|s| s.as_str()) != Some(vid));
+            }
+        }
+        ("delete_forma_version", 4) => {
+            let vid = body.get("versionId").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if let Some(arr) = ws["steps"][4].get_mut("forma3dGallery").and_then(|v| v.as_array_mut()) {
+                arr.retain(|item| item.get("id").and_then(|s| s.as_str()) != Some(vid));
+            }
+        }
+        ("regenerate_ppt_slides", 4) => {
+            let count = body.get("count").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let ppt_style = body
+                .get("style")
+                .and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/4/pptStyle").and_then(|v| v.as_str()))
+                .unwrap_or("modern-deck")
+                .to_string();
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(&job_id, json!({ "status": "running" }));
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let Some(mut latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到该工作坊" }));
+                        return;
+                    };
+                    // Preserve any existing active PPT into gallery before creating a new version
+                    if latest_ws["steps"][4].get("pptGallery").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+                        upsert_ppt_gallery_entry(&mut latest_ws, true);
+                    }
+                    let extra = collect_step_iteration_context(&latest_ws, 4, &feedback);
+                    let (deck_title, deck_subtitle, slides) =
+                        generate_ppt_slides_llm(&latest_ws, count, &extra, &ppt_style, &bg_model, port).await;
+                    let n = slides.len();
+                    latest_ws["steps"][4]["pptTitle"] = json!(deck_title);
+                    latest_ws["steps"][4]["pptSubtitle"] = json!(deck_subtitle);
+                    latest_ws["steps"][4]["pptStyle"] = json!(ppt_style);
+                    latest_ws["steps"][4]["pptSlides"] = json!(slides);
+                    latest_ws["steps"][4]["prototypeScenario"] = json!("ppt");
+                    latest_ws["steps"][4]["canConfirm"] = json!(true);
+                    upsert_ppt_gallery_entry(&mut latest_ws, true);
+                    if let Some(notes) = latest_ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
+                        let label = if feedback.is_empty() {
+                            format!("📊 AI 推理生成 {n} 页项目提案 PPT 大纲")
+                        } else {
+                            format!("📊 AI 推理生成 {n} 页项目提案 PPT：{feedback}")
+                        };
+                        notes.push(json!({
+                            "value": label,
+                            "reply": format!("已推理生成 {n} 页 PPT 大纲、核心要点、演讲备注与配图提示词，并保存为新版本，可在右侧原型展示板随时浏览。"),
+                            "aiPowered": true,
+                            "timestamp": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    let _ = bg_state.store.save_workshop(&mut latest_ws);
+                    set_async_job(&bg_job_id, json!({ "status": "done", "result": { "workshop": latest_ws } }));
+                });
+                return (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id, "status": "running" }))).into_response();
+            }
+
+            if ws["steps"][4].get("pptGallery").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+                upsert_ppt_gallery_entry(&mut ws, true);
+            }
+            let extra = collect_step_iteration_context(&ws, 4, &feedback);
+            let (deck_title, deck_subtitle, slides) =
+                generate_ppt_slides_llm(&ws, count, &extra, &ppt_style, &model, port).await;
+            ws["steps"][4]["pptTitle"] = json!(deck_title);
+            ws["steps"][4]["pptSubtitle"] = json!(deck_subtitle);
+            ws["steps"][4]["pptStyle"] = json!(ppt_style);
+            ws["steps"][4]["pptSlides"] = json!(slides);
+            ws["steps"][4]["prototypeScenario"] = json!("ppt");
+            ws["steps"][4]["canConfirm"] = json!(true);
+            upsert_ppt_gallery_entry(&mut ws, true);
         }
         ("regenerate_storyboard_frames", 4) => {
             let count = body
@@ -3795,10 +4644,15 @@ async fn api_step_action(
                             latest_ws["steps"][4]["storyboardAnchor"] = json!(anchor);
                         }
                     }
+                    // Preserve any previous storyboard into gallery before creating the new version
+                    if latest_ws["steps"][4].get("storyboardGallery").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+                        upsert_storyboard_gallery_entry(&mut latest_ws, true, None);
+                    }
                     let n = frames.len();
                     latest_ws["steps"][4]["storyboardFrames"] = json!(frames);
                     latest_ws["steps"][4]["prototypeScenario"] = json!("storyboard");
                     latest_ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {n} 步 · 戏剧结构分镜，每步独立单场景渲染）"));
+                    upsert_storyboard_gallery_entry(&mut latest_ws, true, if feedback.is_empty() { None } else { Some(&feedback) });
                     if let Some(notes) = latest_ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                         let label = if feedback.is_empty() {
                             format!("🔄 按戏剧结构重新生成 {n} 步分镜故事线")
@@ -3851,10 +4705,14 @@ async fn api_step_action(
                     ws["steps"][4]["storyboardAnchor"] = json!(anchor);
                 }
             }
+            if ws["steps"][4].get("storyboardGallery").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+                upsert_storyboard_gallery_entry(&mut ws, true, None);
+            }
             let n = frames.len();
             ws["steps"][4]["storyboardFrames"] = json!(frames);
             ws["steps"][4]["prototypeScenario"] = json!("storyboard");
             ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {n} 步 · 戏剧结构分镜，每步独立单场景渲染）"));
+            upsert_storyboard_gallery_entry(&mut ws, true, if feedback.is_empty() { None } else { Some(&feedback) });
             if !feedback.is_empty() {
                 if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                     notes.push(json!({
@@ -5508,6 +6366,7 @@ async fn main() {
         .route("/api/workshops/:id/steps/:idx/voice-duplex", post(api_step_voice_duplex))
         .route("/api/workshops/:id/steps/4/generate-image", post(api_step4_generate_image))
         .route("/api/workshops/:id/steps/4/generate-storyboard-frame", post(api_step4_generate_storyboard_frame))
+        .route("/api/workshops/:id/steps/4/generate-ppt-slide", post(api_step4_generate_ppt_slide))
         .route("/api/workshops/:id/steps/4/forma-options", post(api_step4_forma_options))
         .route("/api/workshops/:id/steps/4/generate-3d", post(api_step4_generate_3d))
         .route("/api/workshops/:id/steps/4/3d/:filename", get(api_step4_get_3d_asset))

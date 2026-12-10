@@ -30,6 +30,38 @@ export interface StoryboardFrame {
   elapsedMs?: number;
 }
 
+export interface StoryboardDeck {
+  id: string;
+  version: number;
+  title: string;
+  style?: string;
+  anchor?: string;
+  frames: StoryboardFrame[];
+  createdAt?: string;
+}
+
+export interface PptSlide {
+  index: number;
+  title: string;
+  bullets: string[];
+  speakerNotes?: string;
+  layout?: string;
+  imagePrompt?: string;
+  dataUrl?: string;
+  englishPrompt?: string;
+  elapsedMs?: number;
+}
+
+export interface PptDeck {
+  id: string;
+  version: number;
+  title: string;
+  subtitle?: string;
+  style?: string;
+  slides: PptSlide[];
+  createdAt?: string;
+}
+
 export interface Forma3dOption {
   id: string;
   name: string;
@@ -173,7 +205,15 @@ export interface StepState {
   generatedPrompt?: string;
   storyboardPanels: StoryboardPanel[];
   storyboardFrames?: StoryboardFrame[];
+  storyboardGallery?: StoryboardDeck[];
+  activeStoryboardId?: string;
   storyboardAnchor?: string;
+  pptTitle?: string;
+  pptSubtitle?: string;
+  pptStyle?: string;
+  pptSlides?: PptSlide[];
+  pptGallery?: PptDeck[];
+  activePptId?: string;
   forma3dOptions?: Forma3dOption[];
   forma3dGallery?: FormaModel3D[];
   selectedForma3dId?: string;

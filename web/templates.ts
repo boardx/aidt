@@ -225,6 +225,35 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
 .storyboard-frame-cap{padding:7px 10px;border-top:1px solid #ece7df;background:#fff;display:flex;flex-direction:column;gap:2px}
 .storyboard-frame-cap b{font-size:12.5px;color:#1b1d1f;line-height:1.3}
 .storyboard-frame-cap span{font-size:11.5px;color:#5a5550;line-height:1.35}
+.proto-board-filter-bar{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:#f7f5f0;border:1px solid #e6e1d8;margin-bottom:6px}
+.proto-board-filter-chips{display:flex;gap:6px;flex-wrap:wrap}
+.proto-filter-chip{appearance:none;border:1px solid #d6d0c5;background:#fff;color:#3f3b36;font:600 12px/1.2 system-ui,"PingFang SC",sans-serif;padding:5px 10px;border-radius:999px;cursor:pointer;transition:all .15s ease}
+.proto-filter-chip.is-active{background:#1b1d1f;color:#fff;border-color:#1b1d1f}
+.proto-section{width:100%;border:1px solid #e5e0d7;border-radius:12px;background:#fff;padding:12px;display:flex;flex-direction:column;gap:10px;break-inside:avoid}
+.proto-section.is-hidden{display:none!important}
+.proto-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #efeae2;padding-bottom:8px}
+.proto-section-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.proto-type-pill{font:700 11px/1 system-ui,"PingFang SC",sans-serif;padding:4px 9px;border-radius:999px;letter-spacing:.02em;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.proto-type-pill.is-storyboard{background:#fef3c7;color:#92400e}
+.proto-type-pill.is-ppt{background:#ede9fe;color:#5b21b6}
+.proto-type-pill.is-ui{background:#e0f2fe;color:#075985}
+.proto-type-pill.is-3d{background:#dcfce7;color:#166534}
+.proto-section-head h3{margin:0;font-size:14px;color:#1b1d1f;font-weight:700}
+.proto-section-sub{font-size:12px;color:#6b655e}
+.ppt-slides-grid{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ppt-slide-card{margin:0;border:1px solid #dfd9cf;border-radius:10px;overflow:hidden;background:#fff;display:flex;flex-direction:column;box-shadow:0 2px 6px rgba(0,0,0,.04);break-inside:avoid;page-break-inside:avoid}
+.ppt-slide-top{background:linear-gradient(135deg,#18181b 0%,#2e2a38 100%);color:#fff;padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.ppt-slide-top b{font-size:12.5px;line-height:1.3;font-weight:700}
+.ppt-slide-page{font:700 10.5px/1 system-ui,sans-serif;background:rgba(255,255,255,.16);padding:3px 7px;border-radius:999px;white-space:nowrap}
+.ppt-slide-media{width:100%;aspect-ratio:16/9;background:#f3f1eb;display:flex;align-items:center;justify-content:center;overflow:hidden;border-bottom:1px solid #ece7df}
+.ppt-slide-media img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.ppt-slide-body{padding:9px 11px;display:flex;flex-direction:column;gap:5px;flex:1}
+.ppt-slide-bullets{margin:0;padding-left:16px;font-size:11.8px;line-height:1.48;color:#272420;display:flex;flex-direction:column;gap:3px}
+.ppt-slide-notes{margin-top:auto;padding-top:6px;border-top:1px dashed #ebe6dd;font-size:11px;color:#6b655e;line-height:1.4}
+.proto-multi-grid{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.proto-multi-card{margin:0;border:1px solid #dfd9cf;border-radius:10px;overflow:hidden;background:#faf9f6;display:flex;flex-direction:column;break-inside:avoid}
+.proto-multi-card img{width:100%;height:auto;max-height:260px;object-fit:contain;display:block;background:#f4f1ea;cursor:zoom-in}
+.proto-multi-meta{padding:7px 10px;border-top:1px solid #ece7df;background:#fff;display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;color:#4a4640}
 @page{size:A4 landscape;margin:0}
 @page persona-sheet{size:841mm 594mm;margin:0}
 @media print{
@@ -239,6 +268,8 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
   .partner-tag{font-size:2.4mm;letter-spacing:.05em}
   .field{border-color:#d4cfc6}
   .field div:empty::before,.notes-grid div:empty::before,.gallery-purpose[data-placeholder]:empty::before{content:""}
+  .proto-board-filter-bar{display:none!important}
+  .proto-section.is-hidden{display:flex!important}
   #card4{page:persona-sheet;width:841mm;height:592mm;padding:28mm;gap:12mm;font-size:8mm}
   #card4 .brand-pair{gap:8mm}
   #card4 .brand-logo{height:24mm}
@@ -659,98 +690,208 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   }
 
-  // Card 5-1: Prototype Board
+  // Card 5-1: Multi-Type Prototype Board (supports multiple Storyboards, PPTs, UIs, and 3D models simultaneously!)
   if (cardIndex === 6) {
     const gallery = doc.querySelector('.gallery-images');
     if (gallery) {
-      const desc = doc.createElement('p');
-      desc.style.cssText = 'margin:0;font-size:14px;color:#444;align-self:flex-start';
-      desc.textContent = st.fields['展示图说明'] || '';
-      gallery.append(desc);
+      if (st.fields['展示图说明']) {
+        const desc = doc.createElement('p');
+        desc.style.cssText = 'margin:0;font-size:13.5px;color:#555;align-self:flex-start';
+        desc.textContent = st.fields['展示图说明'] || '';
+        gallery.append(desc);
+      }
 
-      const typeIdx = st.prototypeImage ?? 0;
-      const sampleAssets = [
-        '/assets/samples/proto-ui.jpg',
-        '/assets/samples/proto-facility.jpg',
-        '/assets/samples/proto-storyboard.jpg',
-      ];
-      const sbFrames: Array<{
-        index: number;
-        title: string;
-        desc: string;
-        dataUrl?: string;
-        englishPrompt?: string;
-        elapsedMs?: number;
-      }> = Array.isArray((st as any).storyboardFrames) ? (st as any).storyboardFrames : [];
+      // 1. Collect all Storyboard decks
+      const rawSbGallery = Array.isArray(st.storyboardGallery) ? st.storyboardGallery.filter((d) => Array.isArray(d.frames) && d.frames.length > 0) : [];
+      const fallbackSbFrames = Array.isArray(st.storyboardFrames) ? st.storyboardFrames : [];
+      const sbDecks =
+        rawSbGallery.length > 0
+          ? rawSbGallery
+          : fallbackSbFrames.length > 0
+            ? [{ id: 'sb-default', version: 1, title: t('故事板 V1', 'Storyboard V1'), style: st.prototypeStyle, frames: fallbackSbFrames }]
+            : [];
 
-      const scenario = st.prototypeScenario || '';
-      const formaList = Array.isArray(st.forma3dGallery) ? st.forma3dGallery : [];
-      const selectedForma =
-        formaList.find((v) => v.id === st.selectedForma3dId) ||
-        (formaList.length > 0 ? formaList[formaList.length - 1] : null);
-      const is3dDelivery = scenario === '3d-forma' && Boolean(selectedForma?.previewDataUrl || st.customPrototypeImage);
-      const isStoryboardDelivery =
-        !is3dDelivery &&
-        (scenario === 'storyboard' || (!scenario && !st.customPrototypeImage && !selectedForma)) &&
-        sbFrames.length > 0;
+      // 2. Collect all PPT decks
+      const rawPptGallery = Array.isArray(st.pptGallery) ? st.pptGallery.filter((d) => Array.isArray(d.slides) && d.slides.length > 0) : [];
+      const fallbackPptSlides = Array.isArray(st.pptSlides) ? st.pptSlides : [];
+      const pptDecks =
+        rawPptGallery.length > 0
+          ? rawPptGallery
+          : fallbackPptSlides.length > 0
+            ? [{ id: 'ppt-default', version: 1, title: st.pptTitle || t('项目提案 PPT V1', 'Pitch Deck V1'), subtitle: st.pptSubtitle || '', style: st.pptStyle, slides: fallbackPptSlides }]
+            : [];
 
-      if (is3dDelivery) {
-        const imgSrc = selectedForma?.previewDataUrl || st.customPrototypeImage || '';
-        const img = doc.createElement('img');
-        img.src = imgSrc;
-        img.alt = t('3D 实体建模原型四视图', '3D Prototype Four-View Blueprint');
-        img.style.cssText = 'display:block;width:100%;max-height:460px;object-fit:contain;border-radius:8px;background:#f7f5f0;border:1px solid #e6e2da';
-        gallery.append(img);
-        if (selectedForma) {
-          const badge = doc.createElement('div');
-          badge.style.cssText = 'margin-top:6px;padding:7px 12px;border-radius:8px;background:#eef7f3;border:1px solid #cfe3da;color:#0a7a61;font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;align-items:center;width:100%';
-          badge.innerHTML = `<span>🧊 ${t(`最终交付：3D 实体建模原型 V${selectedForma.version}`, `Final Deliverable: 3D Prototype V${selectedForma.version}`)}${selectedForma.note ? ` · ${escapeHtml(selectedForma.note)}` : ''}</span><span>Forma + Sand3D · GLB / STL</span>`;
-          gallery.append(badge);
-        }
-      } else if (isStoryboardDelivery) {
-        const grid = doc.createElement('div');
-        grid.className = 'storyboard-frames-grid';
-        sbFrames.forEach((frame, idx) => {
-          const frameNum = String((typeof frame.index === 'number' ? frame.index : idx) + 1).padStart(2, '0');
-          const titleText = frame.title?.trim() || `${t('场景', 'Frame')} ${frameNum}`;
-          let descText = frame.desc?.trim() || '';
-          const bareTitle = titleText.replace(/^\s*(?:step\s*)?\d{1,2}\s*[·.\-—、:：]?\s*/i, '').trim();
-          const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const stripPatterns: RegExp[] = [];
-          if (titleText) stripPatterns.push(new RegExp(`^\\s*${escRe(titleText)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
-          if (bareTitle) {
-            stripPatterns.push(new RegExp(`^\\s*(?:step\\s*)?0?${Number(frameNum)}\\s*[·.\\-—、:：]?\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
-            stripPatterns.push(new RegExp(`^\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]+\\s*`, 'i'));
-          }
-          for (const re of stripPatterns) {
-            if (re.test(descText)) {
-              descText = descText.replace(re, '').trim();
-              break;
-            }
-          }
-          const fig = doc.createElement('figure');
-          fig.className = 'storyboard-frame-card';
-          const mediaHtml = frame.dataUrl
-            ? `<img src="${escapeHtml(frame.dataUrl)}" alt="${escapeHtml(titleText)}" />`
-            : `<div class="storyboard-frame-placeholder">${t('分镜场景待生成', 'Storyboard scene pending')}</div>`;
-          fig.innerHTML = `<div class="storyboard-frame-media"><span class="storyboard-frame-badge">${frameNum}</span>${mediaHtml}</div><figcaption class="storyboard-frame-cap"><b contenteditable="true">${escapeHtml(titleText)}</b><span contenteditable="true">${escapeHtml(descText)}</span></figcaption>`;
-          grid.append(fig);
-        });
-        gallery.append(grid);
-      } else if (st.customPrototypeImage) {
-        const img = doc.createElement('img');
-        img.src = st.customPrototypeImage;
-        img.alt = t('原型展示图', 'Prototype Visual');
-        img.style.cssText = 'display:block;width:100%;height:auto;max-height:360px;object-fit:contain;border-radius:8px;border:1px solid #e2ded7';
-        gallery.append(img);
-      } else {
+      // 3. Collect all UI prototype versions
+      const uiGallery = Array.isArray(st.prototypeGallery) ? st.prototypeGallery.filter((v) => Boolean(v.dataUrl)) : [];
+      const formaList = Array.isArray(st.forma3dGallery) ? st.forma3dGallery.filter((v) => Boolean(v.previewDataUrl)) : [];
+      const formaPreviewSet = new Set(formaList.map((f) => f.previewDataUrl));
+      const uiItems =
+        uiGallery.length > 0
+          ? uiGallery
+          : st.customPrototypeImage && !formaPreviewSet.has(st.customPrototypeImage)
+            ? [{ id: 'ui-custom', version: 1, dataUrl: st.customPrototypeImage, note: t('上传/生成的原型图', 'Prototype visual') }]
+            : [];
+
+      const totalCount = sbDecks.length + pptDecks.length + uiItems.length + formaList.length;
+
+      if (totalCount === 0) {
         const emptyBox = doc.createElement('div');
-        emptyBox.style.cssText = 'padding:44px 20px;border:1.5px dashed #d6d1c7;border-radius:10px;background:#faf8f3;text-align:center;color:#78716c;font-size:13px;line-height:1.6';
+        emptyBox.style.cssText = 'padding:44px 20px;border:1.5px dashed #d6d1c7;border-radius:10px;background:#faf8f3;text-align:center;color:#78716c;font-size:13px;line-height:1.6;width:100%';
         emptyBox.textContent = t(
-          '尚未生成原型展示内容，请在左侧选择模式并生成故事板、3D 实体或 UI 界面原型。',
-          'No prototype visual generated yet. Choose a mode on the left to generate a Storyboard, 3D model, or UI prototype.'
+          '尚未生成原型展示内容，请在左侧选择模式并生成故事板、PPT 演示文稿、UI 界面或 3D 实体原型（支持同一项目同时保留多种、多版原型）。',
+          'No prototypes generated yet. Create a Storyboard, PPT Pitch Deck, UI Interface, or 3D Product Prototype on the left — multiple types & versions will all appear here.'
         );
         gallery.append(emptyBox);
+      } else {
+        // Overview + Type Filter Bar
+        const filterBar = doc.createElement('div');
+        filterBar.className = 'proto-board-filter-bar';
+        const chipsHtml: string[] = [
+          `<button type="button" class="proto-filter-chip is-active" data-proto-filter="all">${t(`全部原型 (${totalCount})`, `All (${totalCount})`)}</button>`,
+        ];
+        if (sbDecks.length > 0) {
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="storyboard">🎬 ${t(`故事板 (${sbDecks.length})`, `Storyboard (${sbDecks.length})`)}</button>`);
+        }
+        if (pptDecks.length > 0) {
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="ppt">📊 ${t(`PPT (${pptDecks.length})`, `PPT (${pptDecks.length})`)}</button>`);
+        }
+        if (uiItems.length > 0) {
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="ui">📱 ${t(`UI 界面 (${uiItems.length})`, `UI (${uiItems.length})`)}</button>`);
+        }
+        if (formaList.length > 0) {
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="3d">🧊 ${t(`3D 实体 (${formaList.length})`, `3D (${formaList.length})`)}</button>`);
+        }
+        filterBar.innerHTML = `<div class="proto-board-filter-chips">${chipsHtml.join('')}</div><span class="proto-section-sub">${t('支持多类型、多版本同时浏览，点击图片可放大查看', 'Browse all prototype types & versions · click any image to zoom')}</span>`;
+        gallery.append(filterBar);
+
+        // Render Storyboard Decks (newest first)
+        [...sbDecks].reverse().forEach((deck) => {
+          const sec = doc.createElement('section');
+          sec.className = 'proto-section';
+          sec.dataset.protoType = 'storyboard';
+          const head = doc.createElement('div');
+          head.className = 'proto-section-head';
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-storyboard">🎬 Storyboard V${deck.version}</span><h3>${escapeHtml(deck.title || `Storyboard V${deck.version}`)}</h3></div><span class="proto-section-sub">${t(`共 ${deck.frames.length} 格分镜`, `${deck.frames.length} frames`)}</span>`;
+          sec.append(head);
+
+          const grid = doc.createElement('div');
+          grid.className = 'storyboard-frames-grid';
+          deck.frames.forEach((frame, idx) => {
+            const frameNum = String((typeof frame.index === 'number' ? frame.index : idx) + 1).padStart(2, '0');
+            const titleText = frame.title?.trim() || `${t('场景', 'Frame')} ${frameNum}`;
+            let descText = frame.desc?.trim() || '';
+            const bareTitle = titleText.replace(/^\s*(?:step\s*)?\d{1,2}\s*[·.\-—、:：]?\s*/i, '').trim();
+            const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const stripPatterns: RegExp[] = [];
+            if (titleText) stripPatterns.push(new RegExp(`^\\s*${escRe(titleText)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
+            if (bareTitle) {
+              stripPatterns.push(new RegExp(`^\\s*(?:step\\s*)?0?${Number(frameNum)}\\s*[·.\\-—、:：]?\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]*\\s*`, 'i'));
+              stripPatterns.push(new RegExp(`^\\s*${escRe(bareTitle)}\\s*[:：\\-—·.、，,]+\\s*`, 'i'));
+            }
+            for (const re of stripPatterns) {
+              if (re.test(descText)) {
+                descText = descText.replace(re, '').trim();
+                break;
+              }
+            }
+            const fig = doc.createElement('figure');
+            fig.className = 'storyboard-frame-card';
+            const mediaHtml = frame.dataUrl
+              ? `<img src="${escapeHtml(frame.dataUrl)}" alt="${escapeHtml(titleText)}" data-zoom-caption="${escapeHtml(titleText)}" />`
+              : `<div class="storyboard-frame-placeholder">${t('分镜场景待生成', 'Storyboard scene pending')}</div>`;
+            fig.innerHTML = `<div class="storyboard-frame-media"><span class="storyboard-frame-badge">${frameNum}</span>${mediaHtml}</div><figcaption class="storyboard-frame-cap"><b contenteditable="true">${escapeHtml(titleText)}</b><span contenteditable="true">${escapeHtml(descText)}</span></figcaption>`;
+            grid.append(fig);
+          });
+          sec.append(grid);
+          gallery.append(sec);
+        });
+
+        // Render PPT Decks (newest first)
+        [...pptDecks].reverse().forEach((deck) => {
+          const sec = doc.createElement('section');
+          sec.className = 'proto-section';
+          sec.dataset.protoType = 'ppt';
+          const head = doc.createElement('div');
+          head.className = 'proto-section-head';
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ppt">📊 PPT 演示文稿 V${deck.version}</span><h3>${escapeHtml(deck.title || `PPT V${deck.version}`)}</h3></div><span class="proto-section-sub">${escapeHtml(deck.subtitle || '')}${deck.subtitle ? ' · ' : ''}${t(`共 ${deck.slides.length} 页`, `${deck.slides.length} slides`)}</span>`;
+          sec.append(head);
+
+          const grid = doc.createElement('div');
+          grid.className = 'ppt-slides-grid';
+          deck.slides.forEach((slide, sIdx) => {
+            const pageLabel = `${String(sIdx + 1).padStart(2, '0')} / ${String(deck.slides.length).padStart(2, '0')}`;
+            const sTitle = slide.title?.trim() || `${t('幻灯片', 'Slide')} ${sIdx + 1}`;
+            const bullets = Array.isArray(slide.bullets) ? slide.bullets.filter(Boolean) : [];
+            const card = doc.createElement('figure');
+            card.className = 'ppt-slide-card';
+            const mediaHtml = slide.dataUrl
+              ? `<img src="${escapeHtml(slide.dataUrl)}" alt="${escapeHtml(sTitle)}" data-zoom-caption="${escapeHtml(sTitle)}" />`
+              : `<div class="storyboard-frame-placeholder">${t('16:9 幻灯片配图待生成', '16:9 slide visual pending')}</div>`;
+            card.innerHTML = `
+              <div class="ppt-slide-top"><b>${escapeHtml(sTitle)}</b><span class="ppt-slide-page">${pageLabel}</span></div>
+              <div class="ppt-slide-media">${mediaHtml}</div>
+              <div class="ppt-slide-body">
+                ${bullets.length > 0 ? `<ul class="ppt-slide-bullets">${bullets.map((b) => `<li contenteditable="true">${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+                ${slide.speakerNotes ? `<div class="ppt-slide-notes">🎙️ ${escapeHtml(slide.speakerNotes)}</div>` : ''}
+              </div>
+            `;
+            grid.append(card);
+          });
+          sec.append(grid);
+          gallery.append(sec);
+        });
+
+        // Render UI Prototype Versions (newest first)
+        if (uiItems.length > 0) {
+          const sec = doc.createElement('section');
+          sec.className = 'proto-section';
+          sec.dataset.protoType = 'ui';
+          const head = doc.createElement('div');
+          head.className = 'proto-section-head';
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ui">📱 UI 界面原型</span><h3>${t(`共 ${uiItems.length} 版界面原型`, `${uiItems.length} UI Prototype Version(s)`)}</h3></div><span class="proto-section-sub">${t('可多次生成迭代对比', 'Multiple versions preserved')}</span>`;
+          sec.append(head);
+
+          const grid = doc.createElement('div');
+          grid.className = 'proto-multi-grid';
+          [...uiItems].reverse().forEach((ver) => {
+            const card = doc.createElement('figure');
+            card.className = 'proto-multi-card';
+            const cap = `UI V${ver.version}${ver.note ? ` · ${ver.note}` : ''}`;
+            card.innerHTML = `
+              <img src="${escapeHtml(ver.dataUrl)}" alt="${escapeHtml(cap)}" data-zoom-caption="${escapeHtml(cap)}" />
+              <figcaption class="proto-multi-meta"><strong>📱 UI V${ver.version}</strong><span>${escapeHtml(ver.note || ver.style || '')}</span></figcaption>
+            `;
+            grid.append(card);
+          });
+          sec.append(grid);
+          gallery.append(sec);
+        }
+
+        // Render 3D Prototype Versions (newest first)
+        if (formaList.length > 0) {
+          const sec = doc.createElement('section');
+          sec.className = 'proto-section';
+          sec.dataset.protoType = '3d';
+          const head = doc.createElement('div');
+          head.className = 'proto-section-head';
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-3d">🧊 3D 实体产品原型</span><h3>${t(`共 ${formaList.length} 版 3D 建模原型`, `${formaList.length} 3D Prototype Version(s)`)}</h3></div><span class="proto-section-sub">Forma + Sand3D · GLB / STL</span>`;
+          sec.append(head);
+
+          const grid = doc.createElement('div');
+          grid.className = 'proto-multi-grid';
+          [...formaList].reverse().forEach((ver) => {
+            const card = doc.createElement('figure');
+            card.className = 'proto-multi-card';
+            const cap = `3D V${ver.version}${ver.note ? ` · ${ver.note}` : ''}`;
+            card.innerHTML = `
+              <img src="${escapeHtml(ver.previewDataUrl)}" alt="${escapeHtml(cap)}" data-zoom-caption="${escapeHtml(cap)}" />
+              <figcaption class="proto-multi-meta"><strong>🧊 3D V${ver.version}</strong><span>${escapeHtml(ver.note || ver.templateId || 'Forma + Sand3D')}</span></figcaption>
+            `;
+            grid.append(card);
+          });
+          sec.append(grid);
+          gallery.append(sec);
+        }
       }
     }
   }

@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.39';
+let appVersion = '2.2.40';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -340,6 +340,10 @@ let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
 let storyboardUsePrevRef = false;
 let storyboardCountDraft: number | null = null;
+let pptGenStatus = '';
+let pptGenProgress = { current: 0, total: 0 };
+let pptCancelRequested = false;
+let pptCountDraft: number | null = null;
 type Sand3dSearchItem = {
   id: string;
   name: string;
@@ -2341,11 +2345,34 @@ function mountArtifactIframes() {
       frame.onload = () => {
         const doc = frame.contentDocument;
         if (!doc) return;
-        const articles = Array.from(doc.querySelectorAll('article'));
-        if (articles.length > 0) {
-          const lastBottom = Math.ceil(articles[articles.length - 1].getBoundingClientRect().bottom + 24);
-          const bodyH = Math.ceil((doc.body?.scrollHeight || 0) + 16);
-          frame.style.height = Math.max(420, lastBottom, bodyH) + 'px';
+        const resizeFrame = () => {
+          const articles = Array.from(doc.querySelectorAll('article'));
+          if (articles.length > 0) {
+            const lastBottom = Math.ceil(articles[articles.length - 1].getBoundingClientRect().bottom + 24);
+            const bodyH = Math.ceil((doc.body?.scrollHeight || 0) + 16);
+            frame.style.height = Math.max(420, lastBottom, bodyH) + 'px';
+          }
+        };
+        resizeFrame();
+        if (idx === 6) {
+          doc.querySelectorAll<HTMLButtonElement>('.proto-filter-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const targetType = btn.dataset.protoFilter || 'all';
+              doc.querySelectorAll<HTMLButtonElement>('.proto-filter-chip').forEach((b) => {
+                b.classList.toggle('is-active', b === btn);
+              });
+              doc.querySelectorAll<HTMLElement>('.proto-section').forEach((sec) => {
+                const sType = sec.dataset.protoType || '';
+                sec.classList.toggle('is-hidden', targetType !== 'all' && sType !== targetType);
+              });
+              requestAnimationFrame(resizeFrame);
+            });
+          });
+          doc.querySelectorAll<HTMLImageElement>('img[data-zoom-caption]').forEach((img) => {
+            img.addEventListener('click', () => {
+              if (img.src) openImageLightbox(img.src, img.dataset.zoomCaption || img.alt || '');
+            });
+          });
         }
         doc.addEventListener('input', () => {
           dirtyCard = true;
@@ -3293,6 +3320,12 @@ function renderStage() {
                     return t(
                       '📌 第 05 步 · 3D 实体产品原型：搜索或选用最匹配的 3D 产品模板，一键生成可 360° 交互预览、支持导出 GLB 与 3D 打印 STL 的实体原型。',
                       '📌 Step 05 · 3D Product Prototype: Search or select a matching 3D template to generate interactive GLB + 3D-printable STL models.'
+                    );
+                  }
+                  if (st.prototypeScenario === 'ppt') {
+                    return t(
+                      '📌 第 05 步 · PPT 演示文稿原型：先由 AI 推理生成每页大纲与要点，再逐页调用本地图片模型生成 16:9 幻灯片配图，并自动汇总至右侧多原型展示板。',
+                      '📌 Step 05 · PPT Pitch Deck: Let AI reason the slide outline & key bullets, then generate 16:9 slide visuals with local image models.'
                     );
                   }
                   if (st.prototypeScenario === 'app') {
@@ -5763,32 +5796,49 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
   // Step 05: Guided 4-Step SD Prototype Studio (Scenario -> Style -> SD Generate -> Chat Iterate & Gallery Pick)
   if (idx === 4) {
-    // Streamlined to 3 core Prototype Modes (Storyboard / 3D Product / UI Interface) for clarity & 9/10 usability
+    // 4 Prototype Modes (Storyboard / PPT Pitch Deck / 3D Product / UI Interface) — all can be generated multiple times and co-exist on Card 5-1
     const SCENARIOS = [
       { id: 'storyboard', label: t('🎬 Storyboard 故事板', '🎬 Storyboard') },
+      { id: 'ppt', label: t('📊 PPT 演示文稿', '📊 PPT Pitch Deck') },
       { id: '3d-forma', label: t('🧊 3D 实体产品原型', '🧊 3D Product Prototype') },
       { id: 'app', label: t('📱 UI 界面原型', '📱 UI Interface Prototype') },
     ];
     const rawScenario = st.prototypeScenario || 'storyboard';
-    const curScenario = rawScenario === '3d-forma' ? '3d-forma' : rawScenario === 'storyboard' ? 'storyboard' : 'app';
+    const curScenario =
+      rawScenario === '3d-forma'
+        ? '3d-forma'
+        : rawScenario === 'storyboard'
+          ? 'storyboard'
+          : rawScenario === 'ppt'
+            ? 'ppt'
+            : 'app';
     const STYLES =
       curScenario === 'storyboard'
         ? [
             { id: 'illustration', label: t('🖍️ 温暖手绘插画（场景分镜）', '🖍️ Warm Scene Illustration') },
             { id: 'photorealistic', label: t('🎬 电影感真实场景', '🎬 Cinematic Real Scene') },
           ]
-        : [
-            { id: 'modern-ui', label: t('🎨 现代极简 UI', '🎨 Modern Minimal UI') },
-            { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
-          ];
+        : curScenario === 'ppt'
+          ? [
+              { id: 'modern-deck', label: t('🎯 现代商务科技风（16:9 配图）', '🎯 Modern Keynote Visual') },
+              { id: 'editorial-warm', label: t('🎨 温暖人文插画风（16:9 配图）', '🎨 Warm Editorial Illustration') },
+            ]
+          : [
+              { id: 'modern-ui', label: t('🎨 现代极简 UI', '🎨 Modern Minimal UI') },
+              { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
+            ];
     const curStyle =
       curScenario === 'storyboard'
         ? st.prototypeStyle === 'photorealistic'
           ? 'photorealistic'
           : 'illustration'
-        : st.prototypeStyle === 'wireframe'
-          ? 'wireframe'
-          : 'modern-ui';
+        : curScenario === 'ppt'
+          ? st.pptStyle === 'editorial-warm'
+            ? 'editorial-warm'
+            : 'modern-deck'
+          : st.prototypeStyle === 'wireframe'
+            ? 'wireframe'
+            : 'modern-ui';
     const gallery = st.prototypeGallery || [];
 
     // Auto-imported chosen idea banner from Step 04 (or direct-entry hint if started directly at Step 05)
@@ -5902,9 +5952,19 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       b.textContent = sc.label;
       b.disabled = busy;
       b.onclick = () => {
-        const nextStyle = sc.id === 'storyboard' ? 'illustration' : sc.id === 'app' ? 'modern-ui' : curStyle;
+        const nextStyle =
+          sc.id === 'storyboard'
+            ? 'illustration'
+            : sc.id === 'ppt'
+              ? 'modern-deck'
+              : sc.id === 'app'
+                ? 'modern-ui'
+                : curStyle;
         const hasProto = Boolean(
           (st.storyboardFrames && st.storyboardFrames.length > 0) ||
+            (st.storyboardGallery && st.storyboardGallery.length > 0) ||
+            (st.pptSlides && st.pptSlides.length > 0) ||
+            (st.pptGallery && st.pptGallery.length > 0) ||
             (st.forma3dGallery && st.forma3dGallery.length > 0) ||
             (st.prototypeGallery && st.prototypeGallery.length > 0) ||
             st.customPrototypeImage
@@ -6294,7 +6354,40 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       // ③ Per-Step Storyboard Generator — NEVER auto-initialized; user explicitly triggers generation!
       const frames = Array.isArray(st.storyboardFrames) ? st.storyboardFrames : [];
+      const sbGallery = Array.isArray(st.storyboardGallery) ? st.storyboardGallery : [];
       const hasFrames = frames.length > 0;
+
+      if (sbGallery.length > 0) {
+        const verBar = document.createElement('div');
+        verBar.style.cssText = 'margin:0 0 10px;padding:8px 10px;border-radius:9px;background:#faf8f3;border:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+        verBar.innerHTML = `<span style="font-size:12px;font-weight:600;color:var(--ink)">📚 ${t(`已保存的故事板版本（共 ${sbGallery.length} 版 · 全部同步在右侧展示板）`, `Saved Storyboards (${sbGallery.length} · all shown on right board)`)}</span>`;
+        sbGallery.forEach((deck) => {
+          const isAct = st.activeStoryboardId === deck.id || (!st.activeStoryboardId && deck.id === sbGallery[sbGallery.length - 1]?.id);
+          const wrap = document.createElement('span');
+          wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isAct ? 'primary' : 'ghost';
+          btn.style.cssText = 'font-size:11.5px;padding:3px 9px';
+          btn.disabled = busy;
+          btn.textContent = `V${deck.version} (${deck.frames.length}${t('格', 'f')})`;
+          btn.onclick = () => void runStepAction(4, { action: 'select_storyboard_version', versionId: deck.id }, [6]);
+          wrap.append(btn);
+          if (sbGallery.length > 1) {
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'ghost';
+            del.style.cssText = 'font-size:10px;padding:2px 5px;color:var(--muted)';
+            del.title = t('删除此版故事板', 'Delete storyboard version');
+            del.textContent = '✕';
+            del.disabled = busy;
+            del.onclick = () => void runStepAction(4, { action: 'delete_storyboard_version', versionId: deck.id }, [6]);
+            wrap.append(del);
+          }
+          verBar.append(wrap);
+        });
+        box.append(verBar);
+      }
 
       const secGen = document.createElement('div');
       secGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
@@ -6376,7 +6469,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       regenStoryBtn.style.fontSize = hasFrames ? '12px' : '13px';
       regenStoryBtn.disabled = busy;
       regenStoryBtn.textContent = hasFrames
-        ? t('🔄 重新生成分镜故事线', '🔄 Regenerate Storyline')
+        ? t(`➕ 新建一版故事板（V${sbGallery.length + 1} · 保留旧版）`, `➕ New Storyboard (V${sbGallery.length + 1})`)
         : t('✨ 生成分镜故事线', '✨ Generate Storyboard Script');
       regenStoryBtn.onclick = () => {
         const fb = iterDraftByKey.get(`step4-sb-${workshop?.id || ''}`) || '';
@@ -6662,6 +6755,353 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         framesGrid.append(card);
       });
       box.append(framesGrid);
+    } else if (curScenario === 'ppt') {
+      // ② PPT Style Picker
+      const secPptSt = document.createElement('div');
+      secPptSt.style.marginBottom = '10px';
+      secPptSt.innerHTML = `<div class="proto-step-label">${t('② 选择 PPT 幻灯片配图视觉风格（模型先推理大纲与每页要点，再用本地图片模型生成 16:9 配图）', '② PPT Slide Visual Style (AI reasons outline & bullets, then generates 16:9 visuals)')}</div>`;
+      const pptStChips = document.createElement('div');
+      pptStChips.className = 'proto-studio-chips';
+      STYLES.forEach((item) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = curStyle === item.id ? 'primary' : '';
+        b.textContent = item.label;
+        b.disabled = busy;
+        b.onclick = () => void runStepAction(4, { action: 'update_ppt_slides', pptStyle: item.id }, []);
+        pptStChips.append(b);
+      });
+      secPptSt.append(pptStChips);
+      box.append(secPptSt);
+
+      const slides = Array.isArray(st.pptSlides) ? st.pptSlides : [];
+      const pptGallery = Array.isArray(st.pptGallery) ? st.pptGallery : [];
+      const hasSlides = slides.length > 0;
+
+      if (pptGallery.length > 0) {
+        const verBar = document.createElement('div');
+        verBar.style.cssText = 'margin:0 0 10px;padding:8px 10px;border-radius:9px;background:#faf8f3;border:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+        verBar.innerHTML = `<span style="font-size:12px;font-weight:600;color:var(--ink)">📚 ${t(`已保存的 PPT 版本（共 ${pptGallery.length} 套 · 全部同步在右侧展示板）`, `Saved PPT Decks (${pptGallery.length} · all shown on right board)`)}</span>`;
+        pptGallery.forEach((deck) => {
+          const isAct = st.activePptId === deck.id || (!st.activePptId && deck.id === pptGallery[pptGallery.length - 1]?.id);
+          const wrap = document.createElement('span');
+          wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isAct ? 'primary' : 'ghost';
+          btn.style.cssText = 'font-size:11.5px;padding:3px 9px';
+          btn.disabled = busy;
+          btn.textContent = `PPT V${deck.version} (${deck.slides.length}${t('页', 'p')})`;
+          btn.onclick = () => void runStepAction(4, { action: 'select_ppt_version', versionId: deck.id }, [6]);
+          wrap.append(btn);
+          if (pptGallery.length > 1) {
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'ghost';
+            del.style.cssText = 'font-size:10px;padding:2px 5px;color:var(--muted)';
+            del.title = t('删除此套 PPT', 'Delete PPT version');
+            del.textContent = '✕';
+            del.disabled = busy;
+            del.onclick = () => void runStepAction(4, { action: 'delete_ppt_version', versionId: deck.id }, [6]);
+            wrap.append(del);
+          }
+          verBar.append(wrap);
+        });
+        box.append(verBar);
+      }
+
+      const secPptGen = document.createElement('div');
+      secPptGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
+      const collectLiveSlides = () => {
+        const cards = Array.from(box.querySelectorAll('.ppt-slide-editor-card'));
+        if (!cards.length) return slides.map((s, i) => ({ ...s, index: i }));
+        return cards.map((c, i) => {
+          const rawBullets = (c.querySelector('.ppt-slide-bullets-input') as HTMLTextAreaElement)?.value || '';
+          const bullets = rawBullets
+            .split('\n')
+            .map((line) => line.replace(/^[-•·*\s]+/, '').trim())
+            .filter(Boolean);
+          return {
+            ...slides[i],
+            index: i,
+            title: (c.querySelector('.ppt-slide-title-input') as HTMLInputElement)?.value.trim() || slides[i]?.title || `${String(i + 1).padStart(2, '0')} · 幻灯片`,
+            bullets: bullets.length ? bullets : slides[i]?.bullets || [],
+            speakerNotes: (c.querySelector('.ppt-slide-notes-input') as HTMLTextAreaElement)?.value.trim() ?? slides[i]?.speakerNotes ?? '',
+            imagePrompt: (c.querySelector('.ppt-slide-prompt-input') as HTMLTextAreaElement)?.value.trim() || slides[i]?.imagePrompt || '',
+          };
+        });
+      };
+
+      const curPptCount = pptCountDraft ?? (hasSlides ? slides.length : 6);
+      const pptCountWrap = document.createElement('div');
+      pptCountWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px';
+      pptCountWrap.innerHTML = `
+        <span>${t('PPT 页数', 'Slides')}</span>
+        <button type="button" class="ppt-preset-btn ${curPptCount === 6 ? 'primary' : ''}" data-ppt-preset="6" style="font-size:11.5px;padding:2px 8px">${t('6 页（标准提案）', '6 Slides')}</button>
+        <button type="button" class="ppt-preset-btn ${curPptCount === 8 ? 'primary' : ''}" data-ppt-preset="8" style="font-size:11.5px;padding:2px 8px">${t('8 页（完整汇报）', '8 Slides')}</button>
+        <input id="ppt-slide-count" type="number" min="4" max="12" value="${curPptCount}" style="width:48px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:center" />
+      `;
+      const pptCountInputEl = pptCountWrap.querySelector('#ppt-slide-count') as HTMLInputElement;
+      pptCountInputEl.addEventListener('input', () => {
+        const v = Number(pptCountInputEl.value);
+        if (Number.isFinite(v) && v >= 4 && v <= 12) pptCountDraft = v;
+      });
+      pptCountWrap.querySelectorAll<HTMLButtonElement>('.ppt-preset-btn').forEach((pb) => {
+        pb.addEventListener('click', () => {
+          const v = Number(pb.dataset.pptPreset || 6);
+          pptCountDraft = v;
+          pptCountInputEl.value = String(v);
+          pptCountWrap.querySelectorAll<HTMLButtonElement>('.ppt-preset-btn').forEach((x) => {
+            x.classList.toggle('primary', Number(x.dataset.pptPreset) === v);
+          });
+        });
+      });
+      secPptGen.append(pptCountWrap);
+
+      const triggerRegenPptAsync = async (feedback: string) => {
+        if (!workshop || busy) return;
+        const count = Math.max(4, Math.min(12, Number(pptCountInputEl.value) || pptCountDraft || 6));
+        pptCountDraft = count;
+        busy = true;
+        renderTopbar();
+        render();
+        showToast(t(`⏳ 正在推理生成 ${count} 页项目提案 PPT 大纲、核心要点与 16:9 配图提示词…`, `⏳ Reasoning ${count}-slide PPT outline & visual prompts…`), 'ok');
+        try {
+          const done = await apiWithJobPoll<{ workshop: Workshop }>(
+            `/api/workshops/${workshop.id}/steps/4/action`,
+            {
+              action: 'regenerate_ppt_slides',
+              count,
+              style: curStyle,
+              feedback,
+              engine: currentEnginePayload(),
+            }
+          );
+          if (done.workshop) workshop = done.workshop;
+          pptCountDraft = workshop.steps[4]?.pptSlides?.length || count;
+          await syncMaterializedArtifacts(4, [6]);
+          showToast(t(`✓ 已推理生成 ${pptCountDraft} 页 PPT 大纲并同步至右侧原型展示板`, `✓ Generated ${pptCountDraft}-slide PPT deck & synced to Prototype Board`), 'ok');
+        } catch (err) {
+          showToast((err as Error).message || t('生成 PPT 大纲失败，请重试', 'Failed to generate PPT outline'), 'error');
+        } finally {
+          busy = false;
+          renderTopbar();
+          render();
+        }
+      };
+
+      const genPptOutlineBtn = document.createElement('button');
+      genPptOutlineBtn.type = 'button';
+      genPptOutlineBtn.className = hasSlides ? 'primary' : 'accent';
+      genPptOutlineBtn.style.fontSize = hasSlides ? '12px' : '13px';
+      genPptOutlineBtn.disabled = busy;
+      genPptOutlineBtn.textContent = hasSlides
+        ? t(`➕ 新建一套 PPT（V${pptGallery.length + 1} · 保留旧版）`, `➕ New PPT Deck (V${pptGallery.length + 1})`)
+        : t('✨ AI 推理生成 PPT 大纲与内容', '✨ Generate PPT Outline & Content');
+      genPptOutlineBtn.onclick = () => {
+        const fb = iterDraftByKey.get(`step4-ppt-${workshop?.id || ''}`) || '';
+        void triggerRegenPptAsync(fb);
+      };
+      secPptGen.append(genPptOutlineBtn);
+
+      const pptIterDetails = document.createElement('details');
+      pptIterDetails.style.cssText = 'width:100%;margin-top:4px';
+      pptIterDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${t('可选：补充汇报受众、重点章节或商业/技术要求后再生成 PPT', 'Optional: Add audience, focus sections, or pitch requirements')}</summary>`;
+      const pptIterWrap = createOptionIterationPanel({
+        draftKey: `step4-ppt-${workshop?.id || ''}`,
+        title: t('💡 补充 PPT 提案方向与受众要求', '💡 Add PPT Pitch Focus & Audience'),
+        placeholder: t('例如：面向投资人/评审老师，重点突出适老化硬件成本、社区试点路径与商业模式…', 'e.g., Pitch to judges/investors, highlight user journey, cost, and pilot plan…'),
+        buttonLabel: hasSlides ? t('➕ 按新要求生成新版 PPT', '➕ Generate New PPT Version') : t('✨ 按要求生成 PPT 大纲', '✨ Generate PPT Outline'),
+        disabled: busy,
+        onSubmit: (feedback) => triggerRegenPptAsync(feedback),
+      });
+      pptIterWrap.style.width = '100%';
+      pptIterDetails.append(pptIterWrap);
+      secPptGen.append(pptIterDetails);
+
+      if (hasSlides) {
+        const genAllSlidesBtn = document.createElement('button');
+        genAllSlidesBtn.type = 'button';
+        genAllSlidesBtn.className = 'accent';
+        genAllSlidesBtn.disabled = busy;
+        genAllSlidesBtn.textContent = pptGenStatus
+          ? pptGenStatus
+          : t(`🖼️ 一键逐页生成全部 ${slides.length} 页 PPT 配图（16:9）`, `🖼️ Generate All ${slides.length} Slide Visuals (16:9)`);
+        genAllSlidesBtn.onclick = () => void triggerStep5PptGenerateAll(collectLiveSlides());
+        secPptGen.append(genAllSlidesBtn);
+
+        if (pptGenProgress.total > 0) {
+          const stopPptBtn = document.createElement('button');
+          stopPptBtn.type = 'button';
+          stopPptBtn.className = 'ghost';
+          stopPptBtn.style.fontSize = '12px';
+          stopPptBtn.textContent = t('⏹ 停止批量生成', '⏹ Stop');
+          stopPptBtn.onclick = () => {
+            pptCancelRequested = true;
+          };
+          secPptGen.append(stopPptBtn);
+        }
+
+        if (slides.length < 12) {
+          const addSlideBtn = document.createElement('button');
+          addSlideBtn.type = 'button';
+          addSlideBtn.className = 'ghost';
+          addSlideBtn.style.fontSize = '12px';
+          addSlideBtn.disabled = busy;
+          addSlideBtn.textContent = t('+ 添加一页', '+ Add Slide');
+          addSlideBtn.onclick = () => {
+            const live = collectLiveSlides();
+            const n = live.length + 1;
+            live.push({
+              index: n - 1,
+              title: `${String(n).padStart(2, '0')} · ${t('补充章节', 'Additional Slide')}`,
+              bullets: [t('补充核心观点与方案细节', 'Add key takeaway')],
+              speakerNotes: '',
+              layout: 'solution',
+              imagePrompt: t('现代极简产品展示场景，16:9 宽景构图，自然光影，无文字', 'Modern minimalist presentation visual, 16:9 wide shot, no text'),
+            });
+            void runStepAction(4, { action: 'update_ppt_slides', slides: live }, [6]);
+          };
+          secPptGen.append(addSlideBtn);
+        }
+
+        const savePptBtn = document.createElement('button');
+        savePptBtn.type = 'button';
+        savePptBtn.className = 'ghost';
+        savePptBtn.style.fontSize = '12px';
+        savePptBtn.disabled = busy;
+        savePptBtn.textContent = t('💾 保存 PPT 文案并同步右侧', '💾 Save & Sync PPT');
+        savePptBtn.onclick = () => {
+          const deckTitleVal = (box.querySelector('#ppt-deck-title-input') as HTMLInputElement)?.value.trim() || st.pptTitle || '';
+          const deckSubVal = (box.querySelector('#ppt-deck-sub-input') as HTMLInputElement)?.value.trim() || st.pptSubtitle || '';
+          void runStepAction(4, { action: 'update_ppt_slides', slides: collectLiveSlides(), pptTitle: deckTitleVal, pptSubtitle: deckSubVal }, [6]);
+        };
+        secPptGen.append(savePptBtn);
+      }
+      box.append(secPptGen);
+
+      if (!hasSlides) {
+        const emptyHint = document.createElement('div');
+        emptyHint.style.cssText = 'margin-top:12px;padding:18px 16px;border-radius:10px;border:1.5px dashed var(--border);background:#faf8f3;text-align:center;color:var(--muted);font-size:13px;line-height:1.65';
+        emptyHint.innerHTML = `<div style="font-size:22px;margin-bottom:4px">📊</div><strong style="color:var(--ink);display:block;margin-bottom:4px">${t('尚未生成 PPT 演示文稿原型', 'No PPT Pitch Deck Yet')}</strong>${t('点击上方「✨ AI 推理生成 PPT 大纲与内容」，模型将结合前序洞察推理每页标题、要点、演讲备注与画面提示词，再由本地图片模型逐页生成 16:9 幻灯片配图。', 'Click "✨ Generate PPT Outline & Content" above to reason slide outlines, bullets, speaker notes, and 16:9 visuals.')}`;
+        box.append(emptyHint);
+      } else {
+        const deckHeader = document.createElement('div');
+        deckHeader.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:9px;background:#f5f3ff;border:1px solid #ddd6fe;display:grid;grid-template-columns:1fr 1fr;gap:8px';
+        deckHeader.innerHTML = `
+          <div>
+            <label style="display:block;font-size:11px;color:#5b21b6;font-weight:600;margin-bottom:3px">${t('PPT 主标题', 'Deck Title')}</label>
+            <input id="ppt-deck-title-input" type="text" value="${escapeHtml(st.pptTitle || '')}" style="width:100%;font-size:13px;font-weight:700;padding:6px 8px;border:1px solid #c4b5fd;border-radius:7px;background:#fff;box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:#5b21b6;font-weight:600;margin-bottom:3px">${t('副标题 / 汇报主题', 'Subtitle')}</label>
+            <input id="ppt-deck-sub-input" type="text" value="${escapeHtml(st.pptSubtitle || '')}" style="width:100%;font-size:12.5px;padding:6px 8px;border:1px solid #c4b5fd;border-radius:7px;background:#fff;box-sizing:border-box" />
+          </div>
+        `;
+        box.append(deckHeader);
+
+        if (pptGenProgress.total > 0) {
+          const pct = Math.round((pptGenProgress.current / pptGenProgress.total) * 100);
+          const progWrap = document.createElement('div');
+          progWrap.style.cssText = 'margin-top:8px;background:#ece8df;height:6px;border-radius:999px;overflow:hidden';
+          progWrap.innerHTML = `<div style="width:${pct}%;height:100%;background:#6d28d9;transition:width .25s ease"></div>`;
+          box.append(progWrap);
+        }
+
+        const slidesGrid = document.createElement('div');
+        slidesGrid.className = 'proto-gallery-grid';
+        slidesGrid.style.cssText = 'margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:14px';
+        slides.forEach((slide, sIdx) => {
+          const card = document.createElement('article');
+          card.className = `proto-ver-card ppt-slide-editor-card ${slide.dataUrl ? 'is-selected' : ''}`;
+          const numLabel = String(sIdx + 1).padStart(2, '0');
+          const bulletsText = Array.isArray(slide.bullets) ? slide.bullets.join('\n') : '';
+          card.innerHTML = `
+            <div class="proto-ver-img-wrap" style="aspect-ratio:16/9;min-height:135px;background:#f5f2eb;display:flex;align-items:center;justify-content:center">
+              ${
+                slide.dataUrl
+                  ? `<img src="${slide.dataUrl}" alt="${escapeHtml(slide.title)}" style="width:100%;height:100%;object-fit:cover" /><span class="proto-ver-zoom" aria-hidden="true">🔍</span>`
+                  : `<div style="font-size:12.5px;color:var(--muted);padding:16px;text-align:center">${t(`第 ${numLabel} 页 16:9 配图待生成`, `Slide ${numLabel} visual pending`)}</div>`
+              }
+              <span class="proto-ver-badge">P${numLabel}</span>
+              ${slides.length > 1 ? `<button type="button" class="ppt-del-btn" title="${t('删除此页', 'Delete slide')}" style="position:absolute;top:6px;right:6px;background:rgba(24,24,27,0.72);color:#fff;border:0;border-radius:999px;width:22px;height:22px;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>` : ''}
+            </div>
+            <div class="proto-ver-meta" style="padding:10px 12px">
+              <input type="text" class="ppt-slide-title-input" value="${escapeHtml(slide.title || '')}" style="width:100%;font-weight:700;font-size:13.5px;border:1px solid var(--border);border-radius:7px;padding:7px 9px;margin-bottom:6px;box-sizing:border-box" />
+              <textarea class="ppt-slide-bullets-input" rows="4" placeholder="${t('每行一条核心要点…', 'One bullet per line…')}" style="width:100%;font-size:12.5px;line-height:1.5;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(bulletsText)}</textarea>
+              <details style="margin-top:6px">
+                <summary style="cursor:pointer;font-size:11.5px;color:var(--muted)">🎙️ ${t('演讲者备注（可编辑）', 'Speaker Notes')}</summary>
+                <textarea class="ppt-slide-notes-input" rows="2" style="width:100%;margin-top:4px;font-size:12px;line-height:1.45;border:1px solid var(--border);border-radius:7px;padding:6px 8px;resize:vertical;box-sizing:border-box">${escapeHtml(slide.speakerNotes || '')}</textarea>
+              </details>
+              <details style="margin-top:6px" ${slide.imagePrompt ? 'open' : ''}>
+                <summary style="cursor:pointer;font-size:11.5px;color:var(--muted)">🎯 ${t('16:9 配图提示词（可微调）', '16:9 Visual Prompt')}</summary>
+                <textarea class="ppt-slide-prompt-input" rows="2" style="width:100%;margin-top:4px;font-size:12px;line-height:1.45;border:1px solid var(--border);border-radius:7px;padding:6px 8px;resize:vertical;box-sizing:border-box">${escapeHtml(slide.imagePrompt || '')}</textarea>
+              </details>
+              ${slide.elapsedMs ? `<small style="display:block;margin-top:4px;color:var(--muted)">${(slide.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
+            </div>
+          `;
+          card.querySelector('.ppt-del-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const live = collectLiveSlides();
+            if (live.length <= 1) return;
+            live.splice(sIdx, 1);
+            void runStepAction(4, { action: 'update_ppt_slides', slides: live.map((x, idx2) => ({ ...x, index: idx2 })) }, [6]);
+          });
+          if (slide.dataUrl) {
+            card.querySelector('img')?.addEventListener('click', () => {
+              openImageLightbox(slide.dataUrl!, `${slide.title}`);
+            });
+          }
+
+          const btnRow = document.createElement('div');
+          btnRow.style.cssText = 'display:flex;gap:6px;margin-top:6px';
+          const genOneBtn = document.createElement('button');
+          genOneBtn.type = 'button';
+          genOneBtn.className = slide.dataUrl ? '' : 'primary';
+          genOneBtn.style.cssText = 'flex:1;font-size:12px;padding:6px 8px';
+          genOneBtn.disabled = busy;
+          genOneBtn.textContent = slide.dataUrl
+            ? t(`🔄 重绘第 ${numLabel} 页配图`, `🔄 Regen P${numLabel}`)
+            : t(`🎨 生成第 ${numLabel} 页配图`, `🎨 Gen P${numLabel}`);
+          genOneBtn.onclick = () => {
+            const live = collectLiveSlides();
+            const cur = live[sIdx] || slide;
+            void triggerStep5PptSlide(sIdx, live.length, cur);
+          };
+
+          const upInput = document.createElement('input');
+          upInput.type = 'file';
+          upInput.accept = 'image/*';
+          upInput.style.display = 'none';
+          upInput.onchange = async () => {
+            const file = upInput.files?.[0];
+            upInput.value = '';
+            if (!file) return;
+            const rawUrl = await new Promise<string>((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result || ''));
+              r.onerror = () => reject(new Error(t('读取图片失败', 'Failed to read image')));
+              r.readAsDataURL(file);
+            });
+            const live = collectLiveSlides();
+            if (live[sIdx]) live[sIdx] = { ...live[sIdx], dataUrl: rawUrl };
+            await runStepAction(4, { action: 'update_ppt_slides', slides: live }, [6]);
+            showToast(t(`已上传第 ${numLabel} 页 PPT 配图`, `Uploaded visual for slide ${numLabel}`), 'ok');
+          };
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'ghost';
+          upBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
+          upBtn.disabled = busy;
+          upBtn.textContent = t('📷 上传配图', '📷 Upload');
+          upBtn.onclick = () => upInput.click();
+
+          btnRow.append(genOneBtn, upBtn, upInput);
+          card.append(btnRow);
+          slidesGrid.append(card);
+        });
+        box.append(slidesGrid);
+      }
     } else {
       // ② Style picker
       const secSt = document.createElement('div');
@@ -7160,9 +7600,114 @@ async function triggerStep5StoryboardGenerateAll(
       5000
     );
   } finally {
+    pptGenStatus = '';
+    pptGenProgress = { current: 0, total: 0 };
+    pptCancelRequested = false;
     storyboardGenStatus = '';
     storyboardGenProgress = { current: 0, total: 0 };
     storyboardCancelRequested = false;
+    busy = false;
+    renderTopbar();
+    render();
+  }
+}
+
+async function triggerStep5PptSlide(
+  slideIndex: number,
+  totalSlides: number,
+  slide: { title: string; bullets?: string[]; speakerNotes?: string; layout?: string; imagePrompt?: string }
+) {
+  if (!workshop || busy) return;
+  const st = workshop.steps[4];
+  const style = st.pptStyle || 'modern-deck';
+  busy = true;
+  pptGenStatus = t(`🎨 正在生成第 ${slideIndex + 1}/${totalSlides} 页 PPT 配图…`, `🎨 Generating slide ${slideIndex + 1}/${totalSlides} visual…`);
+  renderTopbar();
+  render();
+  try {
+    const res = await apiWithJobPoll<{ workshop: Workshop }>(
+      `/api/workshops/${workshop.id}/steps/4/generate-ppt-slide`,
+      {
+        slideIndex,
+        totalSlides,
+        slideTitle: slide.title,
+        bullets: slide.bullets || [],
+        speakerNotes: slide.speakerNotes || '',
+        layout: slide.layout || 'solution',
+        imagePrompt: slide.imagePrompt || '',
+        style,
+        imagePort,
+        sdParams: buildSdParamsPayload(),
+        engine: currentEnginePayload(),
+      }
+    );
+    workshop = res.workshop;
+    await refreshImageEngine();
+    await syncMaterializedArtifacts(4, [6]);
+    showToast(t(`已生成第 ${slideIndex + 1} 页 PPT 配图并同步右侧展示板！`, `Generated slide ${slideIndex + 1} visual!`), 'ok');
+  } catch (err) {
+    showToast((err as Error).message, 'error', 5000);
+  } finally {
+    pptGenStatus = '';
+    busy = false;
+    renderTopbar();
+    render();
+  }
+}
+
+async function triggerStep5PptGenerateAll(
+  slides: Array<{ index: number; title: string; bullets?: string[]; speakerNotes?: string; layout?: string; imagePrompt?: string }>
+) {
+  if (!workshop || busy) return;
+  const wsId = workshop.id;
+  const style = workshop.steps[4]?.pptStyle || 'modern-deck';
+  busy = true;
+  pptCancelRequested = false;
+  pptGenProgress = { current: 0, total: slides.length };
+  renderTopbar();
+  render();
+  let successCount = 0;
+  try {
+    for (let i = 0; i < slides.length; i++) {
+      if (pptCancelRequested) {
+        showToast(t(`已停止生成（已完成 ${successCount}/${slides.length} 页）`, `Stopped (${successCount}/${slides.length} done)`), 'warn');
+        break;
+      }
+      const s = slides[i];
+      pptGenProgress = { current: i + 1, total: slides.length };
+      pptGenStatus = t(`🖼️ 正在生成第 ${i + 1} / ${slides.length} 页 PPT 配图…`, `🖼️ Generating slide ${i + 1} / ${slides.length}…`);
+      render();
+      const res = await apiWithJobPoll<{ workshop: Workshop }>(
+        `/api/workshops/${wsId}/steps/4/generate-ppt-slide`,
+        {
+          slideIndex: i,
+          totalSlides: slides.length,
+          slideTitle: s.title,
+          bullets: s.bullets || [],
+          speakerNotes: s.speakerNotes || '',
+          layout: s.layout || 'solution',
+          imagePrompt: s.imagePrompt || '',
+          style,
+          imagePort,
+          sdParams: buildSdParamsPayload(),
+          engine: currentEnginePayload(),
+        }
+      );
+      workshop = res.workshop;
+      successCount++;
+      await syncMaterializedArtifacts(4, [6]);
+      render();
+    }
+    await refreshImageEngine();
+    if (!pptCancelRequested) {
+      showToast(t(`已逐页生成全部 ${successCount} 页 PPT 配图并同步至右侧展示板！`, `Generated all ${successCount} PPT slide visuals!`), 'ok');
+    }
+  } catch (err) {
+    showToast(t(`已完成 ${successCount}/${slides.length} 页，后续出错：${(err as Error).message}`, `Completed ${successCount}/${slides.length}; error: ${(err as Error).message}`), 'error', 5000);
+  } finally {
+    pptGenStatus = '';
+    pptGenProgress = { current: 0, total: 0 };
+    pptCancelRequested = false;
     busy = false;
     renderTopbar();
     render();
