@@ -254,7 +254,27 @@ export class FacilitatorVoiceController {
           return;
         }
       }
-      throw new Error('Qwen Q5_K 播报生成失败，请检查本地语音运行时');
+      // Graceful fallback to browser speechSynthesis if local TTS runtime is unavailable
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        await new Promise<void>((resolve) => {
+          try {
+            window.speechSynthesis.cancel();
+            const utter = new SpeechSynthesisUtterance(clean);
+            utter.lang = getSpeechLocale();
+            utter.rate = speed;
+            utter.onend = () => resolve();
+            utter.onerror = () => resolve();
+            window.speechSynthesis.speak(utter);
+          } catch {
+            resolve();
+          }
+        });
+        this.speaking = false;
+        this.syncNativeMute();
+        this.callbacks.onState(this.active ? 'listening' : 'idle');
+        return;
+      }
+      throw new Error('语音播报暂不可用');
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
       this.callbacks.onError(String(error));
@@ -339,6 +359,11 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('listening');
 
     try {
+      const AudioCtxCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const preCtx = AudioCtxCtor ? new AudioCtxCtor() : null;
+      if (preCtx && preCtx.state === 'suspended') {
+        void preCtx.resume().catch(() => {});
+      }
       const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
       const audioConstraints: MediaTrackConstraints = {
         channelCount: 1,
@@ -351,9 +376,12 @@ export class FacilitatorVoiceController {
         audio: audioConstraints,
         video: false,
       });
-      this.ctx = new AudioContext();
+      this.ctx = preCtx || new AudioContext();
       if (this.ctx.state === 'suspended') {
-        await this.ctx.resume().catch(() => {});
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 250)),
+        ]);
       }
       const source = this.ctx.createMediaStreamSource(this.stream);
       this.processor = this.ctx.createScriptProcessor(4096, 1, 1);

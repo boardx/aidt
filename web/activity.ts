@@ -628,6 +628,12 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
 
     // Primary engine: Built-in SenseVoice-Small INT8 + Software AGC + Continuous Zero-Drop VAD (macOS & Windows!)
     if (navigator.mediaDevices?.getUserMedia) {
+      // Create & resume AudioContext synchronously inside user-gesture stack so Safari/WKWebView never hangs!
+      const AudioCtxCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const preCtx = AudioCtxCtor ? new AudioCtxCtor() : null;
+      if (preCtx && preCtx.state === 'suspended') {
+        void preCtx.resume().catch(() => {});
+      }
       void (async () => {
         try {
           const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
@@ -644,11 +650,15 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           });
           if (finished) {
             stream.getTracks().forEach((tr) => tr.stop());
+            if (preCtx) void preCtx.close().catch(() => {});
             return;
           }
-          const ctx = new AudioContext();
+          const ctx = preCtx || new AudioContext();
           if (ctx.state === 'suspended') {
-            await ctx.resume().catch(() => {});
+            await Promise.race([
+              ctx.resume().catch(() => {}),
+              new Promise<void>((resolve) => setTimeout(resolve, 250)),
+            ]);
           }
           const source = ctx.createMediaStreamSource(stream);
           const processor = ctx.createScriptProcessor(4096, 1, 1);
@@ -1370,6 +1380,11 @@ export function openMicDiagnosticsModal(): void {
     }
 
     try {
+      const AudioCtxCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const preCtx = AudioCtxCtor ? new AudioCtxCtor() : null;
+      if (preCtx && preCtx.state === 'suspended') {
+        void preCtx.resume().catch(() => {});
+      }
       const audioConstraints: MediaTrackConstraints = {
         channelCount: 1,
         echoCancellation: true,
@@ -1383,8 +1398,13 @@ export function openMicDiagnosticsModal(): void {
 
       const track = stream.getAudioTracks()[0];
       const micLabel = track?.label || t('默认麦克风', 'Default Microphone');
-      const ctx = new AudioContext();
-      if (ctx.state === 'suspended') await ctx.resume();
+      const ctx = preCtx || new AudioContext();
+      if (ctx.state === 'suspended') {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 250)),
+        ]);
+      }
       activeCtx = ctx;
 
       const src = ctx.createMediaStreamSource(stream);
@@ -1492,5 +1512,206 @@ export function openMicDiagnosticsModal(): void {
       startBtn.disabled = false;
       startBtn.textContent = t('🎙 重新进行 3 秒诊断', '🎙 Run 3s Test Again');
     }
+  };
+}
+
+export interface LiveRecorderHandle {
+  stop: () => Promise<void>;
+}
+
+/**
+ * Standalone SenseVoice-Small INT8 live recorder for Step 02 per-participant interviews.
+ * Creates & resumes AudioContext synchronously inside click handler so Safari/WKWebView never hangs.
+ */
+export function startSenseVoiceLiveRecorder(callbacks: {
+  onText: (chunk: string) => void;
+  onStatus?: (msg: string) => void;
+  onError?: (msg: string) => void;
+}): LiveRecorderHandle {
+  let stopped = false;
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  const activePromises = new Set<Promise<void>>();
+  let flushFn: (() => void) | null = null;
+
+  const AudioCtxCtor = window.AudioContext || (window as any).webkitAudioContext;
+  const preCtx = AudioCtxCtor ? new AudioCtxCtor() : null;
+  if (preCtx && preCtx.state === 'suspended') {
+    void preCtx.resume().catch(() => {});
+  }
+
+  if (navigator.mediaDevices?.getUserMedia) {
+    void (async () => {
+      try {
+        const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
+        const audioConstraints: MediaTrackConstraints = {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
+        if (preferredMic) audioConstraints.deviceId = { ideal: preferredMic };
+        const s = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
+        if (stopped) {
+          s.getTracks().forEach((tr) => tr.stop());
+          if (preCtx) void preCtx.close().catch(() => {});
+          return;
+        }
+        stream = s;
+        ctx = preCtx || new AudioContext();
+        if (ctx.state === 'suspended') {
+          await Promise.race([
+            ctx.resume().catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, 250)),
+          ]);
+        }
+        const source = ctx.createMediaStreamSource(s);
+        processor = ctx.createScriptProcessor(4096, 1, 1);
+        const mute = ctx.createGain();
+        mute.gain.value = 0;
+
+        const sampleRate = ctx.sampleRate;
+        const preRollMax = Math.max(2, Math.ceil((0.3 * sampleRate) / 4096));
+        const silenceLimit = Math.max(2, Math.ceil((0.55 * sampleRate) / 4096));
+        const maxSpeechFrames = Math.max(8, Math.ceil((3.2 * sampleRate) / 4096));
+        const overlapFrames = Math.max(1, Math.ceil((0.25 * sampleRate) / 4096));
+
+        let preRoll: Float32Array[] = [];
+        let chunks: Float32Array[] = [];
+        let heardSpeech = false;
+        let silenceFrames = 0;
+        let speechFrames = 0;
+        let noiseFloor = 0.004;
+        let nextSeq = 0;
+        let commitSeq = 0;
+        const pendingResults = new Map<number, string>();
+
+        const flushOrdered = () => {
+          while (pendingResults.has(commitSeq)) {
+            const txt = pendingResults.get(commitSeq) || '';
+            pendingResults.delete(commitSeq);
+            commitSeq += 1;
+            if (txt) callbacks.onText(txt);
+          }
+        };
+
+        const enqueue = (merged: Float32Array) => {
+          if (merged.length < sampleRate * 0.45) return;
+          let sumSq = 0;
+          for (let i = 0; i < merged.length; i++) sumSq += merged[i] * merged[i];
+          const chunkRms = Math.sqrt(sumSq / merged.length);
+          if (chunkRms < Math.max(0.008, noiseFloor * 1.9)) return;
+
+          const seq = nextSeq++;
+          const wavBytes = encodeMono16kWavBytes(merged, sampleRate);
+          let bin = '';
+          for (let i = 0; i < wavBytes.length; i += 0x8000) {
+            bin += String.fromCharCode(...wavBytes.subarray(i, i + 0x8000));
+          }
+          const audioBase64 = btoa(bin);
+          const lang = isEn() ? 'en' : 'zh';
+          callbacks.onStatus?.(t('离线转写中…', 'Transcribing…'));
+          const p = (async () => {
+            try {
+              const res = await fetch('/api/voice/stt', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ audioBase64, lang }),
+              });
+              if (!res.ok) {
+                pendingResults.set(seq, '');
+                return;
+              }
+              const data = (await res.json()) as { text?: string };
+              const txt = String(data?.text || '').trim();
+              const cleaned = /^[a-zA-Z]?[.,!?。，！？\s]*$/.test(txt) ? '' : txt;
+              pendingResults.set(seq, cleaned);
+            } catch {
+              pendingResults.set(seq, '');
+            } finally {
+              flushOrdered();
+              if (!stopped) callbacks.onStatus?.(t('离线录音中', 'Recording'));
+            }
+          })();
+          activePromises.add(p);
+          void p.finally(() => activePromises.delete(p));
+        };
+
+        const flushChunks = (keepOverlap: boolean) => {
+          if (!chunks.length) return;
+          const totalLen = chunks.reduce((a, b) => a + b.length, 0);
+          const merged = new Float32Array(totalLen);
+          let off = 0;
+          for (const c of chunks) {
+            merged.set(c, off);
+            off += c.length;
+          }
+          const tail = keepOverlap ? chunks.slice(-overlapFrames) : [];
+          chunks = keepOverlap ? [...tail] : [];
+          preRoll = [];
+          heardSpeech = keepOverlap && tail.length > 0;
+          silenceFrames = 0;
+          speechFrames = keepOverlap ? tail.length : 0;
+          enqueue(merged);
+        };
+        flushFn = () => {
+          if (chunks.length && heardSpeech) flushChunks(false);
+        };
+
+        processor.onaudioprocess = (ev) => {
+          if (stopped) return;
+          const block = ev.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
+          const rms = Math.sqrt(sum / block.length);
+          const vadThreshold = Math.max(0.0085, noiseFloor * 2.3);
+          if (rms > vadThreshold) {
+            if (!heardSpeech && preRoll.length) {
+              chunks.push(...preRoll);
+              preRoll = [];
+            }
+            heardSpeech = true;
+            silenceFrames = 0;
+            speechFrames += 1;
+            chunks.push(new Float32Array(block));
+            if (speechFrames >= maxSpeechFrames) flushChunks(true);
+          } else if (heardSpeech) {
+            chunks.push(new Float32Array(block));
+            silenceFrames += 1;
+            if (silenceFrames >= silenceLimit) flushChunks(false);
+          } else {
+            noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.02) * 0.04;
+            preRoll.push(new Float32Array(block));
+            if (preRoll.length > preRollMax) preRoll.shift();
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(mute);
+        mute.connect(ctx.destination);
+        callbacks.onStatus?.(t('离线录音中', 'Recording'));
+      } catch (err) {
+        if (!stopped) {
+          callbacks.onError?.((err as Error)?.message || t('无法打开麦克风，请点击右上角测麦克风', 'Cannot open microphone'));
+        }
+      }
+    })();
+  } else {
+    callbacks.onError?.(t('当前环境不支持麦克风录音，可直接上传录音文件或输入访谈文本', 'Microphone unavailable; upload audio or type transcript'));
+  }
+
+  return {
+    stop: async () => {
+      if (stopped) return;
+      stopped = true;
+      flushFn?.();
+      try { processor?.disconnect(); } catch {}
+      try { stream?.getTracks().forEach((tr) => tr.stop()); } catch {}
+      try { await ctx?.close(); } catch {}
+      if (activePromises.size > 0) {
+        await Promise.allSettled(Array.from(activePromises));
+      }
+    },
   };
 }

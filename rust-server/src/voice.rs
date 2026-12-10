@@ -179,8 +179,118 @@ pub async fn transcribe_local_audio_with_lang(
         return Ok(String::new());
     }
 
-    let tmp_wav = std::env::temp_dir().join(format!("aidt-stt-{}.wav", Uuid::new_v4().simple()));
-    fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+    let tmp_id = Uuid::new_v4().simple().to_string();
+    let is_wav = wav_bytes.len() >= 12 && &wav_bytes[0..4] == b"RIFF" && &wav_bytes[8..12] == b"WAVE";
+    let is_16k_mono_pcm = is_wav
+        && wav_bytes.len() >= 36
+        && u16::from_le_bytes([wav_bytes[20], wav_bytes[21]]) == 1
+        && u16::from_le_bytes([wav_bytes[22], wav_bytes[23]]) == 1
+        && u32::from_le_bytes([wav_bytes[24], wav_bytes[25], wav_bytes[26], wav_bytes[27]]) == 16000;
+
+    let raw_ext = if is_wav {
+        "wav"
+    } else if wav_bytes.len() >= 12 && &wav_bytes[4..8] == b"ftyp" {
+        "m4a"
+    } else if wav_bytes.len() >= 3 && (&wav_bytes[0..3] == b"ID3" || (wav_bytes[0] == 0xFF && (wav_bytes[1] & 0xE0) == 0xE0)) {
+        "mp3"
+    } else if wav_bytes.len() >= 4 && &wav_bytes[0..4] == b"OggS" {
+        "ogg"
+    } else if wav_bytes.len() >= 4 && &wav_bytes[0..4] == b"fLaC" {
+        "flac"
+    } else if wav_bytes.len() >= 4 && &wav_bytes[0..4] == b"\x1A\x45\xDF\xA3" {
+        "webm"
+    } else {
+        "m4a"
+    };
+    let tmp_raw = std::env::temp_dir().join(format!("aidt-stt-raw-{tmp_id}.{raw_ext}"));
+    let tmp_wav = std::env::temp_dir().join(format!("aidt-stt-{tmp_id}.wav"));
+    if is_16k_mono_pcm {
+        fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+    } else {
+        fs::write(&tmp_raw, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+        let mut converted = false;
+        #[cfg(target_os = "macos")]
+        {
+            if Path::new("/usr/bin/afconvert").is_file() {
+                if let Ok(st) = Command::new("/usr/bin/afconvert")
+                    .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
+                    .arg(&tmp_raw)
+                    .arg(&tmp_wav)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    if st.success() && tmp_wav.is_file() {
+                        converted = true;
+                    }
+                }
+            }
+        }
+        if !converted {
+            if let Ok(st) = Command::new("ffmpeg")
+                .args(["-y", "-i"])
+                .arg(&tmp_raw)
+                .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+                .arg(&tmp_wav)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                if st.success() && tmp_wav.is_file() {
+                    converted = true;
+                }
+            }
+        }
+        if converted {
+            // sherpa-onnx strictly requires a 16-byte PCM fmt chunk; macOS afconvert emits 40-byte WAVE_FORMAT_EXTENSIBLE.
+            // Extract the `data` chunk payload and re-wrap with a standard 44-byte 16kHz mono PCM16 header.
+            if let Ok(raw_wav) = fs::read(&tmp_wav) {
+                if raw_wav.len() > 44 && &raw_wav[0..4] == b"RIFF" {
+                    let mut pos = 12usize;
+                    while pos + 8 <= raw_wav.len() {
+                        let chunk_id = &raw_wav[pos..pos + 4];
+                        let chunk_sz = u32::from_le_bytes([
+                            raw_wav[pos + 4],
+                            raw_wav[pos + 5],
+                            raw_wav[pos + 6],
+                            raw_wav[pos + 7],
+                        ]) as usize;
+                        if chunk_id == b"data" && pos + 8 + chunk_sz <= raw_wav.len() {
+                            let pcm = &raw_wav[pos + 8..pos + 8 + chunk_sz];
+                            let mut std_wav = Vec::with_capacity(44 + pcm.len());
+                            std_wav.extend_from_slice(b"RIFF");
+                            std_wav.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+                            std_wav.extend_from_slice(b"WAVE");
+                            std_wav.extend_from_slice(b"fmt ");
+                            std_wav.extend_from_slice(&16u32.to_le_bytes());
+                            std_wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+                            std_wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+                            std_wav.extend_from_slice(&16000u32.to_le_bytes());
+                            std_wav.extend_from_slice(&32000u32.to_le_bytes());
+                            std_wav.extend_from_slice(&2u16.to_le_bytes());
+                            std_wav.extend_from_slice(&16u16.to_le_bytes());
+                            std_wav.extend_from_slice(b"data");
+                            std_wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+                            std_wav.extend_from_slice(pcm);
+                            let _ = fs::write(&tmp_wav, &std_wav);
+                            break;
+                        }
+                        pos += 8 + chunk_sz + (chunk_sz % 2);
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_raw);
+        if !converted {
+            if is_wav {
+                fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+            } else {
+                return Err("当前音频格式无法直接解码，请上传 WAV / M4A / MP3 文件。".to_string());
+            }
+        }
+    }
 
     let wav_for_task = tmp_wav.clone();
     let sv_lang = match lang.trim().to_lowercase().as_str() {
@@ -486,17 +596,108 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
     let key = format!("{speaker}|{clean}");
     let cache = TTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) { return Ok(hit); }
-    let (dir, bin) = find_qwen_runtime(root_dir).ok_or("缺少 Qwen Q5_K 播报运行时")?;
-    let wav = std::env::temp_dir().join(format!("aidt-{}.wav", Uuid::new_v4()));
     let language = if is_predominantly_english(&clean) { "en" } else { "zh" };
-    let result = Command::new(bin).arg("tts").arg(dir.join("model.gguf"))
-        .args(["--voice", speaker, "--language", language, "--seed", "42", "-o"]).arg(&wav)
-        .args(["--", &clean]).status().map_err(|e| e.to_string()).and_then(|status| {
-            if !status.success() { return Err("Qwen 播报生成失败".into()); }
-            fs::read(&wav).map_err(|e| e.to_string())
-        });
-    let _ = fs::remove_file(wav);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(result?);
+    let wav = std::env::temp_dir().join(format!("aidt-{}.wav", Uuid::new_v4()));
+
+    let bytes_result: Result<Vec<u8>, String> = if let Some((dir, bin)) = find_qwen_runtime(root_dir) {
+        let qwen_speaker = match speaker.to_lowercase().as_str() {
+            "uncle_fu" => "Uncle_Fu",
+            "eric" => "Eric",
+            "dylan" => "Dylan",
+            "vivian" => "Vivian",
+            "serena" => "Serena",
+            "ryan" => "Ryan",
+            "aiden" => "Aiden",
+            "ono_anna" => "Ono_Anna",
+            "sohee" => "Sohee",
+            _ => "Uncle_Fu",
+        };
+        Command::new(bin)
+            .arg("tts")
+            .arg(dir.join("model.gguf"))
+            .args(["--voice", qwen_speaker, "--language", language, "--seed", "42", "-o"])
+            .arg(&wav)
+            .args(["--", &clean])
+            .status()
+            .map_err(|e| e.to_string())
+            .and_then(|status| {
+                if !status.success() {
+                    return Err("Qwen 播报生成失败".into());
+                }
+                fs::read(&wav).map_err(|e| e.to_string())
+            })
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            if Path::new("/usr/bin/say").is_file() {
+                let aiff = std::env::temp_dir().join(format!("aidt-{}.aiff", Uuid::new_v4()));
+                let mac_voice = if language == "en" {
+                    match speaker.to_lowercase().as_str() {
+                        "ryan" | "aiden" | "uncle_fu" | "dylan" | "eric" => "Daniel",
+                        _ => "Samantha",
+                    }
+                } else {
+                    match speaker.to_lowercase().as_str() {
+                        "vivian" | "serena" | "ono_anna" | "sohee" => "Tingting",
+                        _ => "Eddy (Chinese (China mainland))",
+                    }
+                };
+                let say_ok = Command::new("/usr/bin/say")
+                    .args(["-v", mac_voice, "-o"])
+                    .arg(&aiff)
+                    .arg(&clean)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                let say_final = if say_ok && aiff.is_file() {
+                    true
+                } else {
+                    Command::new("/usr/bin/say")
+                        .args(["-o"])
+                        .arg(&aiff)
+                        .arg(&clean)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .map(|s| s.success() && aiff.is_file())
+                        .unwrap_or(false)
+                };
+                let res = if say_final {
+                    let conv_ok = Command::new("/usr/bin/afconvert")
+                        .args(["-f", "WAVE", "-d", "LEI16@22050", "-c", "1"])
+                        .arg(&aiff)
+                        .arg(&wav)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .map(|s| s.success() && wav.is_file())
+                        .unwrap_or(false);
+                    if conv_ok {
+                        fs::read(&wav).map_err(|e| e.to_string())
+                    } else {
+                        Err("本机音频转码失败".into())
+                    }
+                } else {
+                    Err("本机语音合成失败".into())
+                };
+                let _ = fs::remove_file(&aiff);
+                res
+            } else {
+                Err("缺少本地语音合成运行时".into())
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err("缺少 Qwen Q5_K 播报运行时".into())
+        }
+    };
+    let _ = fs::remove_file(&wav);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes_result?);
     if let Ok(mut g) = cache.lock() {
         if g.len() >= 64 { g.clear(); }
         g.insert(key, encoded.clone());

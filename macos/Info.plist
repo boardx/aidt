@@ -4,12 +4,12 @@
 <dict>
   <key>CFBundleIdentifier</key><string>cn.edu.cuc.aidt.workshop</string>
   <key>CFBundleName</key><string>AIDT</string>
-  <key>CFBundleDisplayName</key><string>AIDT 七步工作坊</string>
+  <key>CFBundleDisplayName</key><string>AIDT 设计思维工作坊</string>
   <key>CFBundleExecutable</key><string>AIDT</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.2.32</string>
-  <key>CFBundleVersion</key><string>24</string>
+  <key>CFBundleShortVersionString</key><string>2.2.33</string>
+  <key>CFBundleVersion</key><string>25</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>AIDT 现场语音引导师需要使用麦克风聆听小组讨论并进行实时语音引导。</string>

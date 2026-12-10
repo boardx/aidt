@@ -104,12 +104,16 @@ async fn api_voice_tts(
     Json(body): Json<Value>,
 ) -> Response {
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let speaker = if body["voice"] == "vivian" { "vivian" } else { "dylan" };
+    let raw_voice = body.get("voice").and_then(|v| v.as_str()).unwrap_or("uncle_fu").trim().to_lowercase();
+    let speaker = match raw_voice.as_str() {
+        "uncle_fu" | "eric" | "dylan" | "vivian" | "serena" | "ryan" | "aiden" | "ono_anna" | "sohee" => raw_voice,
+        _ => "uncle_fu".to_string(),
+    };
     if text.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少朗读文本");
     }
     let root = state.store.root_dir.clone();
-    match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, speaker)).await {
+    match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, &speaker)).await {
         Ok(Ok(b64)) => Json(json!({ "audioBase64": b64, "mimeType": "audio/wav" })).into_response(),
         Ok(Err(e)) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -2320,7 +2324,8 @@ fn has_any_complete_interview(ws: &Value) -> bool {
             arr.iter().any(|r| {
                 let q = r.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim();
                 let c = r.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
-                !q.is_empty() && !c.is_empty()
+                let b = r.get("behavior").and_then(|v| v.as_str()).unwrap_or("").trim();
+                !q.is_empty() && (!c.is_empty() || !b.is_empty())
             })
         })
         .unwrap_or(false)
@@ -2388,7 +2393,169 @@ async fn api_step_action(
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": format!("确认访谈提纲 V{ver}"),
-                    "reply": "右侧已生成访谈提纲（2-1）。现在可以开启现场访谈录音并提交，再点选受访者引言并补充情境描述。",
+                    "reply": "访谈提纲（2-1）已确认！现在可以点击「+ 新建访谈对象」，为每位受访者录音或上传访谈资料，并制作对应的用户发现卡。",
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("save_interview_transcript", 1) => {
+            let transcript = body.get("transcript").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let interviewee = body
+                .get("interviewee")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+            ws["steps"][1]["interviewTranscript"] = json!(transcript);
+            ws["steps"][1]["liveTranscript"] = json!(transcript);
+            sync_active_interview_from_step2(&mut ws, interviewee);
+        }
+        ("suggest_quote_hint", 1) => {
+            let transcript = body
+                .get("transcript")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    ws.pointer("/steps/1/interviewTranscript")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                });
+            if transcript.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "请先为当前受访者录音，或上传/粘贴访谈录音文本，再点魔法棒获取灵感提示。");
+            }
+            let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let interviewee = body
+                .get("interviewee")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("受访者").to_string());
+
+            let prompt = format!(
+                "你是设计思维共情教练。学生正在给受访者「{interviewee}」制作用户发现卡（主题：{topic}）。\n\
+                以下是访谈原始记录：\n\"\"\"\n{transcript}\n\"\"\"\n\n\
+                请帮学生挑出【最能反映用户真实情绪、卡点或深层需求的 1 句受访者原话】，并用启发式的语气向零基础学生解释【为什么这句话最重要】（60-100字，引导他思考背后的需求，不要直接替他写完整发现卡）。\n\
+                请严格返回 JSON：{{\"quote\":\"受访者原话\",\"reason\":\"为什么选这一句的启发式解释\"}}"
+            );
+            let mut suggested_quote = String::new();
+            let mut reason = String::new();
+            let mut ai_powered = false;
+            if let Ok(raw) = ollama::generate_text(
+                &model,
+                port,
+                "You are a Design Thinking empathy coach. Return valid JSON with keys `quote` and `reason` in Chinese.",
+                &prompt,
+                None,
+                0.35,
+                320,
+            )
+            .await
+            {
+                let parsed_opt: Option<Value> = serde_json::from_str::<Value>(raw.trim()).ok().or_else(|| {
+                    let s = raw.find('{')?;
+                    let e = raw.rfind('}')?;
+                    if e > s { serde_json::from_str::<Value>(&raw[s..=e]).ok() } else { None }
+                });
+                if let Some(parsed) = parsed_opt {
+                    suggested_quote = parsed
+                        .get("quote")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches(|c| matches!(c, '「' | '」' | '"' | '\'' | '“' | '”'))
+                        .to_string();
+                    reason = parsed
+                        .get("reason")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !suggested_quote.is_empty() {
+                        ai_powered = true;
+                    }
+                }
+            }
+            if suggested_quote.is_empty() {
+                let first_sent = transcript
+                    .split(|c| matches!(c, '。' | '！' | '？' | '\n' | '!' | '?'))
+                    .map(|s| s.trim())
+                    .find(|s| s.chars().count() >= 6)
+                    .unwrap_or(transcript.trim());
+                suggested_quote = first_sent.chars().take(80).collect();
+            }
+            if reason.is_empty() {
+                reason = "这句话直接暴露了用户在真实情境里的具体困扰或情绪波动——你可以顺着这句话追问：他当时为什么会这样说？背后真正想完成什么事？".to_string();
+            }
+            return Json(json!({
+                "ok": true,
+                "quote": suggested_quote,
+                "reason": reason,
+                "aiPowered": ai_powered
+            }))
+            .into_response();
+        }
+        ("save_discovery_card", 1) => {
+            let quote = body.get("quote").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let observation = body.get("observation").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let interviewee = body
+                .get("interviewee")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let transcript = body
+                .get("transcript")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string());
+            let photo_opt = body
+                .get("photoDataUrl")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string());
+
+            if quote.is_empty() && observation.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "请至少填写「用户引言」和「学生的观察」后再保存发现卡。");
+            }
+            if !quote.is_empty() {
+                ws["steps"][1]["fields"]["一句原话"] = json!(quote);
+            }
+            if !observation.is_empty() {
+                ws["steps"][1]["fields"]["观察到的行为"] = json!(observation);
+                // Keep `当时情境` populated cleanly so existing templates/exports stay rich
+                ws["steps"][1]["fields"]["当时情境"] = json!(observation);
+            }
+            if let Some(tr) = transcript {
+                if !tr.is_empty() {
+                    ws["steps"][1]["interviewTranscript"] = json!(tr);
+                }
+            }
+            if let Some(ph) = photo_opt {
+                if !ph.is_empty() {
+                    ws["steps"][1]["discoveryPhoto"] = json!(ph);
+                }
+            }
+            sync_active_interview_from_step2(&mut ws, interviewee.as_deref());
+            let any_complete = has_any_complete_interview(&ws);
+            ws["steps"][1]["canConfirm"] = json!(any_complete);
+            let done_count = ws["steps"][1]
+                .get("interviews")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|r| {
+                            !r.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
+                                && (!r.get("behavior").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
+                                    || !r.get("context").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty())
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            let who_lbl = interviewee.unwrap_or_else(|| "当前受访者".to_string());
+            if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("保存用户发现卡（{who_lbl}）"),
+                    "reply": format!("已保存「{who_lbl}」的用户发现卡并同步到右侧！目前共完成 {done_count} 张用户发现卡，你可以继续「+ 新建访谈对象」，或直接确认全部发现卡进入第 03 步。"),
                     "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));

@@ -11,6 +11,8 @@ import {
   detectTimerRequestFromText,
   openActivityTimerModal,
   openMicDiagnosticsModal,
+  startSenseVoiceLiveRecorder,
+  type LiveRecorderHandle,
 } from './activity';
 import {
   ACTIVITY_SPEC_EN,
@@ -88,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.32';
+let appVersion = '2.2.33';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -714,7 +716,7 @@ const modelActionBusy: Record<string, boolean> = {};
 let crazySeconds = 480;
 let crazyTimerId: number | null = null;
 
-// Step 02 post-interview live recording state
+// Step 02 post-interview live recording & magic-wand hint state
 let step2SubStage: 'interview' | 'card' | null = null;
 let interviewRecording = false;
 let interviewRecSeconds = 0;
@@ -724,6 +726,10 @@ let interviewPrevNativeHandler: any = null;
 let interviewRecognition: any = null;
 let interviewBaseTranscript = '';
 let interviewTranscriptDraft: string | null = null;
+let step2LiveRecorder: LiveRecorderHandle | null = null;
+const step2QuoteHintById = new Map<string, { quote: string; reason: string; aiPowered: boolean }>();
+let step2MagicBusy = false;
+let step2AudioUploadBusy = false;
 
 function formatDuration(totalSeconds: number): string {
   const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -733,6 +739,11 @@ function formatDuration(totalSeconds: number): string {
 
 function stopInterviewRecording(updateUi = false) {
   interviewRecording = false;
+  if (step2LiveRecorder) {
+    const h = step2LiveRecorder;
+    step2LiveRecorder = null;
+    void h.stop();
+  }
   if (interviewRecTimerId !== null) {
     clearInterval(interviewRecTimerId);
     interviewRecTimerId = null;
@@ -910,7 +921,12 @@ function isUnlocked(n: number): boolean {
 
 function stageCanConfirm(idx: number, st: StepState): boolean {
   if (st.confirmed) return true;
-  if (idx === 1) return Boolean(st.ready && st.fields['一句原话'] && st.fields['当时情境']);
+  if (idx === 1) {
+    const anyDone = Boolean(
+      st.interviews?.some((r) => Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim())))
+    );
+    return Boolean(st.ready && (anyDone || (st.fields['一句原话'] && (st.fields['当时情境'] || st.fields['观察到的行为']))));
+  }
   if (idx === 2) {
     return Boolean(st.personaChosen && st.hmwChoice && STEP_META[2].required.every((k) => st.fields[k]));
   }
@@ -1054,15 +1070,8 @@ function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
   const v = narratorVoice();
-  if (v === 'dylan' || v === 'vivian') {
-    void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.wav`, facilitatorSpeechSpeed);
-  } else {
-    const intro =
-      stepNum === 7
-        ? t('欢迎来到最后一步，成果复盘与项目报告！请小组回顾白板上的全部成果，生成并导出完整的项目总结报告。', 'Welcome to the final step: Project Summary Report!')
-        : STEP_META[stepNum - 1]?.spokenIntro || '';
-    if (intro) void voiceController.speakText(intro);
-  }
+  const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
+  void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.${ext}`, facilitatorSpeechSpeed);
 }
 
 async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
@@ -3137,12 +3146,32 @@ function renderStage() {
               <strong>AIDT · ${escapeHtml(stepTitle)}</strong>
               <span class="ai-badge">${engineStatus.ok ? t('本地模型在线', 'Local AI Online') : t('离线模板模式', 'Offline Template Mode')}</span>
             </div>
-            <p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => tArtifactTitle(CARD_TITLES[i])).join(isEn() ? ', ' : '、')}</p>
+            ${
+              idx === 1
+                ? !st.ready
+                  ? `<p>${t(
+                      '欢迎来到共情用户！这一步我们拆成两件简单的事，先只做<strong>第 1 件事：一起拟定一份访谈提纲</strong>。',
+                      'Welcome to Empathize! Let’s take it one step at a time — first, <strong>draft your Interview Guide</strong>.'
+                    )}</p>
+                    <small style="color:var(--muted)">${t(
+                      '请在下方向我介绍你们打算采访哪类用户、最想了解什么问题（或直接点上方开启 5 分钟小组讨论），我来帮你们生成访谈提纲。',
+                      'Tell me below who you plan to interview and what you want to learn (or start the 5-min brainstorm above) to generate your guide.'
+                    )}</small>`
+                  : `<p>${t(
+                      '访谈提纲（2-1）已就绪！现在请进入<strong>第 2 件事：采访真实用户并制作用户发现卡</strong>。',
+                      'Your Interview Guide (2-1) is ready! Now <strong>interview real users and create 1 Discovery Card per participant</strong>.'
+                    )}</p>
+                    <small style="color:var(--muted)">${t(
+                      '点击下方「+ 新建访谈对象」，为每位受访者录音、上传录音文件或上传文本，再填好他的用户发现卡（右侧会实时展示全部发现卡）。',
+                      'Click "+ Add Participant" below to record or upload audio/text for each interviewee, then fill in their Discovery Card.'
+                    )}</small>`
+                : `<p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => tArtifactTitle(CARD_TITLES[i])).join(isEn() ? ', ' : '、')}</p>
             <p>${escapeHtml(stepPrompt)}</p>
             ${
               idx === 3
                 ? `<small style="color:var(--muted)">${t('按下方 ① → ② → (③) → ④ 顺序推进，每轮结束自动在右侧沉淀核心点子总结报告。', 'Follow ① → ② → (③) → ④ below; each round’s core ideas summary is saved automatically on the right.')}</small>`
                 : `<small style="color:var(--muted)">${t('每轮只提示当前需要的一项。当前输入：', 'One item at a time. Current focus: ')}<strong>${escapeHtml(nextField)}</strong>${t('。也可发送「确认生成产物」检查材料完整性。', '. You can also send "confirm artifacts" to check completeness.')}</small>`
+            }`
             }
           </div>
           ${
@@ -3959,224 +3988,239 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     container.append(tip);
   }
 
-  // Step 02: Strict 3-Stage Flow — ① 制定访谈问题 → ② 执行录音访谈 → ③ 制作人物发现卡
+  // Step 02: Progressive Guided Flow for Beginners
+  // Phase 1 (!st.ready): ONLY guide the user to create & confirm Interview Guide (2-1). Hide later stages completely.
+  // Phase 2 (st.ready): Multi-Participant Interview Workspace — create multiple interviewees, record/upload audio/text,
+  //                     build 1 Discovery Card per interviewee (Quote + 🪄 Magic Wand Hint, Student Observation, Photo),
+  //                     display ALL Discovery Cards on the right, and confirm directly into Step 03!
   if (idx === 1) {
-    const hasQuotesOrCard = Boolean(
-      (st.interviewQuotes && st.interviewQuotes.length > 0) ||
-        st.fields['一句原话'] ||
-        st.fields['当时情境']
-    );
-    const activeSubStage: 'guide' | 'interview' | 'card' = !st.ready
-      ? 'guide'
-      : step2SubStage === 'interview'
-        ? 'interview'
-        : step2SubStage === 'card'
-          ? 'card'
-          : hasQuotesOrCard
-            ? 'card'
-            : 'interview';
-
-    const stepper = document.createElement('div');
-    stepper.className = 'step2-stepper';
-    stepper.innerHTML = `
-      <span class="step2-stage-pill ${activeSubStage === 'guide' ? 'is-active' : 'is-done'}">
-        ${st.ready ? '✓' : '1'} ${t('制定访谈问题（2-1）', 'Interview Guide (2-1)')}
-      </span>
-      <span class="step2-stage-arrow">→</span>
-      <button type="button" class="step2-stage-pill ${activeSubStage === 'interview' ? 'is-active' : hasQuotesOrCard ? 'is-done' : ''}" id="btn-s2-tab-interview" ${!st.ready ? 'disabled' : ''}>
-        ${hasQuotesOrCard && activeSubStage !== 'interview' ? '✓' : '2'} ${t('执行录音访谈', 'Record Interview')}
-      </button>
-      <span class="step2-stage-arrow">→</span>
-      <button type="button" class="step2-stage-pill ${activeSubStage === 'card' ? 'is-active' : st.confirmed ? 'is-done' : ''}" id="btn-s2-tab-card" ${!st.ready ? 'disabled' : ''}>
-        ${st.confirmed ? '✓' : '3'} ${t('制作人物发现卡（2-2）', 'Discovery Card (2-2)')}
-      </button>
-    `;
-    stepper.querySelector('#btn-s2-tab-interview')?.addEventListener('click', () => {
-      step2SubStage = 'interview';
-      render();
-    });
-    stepper.querySelector('#btn-s2-tab-card')?.addEventListener('click', () => {
-      step2SubStage = 'card';
-      render();
-    });
-    container.append(stepper);
-
-    if (activeSubStage === 'guide' && st.guideDraft) {
-      const box = document.createElement('div');
-      box.className = 'card-box';
-      box.innerHTML = `
-        <strong>${t(`阶段 1/3 · 访谈提纲草稿（V${st.guideVersion || 1}）`, `Stage 1/3 · Interview Guide Draft (V${st.guideVersion || 1})`)}</strong>
-        <p style="margin:4px 0 8px;font-size:12.5px;color:var(--muted)">${t('先确认你们要问受访者的问题；确认访谈提纲后，即可进入「阶段 2：执行录音访谈」。', 'Confirm your interview questions first, then proceed to Stage 2: Record Interview.')}</p>
-        <p style="white-space:pre-line"><strong>${t('主要问题', 'Core Questions')}</strong>\n${escapeHtml(numberQuestions(st.guideDraft['主要问题']))}</p>
-        <p style="white-space:pre-line"><strong>${t('扩展问题', 'Follow-up Questions')}</strong>\n${escapeHtml(numberQuestions(st.guideDraft['扩展问题']))}</p>
-      `;
-      const btn = document.createElement('button');
-      btn.dataset.confirmGuide = '1';
-      btn.className = 'primary';
-      btn.textContent = t('✓ 确认访谈提纲（输出 2-1）并进入录音访谈 →', '✓ Confirm Guide (Card 2-1) & Start Interview →');
-      btn.disabled = busy;
-      btn.onclick = async () => {
-        step2SubStage = 'interview';
-        await runStepAction(1, { action: 'confirm_guide' }, [1]);
-      };
-      box.append(btn);
-      box.append(
-        createOptionIterationPanel({
-          draftKey: `step1-guide-${workshop?.id || ''}`,
-          title: t('💡 补充新想法并迭代访谈问题', '💡 Add New Ideas & Iterate Interview Questions'),
-          placeholder: t('输入或语音补充想追问的方向、受访者背景或调整要求…', 'Type or speak new angles or adjustments for the interview guide…'),
-          buttonLabel: t('🔄 根据新想法迭代访谈提纲', '🔄 Iterate Interview Guide'),
-          disabled: busy,
-          onSubmit: (feedback) => runStepAction(1, { action: 'regenerate_interview_guide', feedback }, [1]),
-        })
-      );
-      container.append(box);
-    } else if (activeSubStage === 'guide') {
-      const tip = document.createElement('div');
-      tip.className = 'card-box';
-      tip.innerHTML = `
-        <strong>${t('阶段 1/3 · 先定访谈对象与访谈问题', 'Stage 1/3 · Define Interviewee & Questions')}</strong>
-        <p>${t('请先通过下方对话（或点击顶部「⏱ 5 分钟小组讨论 · 制定访谈问题」）与小组成员讨论并明确<strong>访谈对象</strong>和<strong>想了解什么</strong>，也可发送「学生拟题：……」补充你们最想问的问题。确认访谈提纲（2-1）后，再开始执行录音访谈。', 'Discuss and share your <strong>Interviewee</strong> and <strong>Interview Goal</strong> below (or start the 5-min team brainstorm above). Once you confirm the Interview Guide (2-1), you can start recording your interview.')}</p>
-      `;
-      container.append(tip);
-    }
-    const renderMultiInterviewBar = () => {
-      const list = st.interviews && st.interviews.length > 0
-        ? st.interviews
-        : [
-            {
-              id: st.activeInterviewId || 'int-1',
-              index: 1,
-              interviewee: st.fields['访谈对象'] || t('受访者 1', 'Participant 1'),
-              transcript: st.interviewTranscript || '',
-              quoteOptions: st.interviewQuotes || [],
-              selectedQuote: st.fields['一句原话'] || '',
-              context: st.fields['当时情境'] || '',
-              behavior: st.fields['观察到的行为'] || '',
-              photoDataUrl: st.discoveryPhoto || '',
-            },
-          ];
+    if (!st.ready) {
+      if (st.guideDraft) {
+        const box = document.createElement('div');
+        box.className = 'card-box';
+        box.innerHTML = `
+          <strong>${t(`第 1 步 · 核对并确认访谈提纲（V${st.guideVersion || 1}）`, `Step 1 · Review & Confirm Interview Guide (V${st.guideVersion || 1})`)}</strong>
+          <p style="margin:4px 0 8px;font-size:12.5px;color:var(--muted)">${t('看看这些问题是否适合拿去问真实用户；满意后点下方按钮确认，再开始创建访谈对象。', 'Review these questions first. Once confirmed, you can start creating participants and recording interviews.')}</p>
+          <p style="white-space:pre-line"><strong>${t('主要问题', 'Core Questions')}</strong>\n${escapeHtml(numberQuestions(st.guideDraft['主要问题']))}</p>
+          <p style="white-space:pre-line"><strong>${t('扩展问题', 'Follow-up Questions')}</strong>\n${escapeHtml(numberQuestions(st.guideDraft['扩展问题']))}</p>
+        `;
+        const btn = document.createElement('button');
+        btn.dataset.confirmGuide = '1';
+        btn.className = 'primary';
+        btn.textContent = t('✓ 确认访谈提纲（2-1），开始采访用户 →', '✓ Confirm Interview Guide (2-1) & Start Interviews →');
+        btn.disabled = busy;
+        btn.onclick = async () => {
+          step2SubStage = 'interview';
+          await runStepAction(1, { action: 'confirm_guide' }, [1]);
+        };
+        box.append(btn);
+        box.append(
+          createOptionIterationPanel({
+            draftKey: `step1-guide-${workshop?.id || ''}`,
+            title: t('💡 想调整问题？补充想法重新迭代', '💡 Want to adjust? Add feedback to refine'),
+            placeholder: t('输入或语音补充想追问的方向、受访者背景或调整要求…', 'Type or speak adjustments for the interview guide…'),
+            buttonLabel: t('🔄 根据新想法迭代访谈提纲', '🔄 Refine Interview Guide'),
+            disabled: busy,
+            onSubmit: (feedback) => runStepAction(1, { action: 'regenerate_interview_guide', feedback }, [1]),
+          })
+        );
+        container.append(box);
+      } else {
+        const tip = document.createElement('div');
+        tip.className = 'card-box';
+        tip.innerHTML = `
+          <strong>${t('第 1 步 · 先一起定一份访谈提纲', 'Step 1 · Draft Your Interview Guide First')}</strong>
+          <p style="margin:6px 0 0">${t('不用担心没有访谈经验！请在下方输入框告诉我<strong>你们打算采访哪类用户</strong>、<strong>最想了解什么</strong>（或点击顶部「⏱ 5 分钟小组讨论」），我会先帮你们生成一份访谈提纲。', 'Tell me below <strong>who you want to interview</strong> and <strong>what you want to learn</strong> (or start the 5-min team discussion above) to generate your Interview Guide.')}</p>
+        `;
+        container.append(tip);
+      }
+    } else {
+      // Phase 2: Interview Guide confirmed! Show Multi-Participant Manager + Active Participant Workspace
+      const list =
+        st.interviews && st.interviews.length > 0
+          ? st.interviews
+          : [
+              {
+                id: st.activeInterviewId || 'int-1',
+                index: 1,
+                interviewee: st.fields['访谈对象'] || t('受访者 1', 'Participant 1'),
+                transcript: st.interviewTranscript || '',
+                quoteOptions: st.interviewQuotes || [],
+                selectedQuote: st.fields['一句原话'] || '',
+                context: st.fields['当时情境'] || '',
+                behavior: st.fields['观察到的行为'] || '',
+                photoDataUrl: st.discoveryPhoto || '',
+              },
+            ];
       const activeId = st.activeInterviewId || list[0]?.id || 'int-1';
       const activeRec = list.find((r) => r.id === activeId) || list[0];
+      const isRecComplete = (r: typeof activeRec) =>
+        Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim()));
+      const completedCount = list.filter(isRecComplete).length;
 
-      const bar = document.createElement('div');
-      bar.style.cssText = 'margin:0 0 12px;padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px';
-      const topRow = document.createElement('div');
-      topRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap';
-      const lbl = document.createElement('strong');
-      lbl.style.cssText = 'font-size:12px;color:var(--muted);margin-right:4px';
-      lbl.textContent = t(`多场访谈管理（共 ${list.length} 场 · 每场对应 1 张人物发现卡）：`, `Interviews (${list.length} · 1 Discovery Card each):`);
-      topRow.append(lbl);
+      // 1) Prominent Multi-Participant Switcher & Creator Card
+      const mgrBox = document.createElement('div');
+      mgrBox.className = 'card-box';
+      mgrBox.style.cssText = 'border-color:#d6d0c4;background:#faf8f4';
 
+      const mgrHeader = document.createElement('div');
+      mgrHeader.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px';
+      mgrHeader.innerHTML = `
+        <div>
+          <strong style="font-size:14px">${t(`👥 访谈对象列表（已建 ${list.length} 位 · 已完成 ${completedCount} 张用户发现卡）`, `👥 Participants (${list.length} created · ${completedCount} Discovery Cards done)`)}</strong>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px">${t('每位受访者可独立录音/上传资料，并制作 1 张专属用户发现卡（右侧全部展示）。', 'Each participant gets their own recording/upload & 1 Discovery Card shown on the right.')}</div>
+        </div>
+      `;
+      const addBtn = document.createElement('button');
+      addBtn.id = 'btn-add-interviewee';
+      addBtn.type = 'button';
+      addBtn.className = 'primary';
+      addBtn.style.cssText = 'font-size:12.5px;padding:6px 12px;border-radius:999px;flex-shrink:0';
+      addBtn.disabled = busy;
+      addBtn.textContent = t('+ 新建访谈对象', '+ Add Participant');
+      addBtn.onclick = async () => {
+        if (interviewRecording) stopInterviewRecording(false);
+        interviewTranscriptDraft = null;
+        delete fieldDrafts['interview-transcript'];
+        delete fieldDrafts[`s2-quote-${activeId}`];
+        delete fieldDrafts[`s2-obs-${activeId}`];
+        await runStepAction(1, { action: 'add_interview' }, [2]);
+      };
+      mgrHeader.append(addBtn);
+      mgrBox.append(mgrHeader);
+
+      const pillRow = document.createElement('div');
+      pillRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px';
       list.forEach((rec, i) => {
         const isAct = rec.id === activeId;
-        const done = Boolean(rec.selectedQuote && rec.context);
+        const done = isRecComplete(rec);
         const pill = document.createElement('button');
         pill.type = 'button';
-        pill.className = isAct ? 'primary' : 'ghost';
-        pill.style.cssText = 'font-size:12px;padding:4px 10px;border-radius:999px';
+        pill.className = isAct ? 'accent' : 'ghost';
+        pill.style.cssText = `font-size:12.5px;padding:5px 11px;border-radius:999px;${isAct ? 'font-weight:700' : ''}`;
         pill.disabled = busy;
         pill.textContent = `👤 ${rec.interviewee || t(`受访者 ${i + 1}`, `Participant ${i + 1}`)}${done ? ' ✓' : ''}`;
         pill.onclick = () => {
           if (isAct) return;
+          if (interviewRecording) stopInterviewRecording(false);
+          interviewTranscriptDraft = null;
+          delete fieldDrafts['interview-transcript'];
           void runStepAction(1, { action: 'select_interview', interviewId: rec.id }, [2]);
         };
-        topRow.append(pill);
+        pillRow.append(pill);
       });
+      mgrBox.append(pillRow);
 
-      const addBtn = document.createElement('button');
-      addBtn.type = 'button';
-      addBtn.className = 'accent';
-      addBtn.style.cssText = 'font-size:12px;padding:4px 10px;border-radius:999px';
-      addBtn.disabled = busy;
-      addBtn.textContent = t('+ 新增一场访谈', '+ Add Interview');
-      addBtn.onclick = async () => {
-        step2SubStage = 'interview';
-        interviewTranscriptDraft = '';
-        await runStepAction(1, { action: 'add_interview' }, [2]);
-      };
-      topRow.append(addBtn);
-      bar.append(topRow);
-
+      // Active participant name & delete row
       const metaRow = document.createElement('div');
-      metaRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+      metaRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border)';
+      const nameLbl = document.createElement('span');
+      nameLbl.style.cssText = 'font-size:12px;font-weight:600;color:var(--muted)';
+      nameLbl.textContent = t('当前受访者称呼：', 'Participant Name:');
       const nameInput = document.createElement('input');
+      nameInput.id = 's2-participant-name';
       nameInput.type = 'text';
       nameInput.value = activeRec?.interviewee || '';
-      nameInput.placeholder = t('当前受访者称呼（如：王阿姨 · 68岁独居老人）', 'Current interviewee name/role…');
-      nameInput.style.cssText = 'flex:1;min-width:180px;padding:5px 9px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;background:#fff';
+      nameInput.placeholder = t('例如：王阿姨 · 68岁独居老人 / 李同学 · 大二学生', 'e.g., Alex · 2nd-year student');
+      nameInput.style.cssText = 'flex:1;min-width:180px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;background:#fff';
       const saveNameBtn = document.createElement('button');
       saveNameBtn.type = 'button';
       saveNameBtn.className = 'ghost';
-      saveNameBtn.style.cssText = 'font-size:12px;padding:4px 9px';
+      saveNameBtn.style.cssText = 'font-size:12px;padding:5px 10px';
       saveNameBtn.textContent = t('保存称呼', 'Save Name');
       saveNameBtn.onclick = () => {
         const v = nameInput.value.trim();
         if (v) void runStepAction(1, { action: 'update_interview_meta', interviewId: activeId, interviewee: v }, [2]);
       };
-      metaRow.append(nameInput, saveNameBtn);
+      metaRow.append(nameLbl, nameInput, saveNameBtn);
       if (list.length > 1) {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'ghost';
-        delBtn.style.cssText = 'font-size:11.5px;padding:4px 8px;color:#b91c1c';
-        delBtn.textContent = t('删除本场', 'Delete');
-        delBtn.onclick = () => void runStepAction(1, { action: 'delete_interview', interviewId: activeId }, [2]);
+        delBtn.style.cssText = 'font-size:12px;padding:5px 9px;color:#b91c1c';
+        delBtn.textContent = t('删除本受访者', 'Delete');
+        delBtn.onclick = () => {
+          if (interviewRecording) stopInterviewRecording(false);
+          void runStepAction(1, { action: 'delete_interview', interviewId: activeId }, [2]);
+        };
         metaRow.append(delBtn);
       }
-      bar.append(metaRow);
-      return bar;
-    };
+      mgrBox.append(metaRow);
+      container.append(mgrBox);
 
-    if (st.ready && (activeSubStage === 'interview' || activeSubStage === 'card')) {
-      container.append(renderMultiInterviewBar());
-    }
-
-    if (activeSubStage === 'interview') {
-      const box = document.createElement('div');
-      box.className = 'card-box';
-      box.innerHTML = `<strong>${t('阶段 2/3 · 执行录音访谈（实时转录 · 实时保存）', 'Stage 2/3 · Record Interview (Live Transcript · Auto-Saved)')}</strong><p>${t('请带着右侧已确认的访谈提纲（2-1）采访真实用户，点击下方按钮全程持续录音并实时逐字转录；访谈结束后提交记录，AI 将自动提炼受访者关键原话并进入阶段 3 制作人物发现卡。', 'Interview real users using your confirmed guide (2-1). Click below to record and transcribe in real time; submit when done to extract key user quotes for Stage 3.')}</p>`;
-
-      const sec1 = document.createElement('div');
-      sec1.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
+      // 2) Step A for Active Participant: Record / Upload Audio / Upload Text
+      const dataBox = document.createElement('div');
+      dataBox.className = 'card-box';
+      dataBox.innerHTML = `
+        <strong>${t(`① 录入「${escapeHtml(activeRec.interviewee || '当前受访者')}」的访谈内容`, `① Capture Interview Data for "${escapeHtml(activeRec.interviewee || 'Participant')}"`)}</strong>
+        <p style="margin:4px 0 10px;font-size:12.5px;color:var(--muted)">${t('支持 3 种方式：直接在系统里实时录音、上传外部录音文件（自动转文字），或上传/粘贴访谈文本。', 'Choose any of 3 ways: record live in-app, upload an audio recording (auto-transcribed), or upload/paste a text transcript.')}</p>
+      `;
 
       const recControls = document.createElement('div');
       recControls.className = 'actions';
-      recControls.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 8px;flex-wrap:wrap';
+      recControls.style.cssText = 'display:flex;align-items:center;gap:8px;margin:0 0 10px;flex-wrap:wrap';
 
       const recBtn = document.createElement('button');
       recBtn.id = 'btn-interview-rec';
       recBtn.type = 'button';
       recBtn.className = interviewRecording ? 'accent' : 'primary';
       recBtn.textContent = interviewRecording
-        ? t('⏹ 停止访谈录音', '⏹ Stop Recording')
-        : t('🎙️ 开始访谈录音（持续转录）', '🎙️ Start Interview Recording');
-      recBtn.disabled = busy;
+        ? t('⏹ 停止录音', '⏹ Stop Recording')
+        : t('🎙 现场实时录音', '🎙 Record Live');
+      recBtn.disabled = busy || step2AudioUploadBusy;
+
+      const audioFileInput = document.createElement('input');
+      audioFileInput.type = 'file';
+      audioFileInput.accept = 'audio/*,.mp3,.m4a,.wav,.webm,.ogg,.aac,.flac';
+      audioFileInput.style.display = 'none';
+      const uploadAudioBtn = document.createElement('button');
+      uploadAudioBtn.type = 'button';
+      uploadAudioBtn.className = 'ghost';
+      uploadAudioBtn.disabled = busy || step2AudioUploadBusy || interviewRecording;
+      uploadAudioBtn.textContent = step2AudioUploadBusy
+        ? t('⏳ 正在离线转写录音文件…', '⏳ Transcribing audio…')
+        : t('🎵 上传录音文件', '🎵 Upload Audio');
+      uploadAudioBtn.onclick = () => audioFileInput.click();
+
+      const textFileInput = document.createElement('input');
+      textFileInput.type = 'file';
+      textFileInput.accept = '.txt,.md,.text,text/plain';
+      textFileInput.style.display = 'none';
+      const uploadTextBtn = document.createElement('button');
+      uploadTextBtn.type = 'button';
+      uploadTextBtn.className = 'ghost';
+      uploadTextBtn.disabled = busy || interviewRecording;
+      uploadTextBtn.textContent = t('📄 上传文本文件', '📄 Upload Text');
+      uploadTextBtn.onclick = () => textFileInput.click();
 
       const timerSpan = document.createElement('span');
       timerSpan.id = 'interview-rec-timer';
-      timerSpan.style.cssText = 'font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:var(--muted)';
-      timerSpan.textContent = formatDuration(interviewRecSeconds);
+      timerSpan.style.cssText = 'font-variant-numeric:tabular-nums;font-size:12.5px;font-weight:700;color:var(--accent)';
+      timerSpan.textContent = interviewRecording ? formatDuration(interviewRecSeconds) : '';
 
       const saveBadge = document.createElement('span');
       saveBadge.id = 'interview-save-badge';
       saveBadge.style.cssText = 'font-size:12px;color:var(--ok);margin-left:auto';
-      saveBadge.textContent = st.liveTranscript
-        ? t('✓ 已载入实时存档', '✓ Loaded auto-saved draft')
-        : t('实时保存就绪', 'Auto-save ready');
+      saveBadge.textContent = activeRec.transcript ? t('✓ 已有访谈记录', '✓ Transcript ready') : t('等待录入', 'Ready');
 
-      recControls.append(recBtn, timerSpan, saveBadge);
-      sec1.append(recControls);
+      recControls.append(recBtn, uploadAudioBtn, uploadTextBtn, timerSpan, saveBadge, audioFileInput, textFileInput);
+      dataBox.append(recControls);
 
       const transcriptTa = document.createElement('textarea');
       transcriptTa.id = 'interview-transcript';
-      transcriptTa.rows = 5;
+      transcriptTa.rows = 4;
       transcriptTa.placeholder = t(
-        '点击上方「开始访谈录音」持续实时逐字转写并自动保存，或直接输入/粘贴访谈记录…',
-        'Click "Start Interview Recording" for live transcription & auto-save, or paste/type your interview notes here…'
+        '点击上方「现场实时录音」或「上传录音/文本文件」，也可以直接在此粘贴或补充访谈对话记录…',
+        'Click "Record Live", upload an audio/text file, or paste/type your interview notes here…'
       );
-      transcriptTa.style.cssText = 'width:100%;min-height:110px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff';
-      transcriptTa.value = fieldDrafts['interview-transcript'] ?? interviewTranscriptDraft ?? st.interviewTranscript ?? st.liveTranscript ?? '';
+      transcriptTa.style.cssText = 'width:100%;min-height:96px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;font-size:13px;line-height:1.55';
+      const currentTranscript =
+        fieldDrafts['interview-transcript'] ??
+        interviewTranscriptDraft ??
+        activeRec.transcript ??
+        st.interviewTranscript ??
+        '';
+      transcriptTa.value = currentTranscript;
       transcriptTa.disabled = busy;
 
       let interviewSaveTimer: number | null = null;
@@ -4190,17 +4234,21 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           try {
             const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/1/action`, {
               method: 'POST',
-              body: JSON.stringify({ action: 'save_activity_transcript', transcript: clean }),
+              body: JSON.stringify({
+                action: 'save_interview_transcript',
+                transcript: clean,
+                interviewee: nameInput.value.trim() || undefined,
+              }),
             });
             workshop = res.workshop;
             const badge = document.getElementById('interview-save-badge');
             if (badge) {
               const d = new Date();
               const ts = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
-              badge.textContent = t(`✓ 已实时保存 ${ts}`, `✓ Auto-saved ${ts}`);
+              badge.textContent = t(`✓ 已保存 ${ts}`, `✓ Saved ${ts}`);
             }
           } catch {}
-        }, 1200);
+        }, 1000);
       };
 
       transcriptTa.addEventListener('input', () => {
@@ -4208,124 +4256,102 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         fieldDrafts['interview-transcript'] = transcriptTa.value;
         persistInterviewDraft(transcriptTa.value);
       });
-      sec1.append(transcriptTa);
+      dataBox.append(transcriptTa);
 
-      const submitRecActions = document.createElement('div');
-      submitRecActions.className = 'actions';
-      submitRecActions.style.marginTop = '10px';
-      const submitRecBtn = document.createElement('button');
-      submitRecBtn.type = 'button';
-      submitRecBtn.className = 'primary';
-      submitRecBtn.textContent = t('✨ 提交访谈录音并提炼原话 → 进入阶段 3', '✨ Submit & Extract Quotes → Stage 3');
-      submitRecBtn.disabled = busy;
-      submitRecBtn.onclick = async () => {
-        if (interviewRecording) {
-          stopInterviewRecording(true);
-        }
-        const transcript = transcriptTa.value.trim();
-        if (!transcript) {
-          showToast(t('请先录音或输入访谈记录', 'Please record or enter interview notes first'), 'warn');
-          transcriptTa.focus();
+      // Upload audio file -> /api/voice/stt (supports WAV/M4A/MP3/OGG/WebM)
+      audioFileInput.onchange = async () => {
+        const file = audioFileInput.files?.[0];
+        audioFileInput.value = '';
+        if (!file) return;
+        if (file.size > 15 * 1024 * 1024) {
+          showToast(t('单个音频文件请控制在 15 MB 以内', 'Audio file must be under 15 MB'), 'warn');
           return;
         }
-        interviewTranscriptDraft = null;
-        delete fieldDrafts['interview-transcript'];
-        step2SubStage = 'card';
-        await runStepAction(1, { action: 'submit_interview_recording', transcript }, []);
-      };
-      const skipToCardBtn = document.createElement('button');
-      skipToCardBtn.type = 'button';
-      skipToCardBtn.textContent = t('已有访谈笔记，直接去阶段 3 制作发现卡 →', 'Skip to Stage 3: Discovery Card →');
-      skipToCardBtn.onclick = () => {
-        if (interviewRecording) stopInterviewRecording(true);
-        step2SubStage = 'card';
+        step2AudioUploadBusy = true;
         render();
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error(t('读取音频文件失败', 'Failed to read audio file')));
+            reader.readAsDataURL(file);
+          });
+          const res = await fetch('/api/voice/stt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audioBase64: dataUrl, lang: isEn() ? 'en' : 'zh' }),
+          });
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => ({} as any));
+            throw new Error(errJson?.error || `HTTP ${res.status}`);
+          }
+          const sttData = (await res.json()) as { text?: string };
+          const text = String(sttData?.text || '').trim();
+          if (!text) {
+            showToast(t('音频已处理，但未识别到清晰人声，请检查音频或直接输入文本', 'No clear speech detected in audio'), 'warn');
+          } else {
+            const prev = (fieldDrafts['interview-transcript'] ?? activeRec.transcript ?? '').trim();
+            const merged = prev ? `${prev}\n${text}` : text;
+            interviewTranscriptDraft = merged;
+            fieldDrafts['interview-transcript'] = merged;
+            await runStepAction(
+              1,
+              { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
+              []
+            );
+            showToast(t(`✓ 已完成「${file.name}」离线转写`, `✓ Transcribed "${file.name}"`), 'ok');
+          }
+        } catch (err) {
+          showToast((err as Error).message || t('录音文件转写失败', 'Failed to transcribe audio file'), 'error');
+        } finally {
+          step2AudioUploadBusy = false;
+          render();
+        }
       };
-      submitRecActions.append(submitRecBtn, skipToCardBtn);
-      sec1.append(submitRecActions);
 
+      // Upload text file (.txt / .md)
+      textFileInput.onchange = async () => {
+        const file = textFileInput.files?.[0];
+        textFileInput.value = '';
+        if (!file) return;
+        try {
+          const text = (await file.text()).trim();
+          if (!text) {
+            showToast(t('文本文件为空', 'Text file is empty'), 'warn');
+            return;
+          }
+          const prev = (transcriptTa.value || '').trim();
+          const merged = prev ? `${prev}\n${text}` : text;
+          transcriptTa.value = merged;
+          interviewTranscriptDraft = merged;
+          fieldDrafts['interview-transcript'] = merged;
+          await runStepAction(
+            1,
+            { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
+            []
+          );
+          showToast(t(`✓ 已导入访谈文本「${file.name}」`, `✓ Imported "${file.name}"`), 'ok');
+        } catch (err) {
+          showToast((err as Error).message || t('读取文本文件失败', 'Failed to read text file'), 'error');
+        }
+      };
+
+      // Live SenseVoice recording button (non-hanging AudioContext + offline STT!)
       recBtn.onclick = () => {
         if (interviewRecording) {
           stopInterviewRecording(true);
+          render();
           return;
         }
         voiceController.stopSpeaking();
         if (voiceController.isActive()) voiceController.stop();
 
-        const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
-        if (hasNative) {
-          interviewRecording = true;
-          interviewNativeSpeechActive = true;
-          interviewRecSeconds = 0;
-          interviewBaseTranscript = transcriptTa.value.trim();
-          recBtn.textContent = t('⏹ 停止访谈录音', '⏹ Stop Recording');
-          recBtn.className = 'accent';
-          timerSpan.textContent = '00:00';
-          if (interviewRecTimerId !== null) clearInterval(interviewRecTimerId);
-          interviewRecTimerId = window.setInterval(() => {
-            interviewRecSeconds += 1;
-            const el = document.getElementById('interview-rec-timer');
-            if (el) el.textContent = formatDuration(interviewRecSeconds);
-          }, 1000);
-
-          interviewPrevNativeHandler = (window as any).__aidtNativeSpeechEvent || null;
-          (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
-            if (!interviewRecording) return;
-            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
-            if (ev.type === 'interim' && typeof ev.text === 'string') {
-              const combined = [interviewBaseTranscript, ev.text.trim()].filter(Boolean).join('\n');
-              interviewTranscriptDraft = combined;
-              fieldDrafts['interview-transcript'] = combined;
-              if (ta && document.activeElement !== ta) {
-                ta.value = combined;
-                ta.scrollTop = ta.scrollHeight;
-              }
-              persistInterviewDraft(combined);
-            } else if (ev.type === 'final' && typeof ev.text === 'string') {
-              const clean = ev.text.trim();
-              if (clean) {
-                interviewBaseTranscript = [interviewBaseTranscript, clean].filter(Boolean).join('\n');
-                interviewTranscriptDraft = interviewBaseTranscript;
-                fieldDrafts['interview-transcript'] = interviewBaseTranscript;
-                if (ta) {
-                  ta.value = interviewBaseTranscript;
-                  ta.scrollTop = ta.scrollHeight;
-                }
-                persistInterviewDraft(interviewBaseTranscript);
-              }
-            } else if (ev.type === 'error') {
-              stopInterviewRecording(true);
-              showToast(
-                ev.message || t('原生语音识别启动失败，请检查系统麦克风权限', 'Native speech recognition failed; check microphone permissions'),
-                'error'
-              );
-            }
-          };
-          try {
-            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start', locale: getSpeechLocale() });
-            (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
-          } catch {}
-          return;
-        }
-
-        const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (!SpeechRec) {
-          showToast(
-            t(
-              '当前浏览器不支持实时语音识别，请在 AIDT 客户端中使用或直接输入访谈记录。',
-              'Live speech recognition is not supported in this browser. Use the AIDT app or type notes directly.'
-            ),
-            'warn'
-          );
-          return;
-        }
         interviewRecording = true;
         interviewRecSeconds = 0;
-        interviewBaseTranscript = transcriptTa.value.trim();
-        recBtn.textContent = t('⏹ 停止访谈录音', '⏹ Stop Recording');
+        recBtn.textContent = t('⏹ 停止录音', '⏹ Stop Recording');
         recBtn.className = 'accent';
         timerSpan.textContent = '00:00';
-
+        saveBadge.textContent = t('离线录音中', 'Recording');
         if (interviewRecTimerId !== null) clearInterval(interviewRecTimerId);
         interviewRecTimerId = window.setInterval(() => {
           interviewRecSeconds += 1;
@@ -4333,201 +4359,288 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           if (el) el.textContent = formatDuration(interviewRecSeconds);
         }, 1000);
 
-        const startRecognition = () => {
-          const rec = new SpeechRec();
-          rec.lang = getSpeechLocale();
-          rec.continuous = true;
-          rec.interimResults = true;
-          rec.onresult = (event: any) => {
-            let finalPart = '';
-            let interimPart = '';
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-              const seg = event.results[i][0]?.transcript || '';
-              if (event.results[i].isFinal) finalPart += seg;
-              else interimPart += seg;
-            }
-            if (finalPart.trim()) {
-              interviewBaseTranscript = [interviewBaseTranscript, finalPart.trim()].filter(Boolean).join('\n');
-            }
-            const combined = [interviewBaseTranscript, interimPart.trim()].filter(Boolean).join('\n');
-            interviewTranscriptDraft = combined;
-            fieldDrafts['interview-transcript'] = combined;
+        step2LiveRecorder = startSenseVoiceLiveRecorder({
+          onText: (chunk) => {
             const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            const prev = (ta?.value || interviewTranscriptDraft || '').trim();
+            const merged = prev ? `${prev}\n${chunk}` : chunk;
+            interviewTranscriptDraft = merged;
+            fieldDrafts['interview-transcript'] = merged;
             if (ta) {
-              ta.value = combined;
+              ta.value = merged;
               ta.scrollTop = ta.scrollHeight;
             }
-            persistInterviewDraft(combined);
-          };
-          rec.onerror = (event: any) => {
-            const code = event?.error;
-            if (code === 'no-speech' || code === 'aborted') return;
+            persistInterviewDraft(merged);
+          },
+          onStatus: (msg) => {
+            const badge = document.getElementById('interview-save-badge');
+            if (badge && interviewRecording) badge.textContent = msg;
+          },
+          onError: (msg) => {
             stopInterviewRecording(true);
-            showToast(
-              t(
-                `录音识别中断：${code || '请检查麦克风权限'}`,
-                `Recording interrupted: ${code || 'check microphone permissions'}`
-              ),
-              'error'
-            );
-          };
-          rec.onend = () => {
-            if (!interviewRecording) return;
-            try {
-              startRecognition();
-            } catch {
-              stopInterviewRecording(true);
-            }
-          };
-          interviewRecognition = rec;
-          try {
-            rec.start();
-          } catch (err) {
-            stopInterviewRecording(true);
-            showToast(
-              t(
-                `无法启动录音：${(err as Error).message || '请检查麦克风权限'}`,
-                `Unable to start recording: ${(err as Error).message || 'check microphone permissions'}`
-              ),
-              'error'
-            );
-          }
-        };
-
-        startRecognition();
+            showToast(msg, 'error');
+            render();
+          },
+        });
       };
 
-      box.append(sec1);
-      container.append(box);
-    } else {
-      const box = document.createElement('div');
-      box.className = 'card-box';
-      box.innerHTML = `<strong>${t('阶段 3/3 · 制作人物发现卡（2-2）', 'Stage 3/3 · Build Discovery Card (2-2)')}</strong><p>${t('从访谈录音中选出最打动人的一句受访者原话，补充当时情境、观察到的行为与现场照片，右侧人物发现卡（2-2）将即时同步更新。', 'Pick the most compelling user quote from your interview, add context, observed behavior, and a field photo to populate Card 2-2.')}</p>`;
+      container.append(dataBox);
 
-      // 区块 1：选择一句受访者引言
-      if (st.interviewQuotes?.length) {
-        const sec2 = document.createElement('div');
-        sec2.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-        sec2.innerHTML = `<strong style="font-size:13px">${t('1. 选择一句受访者引言', '1. Choose a Key User Quote')}</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">${t('从访谈录音中提炼的候选原话，点击即可同步写入右侧人物发现卡（2-2）。', 'Candidate quotes extracted from your interview — click one to sync to Card 2-2.')}</p>`;
-        st.interviewQuotes.forEach((q) => {
-          const isSelected = st.fields['一句原话'] === q;
-          const row = document.createElement('div');
-          row.style.cssText = 'margin:8px 0;padding:8px 10px;background:var(--surface);border-radius:8px;border:1px solid ' + (isSelected ? 'var(--ink)' : 'var(--border)');
-          const quoteP = document.createElement('p');
-          quoteP.style.cssText = 'margin:0 0 6px;font-size:14px';
-          quoteP.textContent = isEn() ? `"${q}"` : `「${q}」`;
-          const pickBtn = document.createElement('button');
-          pickBtn.type = 'button';
-          pickBtn.className = isSelected ? 'primary' : '';
-          pickBtn.textContent = isSelected ? t('✓ 已选用这句引言', '✓ Quote Selected') : t('选用这句引言', 'Use This Quote');
-          pickBtn.disabled = busy;
-          pickBtn.onclick = () => runStepAction(1, { action: 'select_interview_quote', quote: q }, [2]);
-          row.append(quoteP, pickBtn);
-          sec2.append(row);
-        });
-        box.append(sec2);
-      } else {
-        const noQuoteTip = document.createElement('div');
-        noQuoteTip.style.cssText = 'margin-top:10px;padding:10px 12px;background:var(--surface);border-radius:8px;font-size:13px';
-        noQuoteTip.innerHTML = t(
-          '尚未提炼受访者原话。你可以点击上方「2 执行录音访谈」录制并提炼原话，或直接在下方输入框发送「一句原话：受访者原话内容」。',
-          'No user quotes extracted yet. Go to Stage 2 to record & extract quotes, or type a quote directly in the chat below.'
-        );
-        box.append(noQuoteTip);
+      // 3) Step B for Active Participant: 1 Discovery Card (Quote + 🪄 Magic Wand Hint, Student Observation, Photo)
+      const cardBox = document.createElement('div');
+      cardBox.className = 'card-box';
+      cardBox.innerHTML = `
+        <strong>${t(`② 制作「${escapeHtml(activeRec.interviewee || '当前受访者')}」的用户发现卡（每场访谈 1 张）`, `② Build Discovery Card for "${escapeHtml(activeRec.interviewee || 'Participant')}" (1 per interview)`)}</strong>
+        <p style="margin:4px 0 10px;font-size:12.5px;color:var(--muted)">${t('填完下面 3 项并点击保存，右侧「人物发现卡」会立即展示这张卡片。', 'Fill in the 3 fields below and save — the Discovery Card panel on the right updates immediately.')}</p>
+      `;
+
+      // Field 1: User Quote + 🪄 Magic Wand Hint Button
+      const quoteSec = document.createElement('div');
+      quoteSec.style.cssText = 'margin-bottom:12px';
+      const quoteHead = document.createElement('div');
+      quoteHead.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px';
+      quoteHead.innerHTML = `<label for="s2-quote-input" style="font-size:12.5px;font-weight:700;color:var(--ink)">${t('1. 用户引言（最打动你的一句受访者原话）', '1. User Quote (Most revealing quote)')}</label>`;
+
+      const magicBtn = document.createElement('button');
+      magicBtn.id = 'btn-s2-magic-quote';
+      magicBtn.type = 'button';
+      magicBtn.className = 'ghost';
+      magicBtn.style.cssText = 'font-size:12px;padding:4px 10px;border-color:#e5b567;background:#fffbeb;color:#92400e;font-weight:600';
+      magicBtn.disabled = busy || step2MagicBusy;
+      magicBtn.textContent = step2MagicBusy
+        ? t('🪄 AI 正在分析访谈…', '🪄 Analyzing interview…')
+        : t('🪄 魔法棒 · AI 帮我挑一句并解释', '🪄 Magic Wand · AI Pick & Explain');
+      quoteHead.append(magicBtn);
+      quoteSec.append(quoteHead);
+
+      const quoteKey = `s2-quote-${activeId}`;
+      const quoteTa = document.createElement('textarea');
+      quoteTa.id = 's2-quote-input';
+      quoteTa.rows = 2;
+      quoteTa.placeholder = t('由你手工输入受访者说过的最关键的一句话（不知道怎么挑时，点右上角「🪄 魔法棒」获取启发提示）…', 'Type the most revealing quote from your interviewee (or click 🪄 Magic Wand for an AI hint)…');
+      quoteTa.style.cssText = 'width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;font-size:13px';
+      quoteTa.value = fieldDrafts[quoteKey] ?? activeRec.selectedQuote ?? '';
+      quoteTa.disabled = busy;
+      quoteTa.addEventListener('input', () => {
+        fieldDrafts[quoteKey] = quoteTa.value;
+      });
+      quoteSec.append(quoteTa);
+
+      // Render Magic Wand AI Hint Box if available for this participant
+      const existingHint = step2QuoteHintById.get(activeId);
+      if (existingHint) {
+        const hintCard = document.createElement('div');
+        hintCard.style.cssText = 'margin-top:8px;padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;font-size:12.5px;line-height:1.55';
+        hintCard.innerHTML = `
+          <div style="font-weight:700;color:#92400e;margin-bottom:4px">🪄 ${t('AI 教练启发提示（建议先思考再自行提炼）：', 'AI Coach Hint (think & refine in your own words):')}</div>
+          <div style="padding:6px 10px;background:#fff;border-left:3px solid #d97706;border-radius:4px;margin-bottom:6px;color:var(--ink)">「${escapeHtml(existingHint.quote)}」</div>
+          <div style="color:#78350f"><strong>${t('为什么是这一句：', 'Why this quote matters: ')}</strong>${escapeHtml(existingHint.reason)}</div>
+        `;
+        const hintBtns = document.createElement('div');
+        hintBtns.style.cssText = 'margin-top:8px;display:flex;gap:8px;align-items:center';
+        const adoptBtn = document.createElement('button');
+        adoptBtn.type = 'button';
+        adoptBtn.className = 'ghost';
+        adoptBtn.style.cssText = 'font-size:12px;padding:4px 10px;background:#fff;border-color:#d97706;color:#92400e';
+        adoptBtn.textContent = t('填入引言框（可继续修改）', 'Use Quote (Editable)');
+        adoptBtn.onclick = () => {
+          quoteTa.value = existingHint.quote;
+          fieldDrafts[quoteKey] = existingHint.quote;
+          quoteTa.focus();
+        };
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'ghost';
+        dismissBtn.style.cssText = 'font-size:11.5px;padding:4px 8px;color:var(--muted)';
+        dismissBtn.textContent = t('收起提示', 'Dismiss');
+        dismissBtn.onclick = () => {
+          step2QuoteHintById.delete(activeId);
+          render();
+        };
+        hintBtns.append(adoptBtn, dismissBtn);
+        hintCard.append(hintBtns);
+        quoteSec.append(hintCard);
       }
 
-      // 区块 2：输入当时情境与行为描述
-      const sec3 = document.createElement('div');
-      sec3.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-      sec3.innerHTML = `<strong style="font-size:13px">${t('2. 输入当时情境与行为描述', '2. Context & Observed Behavior')}</strong>`;
-
-      const sceneLabel = document.createElement('label');
-      sceneLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
-      sceneLabel.textContent = t('当时情境（当时发生了什么）', 'What Happened (Context)');
-      const sceneInput = document.createElement('textarea');
-      sceneInput.id = 'discovery-scene';
-      sceneInput.rows = 2;
-      sceneInput.placeholder = t('例如：傍晚 18:00 园区晚高峰与一批模型训练排期重叠…', 'e.g., 6:00 PM peak load overlapped with scheduled batch training…');
-      sceneInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
-      sceneInput.value = fieldDrafts['discovery-scene'] ?? st.fields['当时情境'] ?? '';
-      sceneInput.disabled = busy;
-      sceneLabel.append(sceneInput);
-
-      const behaviorLabel = document.createElement('label');
-      behaviorLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:var(--muted)';
-      behaviorLabel.textContent = t('观察到的行为（关键动作与情绪细节）', 'Observed Behavior (Actions & Emotions)');
-      const behaviorInput = document.createElement('textarea');
-      behaviorInput.id = 'discovery-behavior';
-      behaviorInput.rows = 2;
-      behaviorInput.placeholder = t('例如：反复在两块屏幕间核对负载曲线，迟疑后才打电话确认…', 'e.g., Checked two monitors repeatedly, hesitated before calling to confirm…');
-      behaviorInput.style.cssText = 'width:100%;margin-top:4px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)';
-      behaviorInput.value = fieldDrafts['discovery-behavior'] ?? st.fields['观察到的行为'] ?? '';
-      behaviorInput.disabled = busy;
-      behaviorLabel.append(behaviorInput);
-
-      const descActions = document.createElement('div');
-      descActions.className = 'actions';
-      descActions.style.marginTop = '8px';
-      const saveDescBtn = document.createElement('button');
-      saveDescBtn.type = 'button';
-      saveDescBtn.className = 'primary';
-      saveDescBtn.textContent = t('保存到人物发现卡', 'Save to Discovery Card');
-      saveDescBtn.disabled = busy;
-      saveDescBtn.onclick = async () => {
-        const scene = sceneInput.value.trim();
-        const behavior = behaviorInput.value.trim();
-        if (!scene && !behavior) {
-          showToast(t('请先填写「当时情境」或「观察到的行为」', 'Please fill in Context or Observed Behavior first'), 'warn');
-          sceneInput.focus();
+      magicBtn.onclick = async () => {
+        if (!workshop) return;
+        const tr = transcriptTa.value.trim();
+        if (!tr) {
+          showToast(t('请先在上方录音、上传录音文件或输入访谈内容，再点魔法棒！', 'Please record or enter interview text above before using Magic Wand.'), 'warn');
+          transcriptTa.focus();
           return;
         }
-        delete fieldDrafts['discovery-scene'];
-        delete fieldDrafts['discovery-behavior'];
-        await runStepAction(1, { action: 'submit_discovery_description', scene, behavior }, [2]);
+        step2MagicBusy = true;
+        render();
+        try {
+          const res = await api<{ ok: boolean; quote: string; reason: string; aiPowered: boolean }>(
+            `/api/workshops/${workshop.id}/steps/1/action`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                action: 'suggest_quote_hint',
+                transcript: tr,
+                interviewee: nameInput.value.trim() || activeRec.interviewee,
+                engine: currentEnginePayload(),
+              }),
+            }
+          );
+          if (res?.quote) {
+            step2QuoteHintById.set(activeId, {
+              quote: res.quote,
+              reason: res.reason || '',
+              aiPowered: Boolean(res.aiPowered),
+            });
+          }
+        } catch (err) {
+          showToast((err as Error).message || t('魔法棒提示获取失败，请重试', 'Failed to get AI hint'), 'error');
+        } finally {
+          step2MagicBusy = false;
+          render();
+        }
       };
-      descActions.append(saveDescBtn);
-      sec3.append(sceneLabel, behaviorLabel, descActions);
-      box.append(sec3);
+      cardBox.append(quoteSec);
 
-      // 区块 3：上传/更换现场照片
-      const sec4 = document.createElement('div');
-      sec4.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid var(--border)';
-      sec4.innerHTML = `<strong style="font-size:13px">${t('3. 上传 / 更换现场照片', '3. Upload / Replace Field Photo')}</strong><p style="margin:4px 0 8px;font-size:12px;color:var(--muted)">${t('支持 JPG / PNG / WebP，选择后自动压缩并立即同步至右侧人物发现卡（2-2）。', 'Supports JPG / PNG / WebP. Automatically compressed and synced to Card 2-2.')}</p>`;
+      // Field 2: Student's Observation behind the quote
+      const obsKey = `s2-obs-${activeId}`;
+      const obsSec = document.createElement('div');
+      obsSec.style.cssText = 'margin-bottom:12px';
+      obsSec.innerHTML = `<label for="s2-obs-input" style="display:block;font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:4px">${t('2. 学生的观察（这句引言背后你观察到了什么？）', '2. Your Observation (What did you notice behind this quote?)')}</label>`;
+      const obsTa = document.createElement('textarea');
+      obsTa.id = 's2-obs-input';
+      obsTa.rows = 3;
+      obsTa.placeholder = t(
+        '例如：说到这里时他皱起眉头、反复滑动手机屏幕找入口，说明界面层级太深让他产生明显焦虑…',
+        'e.g., They frowned and swiped repeatedly looking for the button, showing clear frustration with hidden menus…'
+      );
+      obsTa.style.cssText = 'width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;font-size:13px';
+      obsTa.value = fieldDrafts[obsKey] ?? activeRec.behavior ?? activeRec.context ?? '';
+      obsTa.disabled = busy;
+      obsTa.addEventListener('input', () => {
+        fieldDrafts[obsKey] = obsTa.value;
+      });
+      obsSec.append(obsTa);
+      cardBox.append(obsSec);
 
-      const fileInput = document.createElement('input');
-      fileInput.type = 'file';
-      fileInput.accept = 'image/png,image/jpeg,image/webp';
-      fileInput.disabled = busy;
-      fileInput.onchange = async () => {
-        const file = fileInput.files?.[0];
-        if (!file) return;
+      // Field 3: Upload 1 Field Photo (Click or Drag & Drop)
+      const photoSec = document.createElement('div');
+      photoSec.style.cssText = 'margin-bottom:12px';
+      photoSec.innerHTML = `<div style="font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:6px">${t('3. 上传现场照片（1 张，可拖拽或点击选择）', '3. Field Photo (1 photo · drag & drop or click)')}</div>`;
+
+      const photoDrop = document.createElement('div');
+      photoDrop.style.cssText = 'border:1.5px dashed var(--border);border-radius:10px;padding:12px;background:#faf8f4;display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;transition:border-color .15s,background .15s';
+      const photoInput = document.createElement('input');
+      photoInput.type = 'file';
+      photoInput.accept = 'image/png,image/jpeg,image/webp';
+      photoInput.style.display = 'none';
+
+      const handlePhotoFile = async (file: File) => {
         try {
           const dataUrl = await compressImageToDataUrl(file, 1400);
           await runStepAction(1, { action: 'upload_discovery_photo', dataUrl }, [2]);
         } catch (err) {
-          showToast((err as Error).message || t('图片处理失败，请重试', 'Failed to process image, please retry'), 'error');
-        } finally {
-          fileInput.value = '';
+          showToast((err as Error).message || t('图片处理失败，请重试', 'Failed to process image'), 'error');
         }
       };
-      sec4.append(fileInput);
 
-      if (st.discoveryPhoto) {
-        const previewWrap = document.createElement('div');
-        previewWrap.style.cssText = 'margin-top:8px;display:flex;align-items:center;gap:10px';
+      photoInput.onchange = () => {
+        const f = photoInput.files?.[0];
+        photoInput.value = '';
+        if (f) void handlePhotoFile(f);
+      };
+      photoDrop.onclick = () => {
+        if (!busy) photoInput.click();
+      };
+      photoDrop.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        photoDrop.style.borderColor = 'var(--accent)';
+        photoDrop.style.background = '#fff7ed';
+      });
+      photoDrop.addEventListener('dragleave', () => {
+        photoDrop.style.borderColor = 'var(--border)';
+        photoDrop.style.background = '#faf8f4';
+      });
+      photoDrop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        photoDrop.style.borderColor = 'var(--border)';
+        photoDrop.style.background = '#faf8f4';
+        const f = e.dataTransfer?.files?.[0];
+        if (f && f.type.startsWith('image/')) void handlePhotoFile(f);
+      });
+
+      if (activeRec.photoDataUrl) {
         const thumb = document.createElement('img');
-        thumb.src = st.discoveryPhoto;
-        thumb.alt = t('现场照片缩略图', 'Field photo thumbnail');
-        thumb.style.cssText = 'height:80px;width:auto;max-width:140px;object-fit:cover;border-radius:6px;border:1px solid var(--border);display:block';
-        const ok = document.createElement('span');
-        ok.style.cssText = 'color:var(--ok);font-size:13px';
-        ok.textContent = t('✓ 已上传现场照片（重新选择文件可更换）', '✓ Field photo uploaded (choose another file to replace)');
-        previewWrap.append(thumb, ok);
-        sec4.append(previewWrap);
+        thumb.src = activeRec.photoDataUrl;
+        thumb.alt = t('现场照片', 'Field photo');
+        thumb.style.cssText = 'height:72px;width:auto;max-width:130px;object-fit:cover;border-radius:6px;border:1px solid var(--border)';
+        const tipSpan = document.createElement('span');
+        tipSpan.style.cssText = 'font-size:12.5px;color:var(--ok);font-weight:600';
+        tipSpan.textContent = t('✓ 已上传照片（点击或拖入新图片可更换）', '✓ Photo uploaded (click or drop to replace)');
+        photoDrop.append(thumb, tipSpan);
+      } else {
+        const emptySpan = document.createElement('span');
+        emptySpan.style.cssText = 'font-size:12.5px;color:var(--muted)';
+        emptySpan.textContent = t('📷 点击选择照片，或将现场照片拖拽到此框内（支持 JPG / PNG / WebP）', '📷 Click or drag & drop a field photo here (JPG / PNG / WebP)');
+        photoDrop.append(emptySpan);
       }
+      photoSec.append(photoDrop, photoInput);
+      cardBox.append(photoSec);
 
-      box.append(sec4);
-      container.append(box);
+      // Save Discovery Card button
+      const saveRow = document.createElement('div');
+      saveRow.className = 'actions';
+      saveRow.style.cssText = 'margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+      const saveCardBtn = document.createElement('button');
+      saveCardBtn.id = 'btn-s2-save-discovery';
+      saveCardBtn.type = 'button';
+      saveCardBtn.className = 'primary';
+      saveCardBtn.disabled = busy;
+      saveCardBtn.textContent = isRecComplete(activeRec)
+        ? t('✓ 更新本受访者发现卡（同步右侧）', '✓ Update Discovery Card')
+        : t('✓ 完成并保存本受访者发现卡', '✓ Save This Discovery Card');
+      saveCardBtn.onclick = async () => {
+        const quote = quoteTa.value.trim();
+        const observation = obsTa.value.trim();
+        if (!quote) {
+          showToast(t('请先填写「用户引言」（不知道怎么选可点右上角 🪄 魔法棒）', 'Please enter a User Quote first (or use 🪄 Magic Wand)'), 'warn');
+          quoteTa.focus();
+          return;
+        }
+        if (!observation) {
+          showToast(t('请填写「学生的观察」，说明这句引言背后你看到了什么', 'Please enter your Observation behind this quote'), 'warn');
+          obsTa.focus();
+          return;
+        }
+        delete fieldDrafts[quoteKey];
+        delete fieldDrafts[obsKey];
+        delete fieldDrafts['interview-transcript'];
+        interviewTranscriptDraft = null;
+        selectedCard = 2; // Automatically show the right-hand Discovery Cards panel!
+        await runStepAction(
+          1,
+          {
+            action: 'save_discovery_card',
+            interviewee: nameInput.value.trim() || activeRec.interviewee,
+            quote,
+            observation,
+            transcript: transcriptTa.value.trim(),
+          },
+          [2]
+        );
+      };
+      saveRow.append(saveCardBtn);
+
+      if (completedCount > 0) {
+        const nextTip = document.createElement('span');
+        nextTip.style.cssText = 'font-size:12px;color:var(--ok);font-weight:600';
+        nextTip.textContent = t(
+          `右侧已展示全部 ${completedCount} 张用户发现卡 · 无需挑选，可直接点下方「确认本步成果」进入第 03 步`,
+          `${completedCount} Discovery Card(s) ready on the right · Confirm below to proceed to Step 03`
+        );
+        saveRow.append(nextTip);
+      }
+      cardBox.append(saveRow);
+      container.append(cardBox);
     }
   }
 
