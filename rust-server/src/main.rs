@@ -2547,9 +2547,53 @@ async fn api_step_action(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
-            ws["steps"][1]["interviewTranscript"] = json!(transcript);
-            ws["steps"][1]["liveTranscript"] = json!(transcript);
-            sync_active_interview_from_step2(&mut ws, interviewee);
+            let target_id = body
+                .get("interviewId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let active_id = ws["steps"][1]
+                .get("activeInterviewId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !target_id.is_empty() && target_id != active_id {
+                // Late debounced save for an interviewee that is no longer active: write ONLY into that record,
+                // never into the currently active interviewee's mirror (prevents cross-interview transcript leakage!)
+                if let Some(arr) = ws["steps"][1].get_mut("interviews").and_then(|v| v.as_array_mut()) {
+                    for rec in arr.iter_mut() {
+                        if rec.get("id").and_then(|v| v.as_str()) == Some(target_id.as_str()) {
+                            rec["transcript"] = json!(transcript);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                ws["steps"][1]["interviewTranscript"] = json!(transcript);
+                ws["steps"][1]["liveTranscript"] = json!(transcript);
+                sync_active_interview_from_step2(&mut ws, interviewee);
+            }
+        }
+        ("delete_discovery_photo", 1) => {
+            ws["steps"][1]["discoveryPhoto"] = json!("");
+            sync_active_interview_from_step2(&mut ws, None);
+        }
+        ("delete_persona_photo", 2) => {
+            let pid = body
+                .get("personaId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws["steps"][2].get("activePersonaId").and_then(|v| v.as_str()).unwrap_or("").to_string());
+            ws["steps"][2]["personaPhoto"] = json!("");
+            if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
+                for item in arr.iter_mut() {
+                    if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                        item["photoDataUrl"] = json!("");
+                        break;
+                    }
+                }
+            }
         }
         ("suggest_quote_hint", 1) => {
             let transcript = body
@@ -2919,9 +2963,12 @@ async fn api_step_action(
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "required": ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
+                            "required": ["name", "tagline", "gender", "age", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
                             "properties": {
                                 "name": { "type": "string" },
+                                "tagline": { "type": "string" },
+                                "gender": { "type": "string" },
+                                "age": { "type": "string" },
                                 "role": { "type": "string" },
                                 "summary": { "type": "string" },
                                 "coreNeed": { "type": "string" },
@@ -2942,7 +2989,7 @@ async fn api_step_action(
                 "请基于以下设计思维访谈证据，综合提炼 {req_count} 个差异明显、真实可信的典型候选用户画像（中文，每个画像有不同痛点侧重点）：\n\
                 【项目主题】{topic}\n\
                 【访谈证据】\n{evidence_block}{avoid_str}\n\
-                请返回 JSON 对象 {{\"personas\": [...]}}，每项包含 name（如：李阿姨 · 独居陪伴型）、role（年龄与身份）、summary（40字以内一句话定位）、coreNeed、scene、barrier、outcome。"
+                请返回 JSON 对象 {{\"personas\": [...]}}，每项包含：name（只写中国人的姓名或称呼，如「李阿姨」「老张」，不要带标签）、tagline（4-8 字类型标签，如「独居陪伴型」）、gender（男或女）、age（如「68岁」）、role（身份与职业）、summary（40字以内一句话定位）、coreNeed、scene、barrier、outcome。每个画像必须是不同的中国人。"
             );
 
             let mut generated: Vec<Value> = Vec::new();
@@ -2951,10 +2998,21 @@ async fn api_step_action(
                 if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.45, 1100).await {
                     if let Some(arr) = res.get("personas").and_then(|v| v.as_array()) {
                         for item in arr.iter().take(req_count) {
-                            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-                            if !name.is_empty() {
+                            let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            let (person_name, tag_from_name) = workflow::split_persona_name(raw_name);
+                            let tagline_s = {
+                                let t = item.get("tagline").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                                if t.is_empty() { tag_from_name } else { t }
+                            };
+                            let display_name = if tagline_s.is_empty() { person_name.clone() } else { format!("{person_name} · {tagline_s}") };
+                            let name = display_name.as_str();
+                            if !person_name.is_empty() {
                                 generated.push(json!({
                                     "id": format!("per-{}", uuid::Uuid::new_v4()),
+                                    "personName": person_name,
+                                    "tagline": tagline_s,
+                                    "gender": item.get("gender").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                                    "age": item.get("age").and_then(|v| v.as_str()).unwrap_or("").trim(),
                                     "name": name,
                                     "role": item.get("role").and_then(|v| v.as_str()).unwrap_or(&who_base).trim(),
                                     "summary": item.get("summary").and_then(|v| v.as_str()).unwrap_or("").trim(),
@@ -2985,7 +3043,11 @@ async fn api_step_action(
                     let (tag, sum, need, sc, bar, out) = archetypes[(start_idx + k) % archetypes.len()];
                     generated.push(json!({
                         "id": format!("per-{}", uuid::Uuid::new_v4()),
-                        "name": format!("画像 {} · {}", start_idx + k + 1, tag),
+                        "personName": format!("典型用户{}", start_idx + k + 1),
+                        "tagline": tag,
+                        "gender": "",
+                        "age": "",
+                        "name": format!("典型用户{} · {}", start_idx + k + 1, tag),
                         "role": who_base,
                         "summary": format!("围绕「{}」的{}典型用户：{}", if topic.is_empty() { &who_base } else { &topic }, tag, sum),
                         "coreNeed": need,
@@ -3027,6 +3089,12 @@ async fn api_step_action(
                 .cloned();
             if let Some(mut p) = found {
                 let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户").to_string();
+                let person_name = p
+                    .get("personName")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| workflow::split_persona_name(&name).0);
                 let role = p.get("role").and_then(|v| v.as_str()).unwrap_or(&name).to_string();
                 let need = p.get("coreNeed").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let scene = p.get("scene").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -3034,7 +3102,7 @@ async fn api_step_action(
                 let outcome = p.get("outcome").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 ws["steps"][2]["activePersonaId"] = json!(pid);
                 ws["steps"][2]["personaChosen"] = json!(name);
-                ws["steps"][2]["fields"]["画像名称"] = json!(name);
+                ws["steps"][2]["fields"]["画像名称"] = json!(person_name);
                 ws["steps"][2]["fields"]["目标用户"] = json!(role);
                 ws["steps"][2]["fields"]["核心需求"] = json!(need);
                 ws["steps"][2]["fields"]["具体场景"] = json!(scene);
@@ -3045,7 +3113,7 @@ async fn api_step_action(
                 if has_details {
                     ws["steps"][2]["personaDetails"] = p.get("details").cloned().unwrap_or(Value::Null);
                 } else {
-                    let (details, _) = workflow::generate_persona_details(&ws, &name, &model, port).await;
+                    let (details, _) = workflow::generate_persona_details_for(&ws, &name, Some(&p), &model, port).await;
                     ws["steps"][2]["personaDetails"] = details.clone();
                     p["details"] = details;
                     if let Some(arr) = ws["steps"][2]["personaCandidates"].as_array_mut() {
@@ -3084,35 +3152,57 @@ async fn api_step_action(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| ws["steps"][2].get("activePersonaId").and_then(|v| v.as_str()).unwrap_or("").to_string());
-            let name = ws.pointer("/steps/2/fields/画像名称").and_then(|v| v.as_str()).unwrap_or("典型用户");
+            let name = ws.pointer("/steps/2/personaDetails/姓名").or_else(|| ws.pointer("/steps/2/fields/画像名称")).and_then(|v| v.as_str()).unwrap_or("典型用户");
             let role = ws.pointer("/steps/2/fields/目标用户").and_then(|v| v.as_str()).unwrap_or(name);
             let scene = ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()).unwrap_or("");
-            let gender = ws.pointer("/steps/2/personaDetails/性别").and_then(|v| v.as_str()).unwrap_or("");
-            let age = ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()).unwrap_or("");
+            let gender_raw = ws.pointer("/steps/2/personaDetails/性别").and_then(|v| v.as_str()).unwrap_or("");
+            let age_raw = ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()).unwrap_or("");
             let job = ws.pointer("/steps/2/personaDetails/职位").and_then(|v| v.as_str()).unwrap_or(role);
 
-            let zh_desc = format!("姓名/画像：{name}，性别：{gender}，年龄：{age}，职业/角色：{job}，典型场景：{scene}");
+            let gender_inferred = if gender_raw.contains('女') {
+                "女"
+            } else if gender_raw.contains('男') {
+                "男"
+            } else {
+                workflow::infer_gender(&format!("{name}{role}{job}"))
+            };
+            let g_en = if gender_inferred == "女" {
+                "modern Chinese woman"
+            } else if gender_inferred == "男" {
+                "modern Chinese man"
+            } else {
+                "modern Chinese person"
+            };
+            let age_en = workflow::parse_age(age_raw)
+                .or_else(|| workflow::parse_age(role))
+                .map(|a| format!("{a}-year-old "))
+                .unwrap_or_default();
+
+            let zh_desc = format!("现代中国人，称呼：{name}，性别：{gender_inferred}，年龄：{age_raw}，职业/角色：{job}，典型场景：{scene}");
             let mut en_prompt = String::new();
             if let Ok(raw) = ollama::generate_text(
                 &model,
                 port,
-                "Translate the Chinese user persona profile into a concise 1-sentence English portrait photography prompt for Stable Diffusion 1.5. Output ONLY the English prompt, no markdown.",
-                &format!("Create a warm, realistic editorial portrait photo prompt of an East Asian person matching: {zh_desc}. Include natural lighting, realistic clothing, friendly authentic expression, shallow depth of field."),
+                "Translate the Chinese user persona into a concise 1-sentence English portrait photography prompt for Stable Diffusion 1.5. MUST depict a real contemporary 2025 Chinese person in modern everyday clothing (shirt, jacket, sweater, or workwear). NEVER describe traditional robes, hanfu, kimono, or historical attire. Output ONLY the English prompt, no markdown.",
+                &format!("Create a realistic contemporary candid portrait photograph prompt of a {age_en}{g_en} living in modern China: {zh_desc}. Modern everyday casual or workplace attire, warm natural daylight, authentic expression, realistic skin texture, shallow depth of field."),
                 None,
-                0.35,
+                0.3,
                 120,
             )
             .await
             {
                 let cleaned = raw.trim().trim_matches('"').to_string();
-                if cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20 {
-                    en_prompt = cleaned;
+                let lower_c = cleaned.to_lowercase();
+                let has_costume = ["hanfu", "kimono", "robe", "ancient", "traditional costume", "historical", "dynasty"]
+                    .iter()
+                    .any(|w| lower_c.contains(w));
+                if !has_costume && cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20 {
+                    en_prompt = format!("realistic candid photograph of a {age_en}{g_en} in modern China, {cleaned}, modern contemporary clothing, 35mm photography, natural lighting");
                 }
             }
             if en_prompt.is_empty() {
-                let g_en = if gender.contains('女') { "Chinese woman" } else if gender.contains('男') { "Chinese man" } else { "Chinese person" };
                 en_prompt = format!(
-                    "warm natural editorial portrait photograph of a friendly {g_en}, {age}, everyday casual clothing, authentic expression, soft daylight, realistic skin texture, shallow depth of field, high quality photography"
+                    "realistic candid editorial portrait photograph of a friendly {age_en}{g_en} in modern China, wearing contemporary casual jacket or shirt, warm authentic smile, modern Chinese urban indoor daylight background, 35mm DSLR photography, realistic skin texture, shallow depth of field"
                 );
             }
 
@@ -3129,7 +3219,7 @@ async fn api_step_action(
             let seed = (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as u64;
             let payload = json!({
                 "prompt": en_prompt,
-                "negative_prompt": "cartoon, anime, blurry, deformed, distorted face, extra fingers, watermark, text, logo, dark, ugly",
+                "negative_prompt": "ancient costume, hanfu, kimono, traditional robe, historical clothing, feudal, samurai, monk, western, caucasian, european, cartoon, anime, illustration, painting, 3d render, blurry, deformed, distorted face, extra fingers, watermark, text, logo, dark, ugly",
                 "width": 512,
                 "height": 512,
                 "steps": 6,
@@ -3193,9 +3283,12 @@ async fn api_step_action(
             let old_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户").to_string();
             let schema = json!({
                 "type": "object",
-                "required": ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
+                "required": ["name", "tagline", "gender", "age", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
                 "properties": {
                     "name": { "type": "string" },
+                    "tagline": { "type": "string" },
+                    "gender": { "type": "string" },
+                    "age": { "type": "string" },
                     "role": { "type": "string" },
                     "summary": { "type": "string" },
                     "coreNeed": { "type": "string" },
@@ -3208,13 +3301,13 @@ async fn api_step_action(
                 "请根据小组针对单个用户画像的语音讨论意见，定向迭代优化以下用户画像（保留合理部分，吸收新反馈，中文输出）：\n\
                 【原画像】{}\n\
                 【小组讨论与迭代意见】\n{}\n\
-                请输出更新后的 JSON（包含 name, role, summary, coreNeed, scene, barrier, outcome）。",
+                请输出更新后的 JSON（name 只写中国人姓名或称呼，tagline 为 4-8 字类型标签，另含 gender, age, role, summary, coreNeed, scene, barrier, outcome）。",
                 p, feedback
             );
             let mut ai_powered = false;
             if !model.trim().is_empty() {
                 if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.35, 700).await {
-                    for k in ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"] {
+                    for k in ["name", "tagline", "gender", "age", "role", "summary", "coreNeed", "scene", "barrier", "outcome"] {
                         if let Some(val) = res.get(k).and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
                             p[k] = json!(val);
                         }
@@ -3228,11 +3321,22 @@ async fn api_step_action(
             }
             p["version"] = json!(prev_ver + 1);
             p["discussionNotes"] = json!(feedback);
+            {
+                let raw = p.get("name").and_then(|v| v.as_str()).unwrap_or(&old_name).to_string();
+                let (pn, tg_from) = workflow::split_persona_name(&raw);
+                let tg = {
+                    let t = p.get("tagline").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if t.is_empty() { tg_from } else { t }
+                };
+                p["personName"] = json!(pn.clone());
+                p["tagline"] = json!(tg.clone());
+                p["name"] = json!(if tg.is_empty() { pn } else { format!("{pn} · {tg}") });
+            }
 
             let new_name = p.get("name").and_then(|v| v.as_str()).unwrap_or(&old_name).to_string();
             ws["steps"][2]["activePersonaId"] = json!(pid);
             ws["steps"][2]["personaChosen"] = json!(new_name);
-            ws["steps"][2]["fields"]["画像名称"] = json!(new_name);
+            ws["steps"][2]["fields"]["画像名称"] = p.get("personName").cloned().unwrap_or_else(|| json!(new_name));
             ws["steps"][2]["fields"]["目标用户"] = p.get("role").cloned().unwrap_or_else(|| json!(""));
             ws["steps"][2]["fields"]["核心需求"] = p.get("coreNeed").cloned().unwrap_or_else(|| json!(""));
             ws["steps"][2]["fields"]["具体场景"] = p.get("scene").cloned().unwrap_or_else(|| json!(""));
@@ -3240,7 +3344,7 @@ async fn api_step_action(
             ws["steps"][2]["fields"]["期望结果"] = p.get("outcome").cloned().unwrap_or_else(|| json!(""));
 
             let focus_with_fb = format!("{new_name}（结合讨论：{feedback}）");
-            let (details, _) = workflow::generate_persona_details(&ws, &focus_with_fb, &model, port).await;
+            let (details, _) = workflow::generate_persona_details_for(&ws, &focus_with_fb, Some(&p), &model, port).await;
             p["details"] = details.clone();
             ws["steps"][2]["personaDetails"] = details;
 

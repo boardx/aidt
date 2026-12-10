@@ -469,67 +469,334 @@ pub async fn extract_interview_quotes(
     (fallback(), false)
 }
 
+pub fn infer_gender(text: &str) -> &'static str {
+    let female = ["阿姨", "奶奶", "女", "妈", "姐", "婆", "太太", "女士", "姑", "嫂", "老师傅（女）"];
+    let male = ["叔", "大爷", "爷爷", "男", "爸", "哥", "先生", "老张", "老王", "老李", "伯", "师傅", "总"];
+    if female.iter().any(|k| text.contains(k)) {
+        "女"
+    } else if male.iter().any(|k| text.contains(k)) {
+        "男"
+    } else {
+        ""
+    }
+}
+
+pub fn split_persona_name(raw: &str) -> (String, String) {
+    let t = raw.trim();
+    for sep in [" · ", "·", " - ", "—", "（", "(", "：", ":"] {
+        if let Some((a, b)) = t.split_once(sep) {
+            let a = a.trim().to_string();
+            let b = b.trim().trim_end_matches(['）', ')']).trim().to_string();
+            if !a.is_empty() {
+                return (a, b);
+            }
+        }
+    }
+    (t.to_string(), String::new())
+}
+
+pub fn parse_age(text: &str) -> Option<u32> {
+    let digits: String = text
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u32>().ok().filter(|a| (3..=110).contains(a))
+}
+
+fn clip_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn seg_pieces(text: &str) -> Vec<String> {
+    text.split(|c| matches!(c, '，' | '。' | '；' | ';' | ',' | '、' | '\n' | '！' | '？' | '：' | ':' | '（' | '）' | '(' | ')' | '「' | '」'))
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.chars().count() >= 4)
+        .map(|s| clip_chars(&s, 16))
+        .collect()
+}
+
+fn fill_section(
+    primary: Vec<String>,
+    fallback_items: Vec<String>,
+    pool: &[&str],
+    seen: &mut std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let all = primary
+        .into_iter()
+        .chain(fallback_items.into_iter())
+        .chain(pool.iter().map(|s| s.to_string()));
+    for item in all {
+        let it = item.trim().to_string();
+        let n = it.chars().count();
+        if !(4..=18).contains(&n) || seen.contains(&it) {
+            continue;
+        }
+        seen.insert(it.clone());
+        out.push(it);
+        if out.len() >= 6 {
+            break;
+        }
+    }
+    out
+}
+
 pub async fn generate_persona_details(ws: &Value, focus: &str, model: &str, port: u16) -> (Value, bool) {
+    generate_persona_details_for(ws, focus, None, model, port).await
+}
+
+pub async fn generate_persona_details_for(
+    ws: &Value,
+    focus: &str,
+    persona: Option<&Value>,
+    model: &str,
+    port: u16,
+) -> (Value, bool) {
     let s1 = ws.pointer("/steps/0/fields").cloned().unwrap_or_else(|| json!({}));
     let s2 = ws.pointer("/steps/1/fields").cloned().unwrap_or_else(|| json!({}));
     let s3 = ws.pointer("/steps/2/fields").cloned().unwrap_or_else(|| json!({}));
-    let who = s3.get("目标用户").or_else(|| s1.get("目标用户")).and_then(|v| v.as_str()).unwrap_or("典型用户");
-    let need = s3.get("核心需求").and_then(|v| v.as_str()).unwrap_or("高效完成关键任务");
-    let prob = s1.get("遇到的问题").and_then(|v| v.as_str()).unwrap_or("关键信息分散");
+    let pget = |k: &str| -> String {
+        persona
+            .and_then(|p| p.get(k))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let raw_name = {
+        let n = pget("personName");
+        if !n.is_empty() { n } else { pget("name") }
+    };
+    let (person_name, tagline_from_name) = split_persona_name(&if raw_name.is_empty() { focus.to_string() } else { raw_name });
+    let tagline = {
+        let t = pget("tagline");
+        if t.is_empty() { tagline_from_name } else { t }
+    };
+    let role = {
+        let r = pget("role");
+        if !r.is_empty() { r } else { s3.get("目标用户").or_else(|| s1.get("目标用户")).and_then(|v| v.as_str()).unwrap_or("典型用户").to_string() }
+    };
+    let summary = pget("summary");
+    let need = {
+        let n = pget("coreNeed");
+        if !n.is_empty() { n } else { s3.get("核心需求").and_then(|v| v.as_str()).unwrap_or("高效完成关键任务").to_string() }
+    };
+    let scene = {
+        let n = pget("scene");
+        if !n.is_empty() { n } else { s3.get("具体场景").or_else(|| s1.get("具体场景")).and_then(|v| v.as_str()).unwrap_or("日常使用场景").to_string() }
+    };
+    let barrier = {
+        let n = pget("barrier");
+        if !n.is_empty() { n } else { s1.get("遇到的问题").and_then(|v| v.as_str()).unwrap_or("关键环节不顺畅").to_string() }
+    };
+    let outcome = {
+        let n = pget("outcome");
+        if !n.is_empty() { n } else { s3.get("期望结果").and_then(|v| v.as_str()).unwrap_or("轻松安心地完成目标").to_string() }
+    };
+
+    let gender_guess = {
+        let g = pget("gender");
+        if g.contains('女') { "女".to_string() } else if g.contains('男') { "男".to_string() } else {
+            let probe = format!("{person_name}{role}{summary}");
+            infer_gender(&probe).to_string()
+        }
+    };
+    let age_guess = {
+        let a = pget("age");
+        parse_age(&a).or_else(|| parse_age(&role)).map(|n| format!("{n}岁")).unwrap_or_default()
+    };
+
+    // ---------- Deterministic, persona-grounded fallback (never generic / never garbled!) ----------
+    let fb_pool_desc = ["生活节奏较为规律", "习惯凭经验办事", "对新工具持谨慎态度", "重视被尊重与被理解", "乐于接受身边人的建议", "遇事偏好当面沟通"];
+    let fb_pool_goal = ["希望少走弯路省时间", "需要清晰可靠的指引", "想要更轻松地完成任务", "期待结果可追踪可确认", "希望减少对他人的依赖", "要求过程简单不折腾"];
+    let fb_pool_beh = ["先观察再决定是否尝试", "习惯向熟人请教确认", "偏好直观易懂的界面", "常用固定的老办法", "遇到问题先自己摸索", "重要事情反复核对"];
+    let fb_pool_pain = ["步骤繁琐容易出错", "信息不清楚不敢操作", "遇到问题求助无门", "耗费大量时间精力", "担心操作失误有后果", "缺乏及时的反馈提示"];
+    let fb_pool_motiv = ["想把事情稳妥办好", "不愿给他人添麻烦", "追求安心与确定感", "希望获得尊重与认可", "想节省时间精力", "渴望掌控感与自主性"];
+    let fb_pool_factor = ["家人朋友的态度与帮助", "现有工具与设备条件", "所处环境与时间限制", "信息获取渠道是否畅通", "相关制度与流程要求", "过往使用经历与口碑"];
+
+    let mut fb_seen = std::collections::HashSet::new();
+    let fb_desc = fill_section(
+        {
+            let mut v = vec![clip_chars(&role, 16)];
+            v.extend(seg_pieces(&summary));
+            v
+        },
+        vec![],
+        &fb_pool_desc,
+        &mut fb_seen,
+    );
+    let fb_goal = fill_section(
+        {
+            let mut v = seg_pieces(&need);
+            v.extend(seg_pieces(&outcome));
+            v
+        },
+        vec![],
+        &fb_pool_goal,
+        &mut fb_seen,
+    );
+    let fb_beh = fill_section(seg_pieces(&scene), vec![], &fb_pool_beh, &mut fb_seen);
+    let fb_pain = fill_section(seg_pieces(&barrier), vec![], &fb_pool_pain, &mut fb_seen);
+    let fb_motiv = fill_section(seg_pieces(&outcome), vec![], &fb_pool_motiv, &mut fb_seen);
+    let fb_factor = fill_section(vec![], vec![], &fb_pool_factor, &mut fb_seen);
 
     let fallback = json!({
-        "职位": s2.get("访谈对象").and_then(|v| v.as_str()).unwrap_or(who),
-        "行业": "工作坊研究场景",
-        "区域": "调研现场",
-        "用户描述": [who, format!("关注：{need}"), format!("侧重：{focus}"), "依赖现场协作确认", "面临时间资源约束", "待补充访谈特征"],
-        "目标和需求": [need, "提前识别风险变化", "减少反复沟通成本", "获得清晰决策依据", "明确责任确认路径", "保留可追溯记录"],
-        "行为与偏好": ["先查看现状与记录", "按轻重缓急排序", "异常优先找关键人", "偏好直观可视呈现", "重视交接清晰", "待补充更多观察"],
-        "痛点和挑战": [prob, "突发变化判断紧", "沟通口径不一致", "缺少明确确认依据", "交接环节易遗漏", "临时调整影响交付"],
-        "动机": ["保障核心任务完成", "减少失误与返工", "提升团队协作效率", "降低应急压力", "让决策有据可依", "改善日常体验"],
-        "影响因素": ["可用资源与窗口", "任务截止时间", "信息更新时效", "团队分工权限", "现场突发状况", "现有工具流程"]
+        "姓名": person_name,
+        "性别": if gender_guess.is_empty() { "待补充".to_string() } else { gender_guess.clone() },
+        "年龄": if age_guess.is_empty() { "待补充".to_string() } else { age_guess.clone() },
+        "职位": clip_chars(&role, 18),
+        "行业": "与项目主题相关的行业",
+        "区域": "待补充",
+        "教育水平": "待访谈补充",
+        "家庭情况": "待访谈补充",
+        "收入水平": "待访谈补充",
+        "用户描述": fb_desc,
+        "目标和需求": fb_goal,
+        "行为与偏好": fb_beh,
+        "痛点和挑战": fb_pain,
+        "动机": fb_motiv,
+        "影响因素": fb_factor,
     });
     if model.trim().is_empty() {
         return (fallback, false);
     }
+
+    let arr_schema = json!({ "type": "array", "minItems": 6, "maxItems": 6, "items": { "type": "string" } });
     let schema = json!({
         "type": "object",
-        "required": ["职位", "行业", "区域", "用户描述", "目标和需求", "行为与偏好", "痛点和挑战", "动机", "影响因素"],
+        "required": ["姓名", "性别", "年龄", "职位", "行业", "区域", "教育水平", "家庭情况", "收入水平", "用户描述", "目标和需求", "行为与偏好", "痛点和挑战", "动机", "影响因素"],
         "additionalProperties": false,
         "properties": {
+            "姓名": { "type": "string" },
+            "性别": { "type": "string" },
+            "年龄": { "type": "string" },
             "职位": { "type": "string" },
             "行业": { "type": "string" },
             "区域": { "type": "string" },
-            "用户描述": { "type": "array", "items": { "type": "string" } },
-            "目标和需求": { "type": "array", "items": { "type": "string" } },
-            "行为与偏好": { "type": "array", "items": { "type": "string" } },
-            "痛点和挑战": { "type": "array", "items": { "type": "string" } },
-            "动机": { "type": "array", "items": { "type": "string" } },
-            "影响因素": { "type": "array", "items": { "type": "string" } }
+            "教育水平": { "type": "string" },
+            "家庭情况": { "type": "string" },
+            "收入水平": { "type": "string" },
+            "用户描述": arr_schema.clone(),
+            "目标和需求": arr_schema.clone(),
+            "行为与偏好": arr_schema.clone(),
+            "痛点和挑战": arr_schema.clone(),
+            "动机": arr_schema.clone(),
+            "影响因素": arr_schema
         }
     });
+
     let mut all_quotes: Vec<String> = Vec::new();
     if let Some(arr) = ws.pointer("/steps/1/interviews").and_then(|v| v.as_array()) {
         for (i, rec) in arr.iter().enumerate() {
             let who_i = rec.get("interviewee").and_then(|v| v.as_str()).unwrap_or("").trim();
             let q = rec.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let beh = rec.get("behavior").and_then(|v| v.as_str()).unwrap_or("").trim();
             let ctx = rec.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if !q.is_empty() || !ctx.is_empty() {
+            if !q.is_empty() || !beh.is_empty() || !ctx.is_empty() {
                 let label = if who_i.is_empty() { format!("受访者{}", i + 1) } else { who_i.to_string() };
-                all_quotes.push(format!("【{label}】原话：「{q}」 情境：{ctx}"));
+                all_quotes.push(format!("【{label}】原话：「{q}」；观察：{}", if beh.is_empty() { ctx } else { beh }));
             }
         }
     }
-    let quotes_summary = if !all_quotes.is_empty() {
-        all_quotes.join("\n  ")
+    let quotes_summary = if all_quotes.is_empty() {
+        s2.get("一句原话").and_then(|v| v.as_str()).unwrap_or("（暂无访谈原话）").to_string()
     } else {
-        s2.get("一句原话").and_then(|v| v.as_str()).unwrap_or("").to_string()
+        all_quotes.join("\n")
     };
     let prompt = format!(
-        "请根据以下调研证据生成用户画像卡 6 个便签板块（每板块 6 条，每条 4-12 字）及职位、行业、区域：\n- 画像侧重点：{focus}\n- 目标用户：{who}\n- 核心需求：{need}\n- 遇到的问题：{prob}\n- 多场访谈原话与情境：\n  {quotes_summary}"
+        "你是设计思维用户研究专家。请为下面这位候选用户画像生成一张完整的 A1 用户画像卡内容，必须严格按字段含义填写，绝不能把姓名、地名或标签误填到其他板块。\n\
+        【项目主题】{topic}\n\
+        【本画像】称呼：{person_name}；类型标签：{tagline}；身份：{role}；定位：{summary}；核心需求：{need}；典型场景：{scene}；核心阻碍：{barrier}；理想结果：{outcome}\n\
+        【画像侧重/小组讨论意见】{focus}\n\
+        【访谈证据】\n{quotes_summary}\n\n\
+        字段要求：\n\
+        - 姓名：中国人的姓名或称呼（如「老张」「李阿姨」），只写称呼，不含标签；性别：男或女；年龄：如「52岁」；\n\
+        - 职位：具体职业或角色；行业：所属行业；区域：中国的城市或地区（如「沈阳」「长三角」），不是姓名；教育水平、家庭情况、收入水平：各一句简短描述；\n\
+        - 用户描述：6 条，他是谁（身份、年龄段、生活或工作状态、性格），每条 6-14 字；\n\
+        - 目标和需求：6 条，他想达成什么、需要什么；\n\
+        - 行为与偏好：6 条，他在该场景下的具体行为习惯与偏好；\n\
+        - 痛点和挑战：6 条，具体困难、阻碍与烦恼；\n\
+        - 动机：6 条，驱使他行动的内在原因；\n\
+        - 影响因素：6 条，影响他决策与使用的外部因素（人、环境、制度、技术）。\n\
+        六个板块 36 条内容不得互相重复，每条 6-14 字，必须与上述画像和访谈证据一致，不得编造证据之外的离奇事实。"
     );
-    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.35, 900).await {
-        if res.get("用户描述").and_then(|v| v.as_array()).map(|a| a.len() >= 3).unwrap_or(false) {
-            return (res, true);
+    if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.35, 1400).await {
+        let text_of = |k: &str| -> String { res.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string() };
+        let fb_text = |k: &str| -> String { fallback.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string() };
+
+        let name_out = {
+            let (n, _) = split_persona_name(&text_of("姓名"));
+            if n.chars().count() >= 1 && n.chars().count() <= 8 { n } else { person_name.clone() }
+        };
+        let gender_out = {
+            let g = text_of("性别");
+            if g.contains('女') { "女".to_string() } else if g.contains('男') { "男".to_string() } else if !gender_guess.is_empty() { gender_guess.clone() } else { fb_text("性别") }
+        };
+        let age_out = {
+            let a = text_of("年龄");
+            parse_age(&a).map(|n| format!("{n}岁")).unwrap_or_else(|| fb_text("年龄"))
+        };
+        let job_out = {
+            let j = text_of("职位");
+            if j.is_empty() || j == name_out || j.chars().count() > 20 { fb_text("职位") } else { j }
+        };
+        let industry_out = {
+            let i = text_of("行业");
+            if i.is_empty() || i == name_out || i == job_out || i.chars().count() > 20 { fb_text("行业") } else { i }
+        };
+        let region_out = {
+            let r = text_of("区域");
+            if r.is_empty() || r == name_out || r == job_out || r.chars().count() > 14 { fb_text("区域") } else { r }
+        };
+        let pick = |k: &str| -> String {
+            let v = text_of(k);
+            if v.is_empty() || v.chars().count() > 40 { fb_text(k) } else { v }
+        };
+
+        let mut seen = std::collections::HashSet::new();
+        let mut section = |key: &str| -> Vec<String> {
+            let primary: Vec<String> = res
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).collect())
+                .unwrap_or_default();
+            let fb_items: Vec<String> = fallback
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            fill_section(primary, fb_items, &[], &mut seen)
+        };
+        let desc = section("用户描述");
+        let goal = section("目标和需求");
+        let beh = section("行为与偏好");
+        let pain = section("痛点和挑战");
+        let motiv = section("动机");
+        let factor = section("影响因素");
+
+        let valid = [&desc, &goal, &beh, &pain, &motiv, &factor].iter().all(|s| s.len() == 6);
+        if valid {
+            let out = json!({
+                "姓名": name_out,
+                "性别": gender_out,
+                "年龄": age_out,
+                "职位": job_out,
+                "行业": industry_out,
+                "区域": region_out,
+                "教育水平": pick("教育水平"),
+                "家庭情况": pick("家庭情况"),
+                "收入水平": pick("收入水平"),
+                "用户描述": desc,
+                "目标和需求": goal,
+                "行为与偏好": beh,
+                "痛点和挑战": pain,
+                "动机": motiv,
+                "影响因素": factor,
+            });
+            return (out, true);
         }
     }
     (fallback, false)

@@ -174,10 +174,10 @@ main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:2fr 1fr 1fr}
 .discovery .quote{border-left:5px solid #b83a3a;background:#fdf3f3}
 .discovery .quote div{font:700 22px "Songti SC",serif}
 main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto 1fr 1fr}
-.persona-hero{grid-column:1/-1;display:grid;grid-template-columns:156px minmax(0,1fr);gap:12px;align-items:stretch}
-.persona-portrait-box{border:1px solid #d8d3ca;border-radius:10px;background:#faf8f4;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:142px;position:relative}
-.persona-portrait-box img{width:100%;height:100%;min-height:142px;max-height:190px;object-fit:cover;display:block}
-.persona-portrait-cap{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.62));color:#fff;font-size:11px;font-weight:600;padding:12px 8px 5px;text-align:center}
+.persona-hero{grid-column:1/-1;display:grid;grid-template-columns:168px minmax(0,1fr);gap:12px;align-items:stretch}
+.persona-portrait-box{border:1px solid #d8d3ca;border-radius:10px;background:#faf8f4;overflow:hidden;display:flex;flex-direction:column;align-items:stretch;justify-content:center;min-height:176px;position:relative}
+.persona-portrait-box img{width:100%;height:100%;flex:1 1 auto;min-height:176px;object-fit:cover;object-position:center 20%;display:block}
+.persona-portrait-cap{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.68));color:#fff;font-size:11.5px;font-weight:600;padding:14px 8px 6px;text-align:center}
 .persona-portrait-empty{padding:12px;text-align:center;font-size:11.5px;color:#8a847b;line-height:1.4}
 .identity-grid{display:grid;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .identity-grid .field{padding:8px}
@@ -381,27 +381,77 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   });
 
-  // Card 2-1: Add interviewee & goal context strip + clean field-note writing lines
+  // Card 2-1: Add interviewee & goal context strip + Design Thinking Interview Best Practices (replace old blank notes area!)
   if (cardIndex === 1) {
     const interviewee = st.fields['访谈对象'] || '';
     const goal = st.fields['想了解什么'] || '';
     if (interviewee || goal) {
       const meta = doc.createElement('div');
       meta.className = 'interview-meta-bar';
-      meta.style.cssText = 'display:grid;grid-template-columns:1fr 1.4fr;gap:12px;padding:10px 14px;background:#faf8f4;border:1px solid #e6e2da;border-radius:8px;font-size:13px;line-height:1.5';
-      meta.innerHTML = `<div><strong style="color:#b83a3a;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈对象', 'Interviewee')}</strong><span>${escapeHtml(interviewee || '—')}</span></div><div><strong style="color:#0a7a61;font-size:11.5px;display:block;margin-bottom:2px">${t('访谈目标', 'Interview Goal')}</strong><span>${escapeHtml(goal || '—')}</span></div>`;
+      meta.style.cssText = 'display:grid;grid-template-columns:1fr 1.4fr;gap:12px;padding:8px 12px;background:#faf8f4;border:1px solid #e6e2da;border-radius:8px;font-size:12.5px;line-height:1.45';
+      meta.innerHTML = `<div><strong style="color:#b83a3a;font-size:11px;display:block;margin-bottom:2px">${t('访谈对象', 'Interviewee')}</strong><span>${escapeHtml(interviewee || '—')}</span></div><div><strong style="color:#0a7a61;font-size:11px;display:block;margin-bottom:2px">${t('访谈目标', 'Interview Goal')}</strong><span>${escapeHtml(goal || '—')}</span></div>`;
       doc.querySelector('.rule')?.after(meta);
     }
-    doc.querySelectorAll('main .field').forEach((f) => {
-      const tb = f.querySelector('[role=textbox]') as HTMLElement | null;
-      if (tb) tb.style.flex = '0 0 auto';
-      const noteBlock = doc.createElement('div');
-      noteBlock.className = 'field-notes-lines';
-      noteBlock.style.cssText = 'margin-top:auto;padding-top:10px;border-top:1px dashed #e2ded5;flex:none';
-      noteBlock.innerHTML = `<span style="display:block;font-size:11px;color:#8a857c;margin-bottom:6px;font-weight:600">${t('现场访谈速记区（打印后手写记录）', 'Field Notes (Handwritten during interview)')}</span>` +
-        Array.from({ length: 4 }, () => `<p style="margin:0;height:26px;border-bottom:1px dashed #dfdad0">&nbsp;</p>`).join('');
-      f.append(noteBlock);
-    });
+    const tips = doc.createElement('section');
+    tips.className = 'interview-best-practices';
+    tips.style.cssText = 'margin-top:4px;padding:10px 12px;background:#fcfbf8;border:1px solid #e4dfd5;border-radius:10px;font-size:11px;line-height:1.45;color:#2c2a27';
+    tips.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #ece7de">
+        <strong style="font-size:12px;color:#b83a3a">💡 ${t('设计思维访谈最佳实践指南', 'Design Thinking Interview Best Practices')}</strong>
+        <span style="font-size:11px;color:#555;font-weight:600">${t('核心原则：理解用户的真实行为、痛点和需求，而不是验证自己的想法。', 'Goal: Understand real user behaviors, pain points & needs — not validate your own idea.')}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+        <div style="background:#fff;border:1px solid #ece7de;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#1b1d1f;margin-bottom:3px">① ${t('用户是谁？', 'Who is the user?')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#4a4742">
+            <li>${t('请简单介绍一下自己。', 'Tell me briefly about yourself.')}</li>
+            <li>${t('您的角色和职责是什么？', 'What are your role and responsibilities?')}</li>
+            <li>${t('您平时是如何完成这项工作的？', 'How do you normally do this task?')}</li>
+          </ul>
+        </div>
+        <div style="background:#fff;border:1px solid #ece7de;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#1b1d1f;margin-bottom:3px">② ${t('发生了什么？', 'What happened?')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#4a4742">
+            <li>${t('请分享最近一次相关经历。', 'Share a recent relevant experience.')}</li>
+            <li>${t('当时发生了什么？', 'What happened at that moment?')}</li>
+            <li>${t('您是如何处理的？整个过程是怎样的？', 'How did you handle it? Walk me through it.')}</li>
+          </ul>
+        </div>
+        <div style="background:#fff;border:1px solid #ece7de;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#1b1d1f;margin-bottom:3px">③ ${t('最大的痛点是什么？', 'Biggest pain points?')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#4a4742">
+            <li>${t('哪个环节最困难 / 最耗时？', 'Which part is hardest / most time-consuming?')}</li>
+            <li>${t('哪个环节最容易出错？', 'Which step is most error-prone?')}</li>
+            <li>${t('为什么这是个问题？', 'Why is this a problem for you?')}</li>
+          </ul>
+        </div>
+        <div style="background:#fff;border:1px solid #ece7de;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#1b1d1f;margin-bottom:3px">④ ${t('目前如何解决？', 'Current workarounds?')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#4a4742">
+            <li>${t('您现在使用什么方法或工具？', 'What tools or methods do you use now?')}</li>
+            <li>${t('哪些地方做得不错？', 'What works well today?')}</li>
+            <li>${t('哪些地方仍然不满意？', 'What still frustrates you?')}</li>
+          </ul>
+        </div>
+        <div style="background:#fff;border:1px solid #ece7de;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#1b1d1f;margin-bottom:3px">⑤ ${t('最希望改善什么？', 'What to improve most?')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#4a4742">
+            <li>${t('如果问题被解决，最理想的结果是什么？', 'What would the ideal outcome look like?')}</li>
+            <li>${t('您最希望改善什么？', 'What do you most want improved?')}</li>
+            <li>${t('对您来说最重要的价值是什么？', 'What value matters most to you?')}</li>
+          </ul>
+        </div>
+        <div style="background:#fff8ec;border:1px solid #f0d7a8;border-radius:7px;padding:6px 8px">
+          <strong style="display:block;font-size:11.5px;color:#92400e;margin-bottom:3px">🔍 ${t('深度追问（持续使用）', 'Deep Probing (Use Continuously)')}</strong>
+          <ul style="margin:0;padding-left:14px;color:#78350f">
+            <li>${t('为什么？ / 为什么这样做？', 'Why? / Why did you do it that way?')}</li>
+            <li>${t('能举个例子吗？最近一次是什么时候？', 'Can you give an example? When was the last time?')}</li>
+            <li>${t('当时您是怎么想的？', 'What were you thinking at that moment?')}</li>
+          </ul>
+        </div>
+      </div>
+    `;
+    doc.querySelector('main')?.after(tips);
   }
 
   // Card 1-1: Highlight chosen proposition

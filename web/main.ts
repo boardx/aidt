@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.34';
+let appVersion = '2.2.35';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -627,7 +627,7 @@ let facilitatorCompact = typeof window !== 'undefined' && window.innerHeight <= 
 // Unsent user input drafts (preserved across re-renders & voice/status updates)
 const composerDrafts: Record<number, string> = {};
 const fieldDrafts: Record<string, string> = {};
-const TRACKED_FIELD_IDS = ['interview-transcript', 'discovery-scene', 'discovery-behavior', 'fact-input'] as const;
+const TRACKED_FIELD_IDS = ['discovery-scene', 'discovery-behavior', 'fact-input'] as const;
 
 function clearAllInputDrafts() {
   for (const key of Object.keys(composerDrafts)) {
@@ -732,6 +732,8 @@ let step2MagicBusy = false;
 let step2AudioUploadBusy = false;
 let step2DocUploadBusy = false;
 let step3PortraitBusy = false;
+let shouldScrollConvToBottom = false;
+let step2TranscriptSaveTimer: number | null = null;
 const autoPersonaPhotoAttempted = new Set<string>();
 
 function getSavedRightPanePct(): number {
@@ -3296,6 +3298,18 @@ function renderStage() {
         </div>
   `;
 
+  // Preserve scroll positions across re-renders so button clicks never make the UI jump!
+  const prevConvEl =
+    renderedPage === idx && appEl.classList.contains('stage')
+      ? (appEl.querySelector('#conversation') as HTMLElement | null)
+      : null;
+  const prevScroll = prevConvEl ? { top: prevConvEl.scrollTop, sig: prevConvEl.dataset.sig || '' } : null;
+  const prevArtifactEl =
+    renderedPage === idx && appEl.classList.contains('stage')
+      ? (appEl.querySelector('.artifact-panel') as HTMLElement | null)
+      : null;
+  const prevArtifactScroll = prevArtifactEl ? prevArtifactEl.scrollTop : null;
+
   const existingChatPanel = renderedPage === idx && appEl.classList.contains('stage')
     ? (appEl.querySelector('.chat-panel') as HTMLElement | null)
     : null;
@@ -3800,7 +3814,18 @@ function renderStage() {
   if (savedIndexes.length) mountArtifactIframes();
 
   const conv = appEl.querySelector('#conversation') as HTMLElement;
-  conv.scrollTop = conv.scrollHeight;
+  const convSig = `${idx}:${st.notes?.length || 0}:${pendingUserMessage ? 1 : 0}`;
+  if (shouldScrollConvToBottom || !prevScroll) {
+    conv.scrollTop = conv.scrollHeight;
+  } else {
+    conv.scrollTop = prevScroll.top;
+  }
+  shouldScrollConvToBottom = false;
+  conv.dataset.sig = convSig;
+  if (prevArtifactScroll !== null) {
+    const newArtifactEl = appEl.querySelector('.artifact-panel') as HTMLElement | null;
+    if (newArtifactEl) newArtifactEl.scrollTop = prevArtifactScroll;
+  }
 }
 
 // Prevent accidental Finder/browser file drops from navigating away in macOS WKWebView
@@ -4113,6 +4138,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             ];
       const activeId = st.activeInterviewId || list[0]?.id || 'int-1';
       const activeRec = list.find((r) => r.id === activeId) || list[0];
+      const tKey = `s2-transcript-${activeId}`;
       const isRecComplete = (r: typeof activeRec) =>
         Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim()));
       const completedCount = list.filter(isRecComplete).length;
@@ -4139,8 +4165,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       addBtn.textContent = t('+ 新建访谈对象', '+ Add Participant');
       addBtn.onclick = async () => {
         if (interviewRecording) stopInterviewRecording(false);
-        interviewTranscriptDraft = null;
-        delete fieldDrafts['interview-transcript'];
+        if (step2TranscriptSaveTimer !== null) {
+          clearTimeout(step2TranscriptSaveTimer);
+          step2TranscriptSaveTimer = null;
+        }
         delete fieldDrafts[`s2-quote-${activeId}`];
         delete fieldDrafts[`s2-obs-${activeId}`];
         await runStepAction(1, { action: 'add_interview' }, [2]);
@@ -4162,8 +4190,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         pill.onclick = () => {
           if (isAct) return;
           if (interviewRecording) stopInterviewRecording(false);
-          interviewTranscriptDraft = null;
-          delete fieldDrafts['interview-transcript'];
+          if (step2TranscriptSaveTimer !== null) {
+            clearTimeout(step2TranscriptSaveTimer);
+            step2TranscriptSaveTimer = null;
+          }
           void runStepAction(1, { action: 'select_interview', interviewId: rec.id }, [2]);
         };
         pillRow.append(pill);
@@ -4269,6 +4299,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const transcriptTa = document.createElement('textarea');
       transcriptTa.id = 'interview-transcript';
+      transcriptTa.dataset.owner = activeId;
       transcriptTa.rows = 4;
       transcriptTa.placeholder = t(
         '点击上方「现场实时录音」或「上传录音/文本文件」，也可以直接在此粘贴或补充访谈对话记录…',
@@ -4276,27 +4307,26 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       );
       transcriptTa.style.cssText = 'width:100%;min-height:96px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;resize:vertical;background:#fff;font-size:13px;line-height:1.55';
       const currentTranscript =
-        fieldDrafts['interview-transcript'] ??
-        interviewTranscriptDraft ??
+        fieldDrafts[tKey] ??
         activeRec.transcript ??
-        st.interviewTranscript ??
         '';
       transcriptTa.value = currentTranscript;
       transcriptTa.disabled = busy;
 
-      let interviewSaveTimer: number | null = null;
       const persistInterviewDraft = (text: string) => {
         if (!workshop) return;
         const clean = text.trim();
-        if (interviewSaveTimer !== null) clearTimeout(interviewSaveTimer);
-        interviewSaveTimer = window.setTimeout(async () => {
-          interviewSaveTimer = null;
+        const ownerId = activeId;
+        if (step2TranscriptSaveTimer !== null) clearTimeout(step2TranscriptSaveTimer);
+        step2TranscriptSaveTimer = window.setTimeout(async () => {
+          step2TranscriptSaveTimer = null;
           if (!workshop) return;
           try {
             const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/1/action`, {
               method: 'POST',
               body: JSON.stringify({
                 action: 'save_interview_transcript',
+                interviewId: ownerId,
                 transcript: clean,
                 interviewee: nameInput.value.trim() || undefined,
               }),
@@ -4313,8 +4343,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       };
 
       transcriptTa.addEventListener('input', () => {
-        interviewTranscriptDraft = transcriptTa.value;
-        fieldDrafts['interview-transcript'] = transcriptTa.value;
+        fieldDrafts[tKey] = transcriptTa.value;
         persistInterviewDraft(transcriptTa.value);
       });
       dataBox.append(transcriptTa);
@@ -4351,15 +4380,14 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           if (!text) {
             showToast(t('音频已处理，但未识别到清晰人声，请检查音频内容或尝试转为 WAV/MP3 后重试', 'No clear speech detected in audio'), 'warn', 4500);
           } else {
-            const prev = (transcriptTa.value || fieldDrafts['interview-transcript'] || activeRec.transcript || '').trim();
+            const prev = (transcriptTa.value || fieldDrafts[tKey] || activeRec.transcript || '').trim();
             const merged = prev ? `${prev}\n${text}` : text;
-            interviewTranscriptDraft = merged;
-            fieldDrafts['interview-transcript'] = merged;
+            fieldDrafts[tKey] = merged;
             const liveTa = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
-            if (liveTa) liveTa.value = merged;
+            if (liveTa && liveTa.dataset.owner === activeId) liveTa.value = merged;
             await runStepAction(
               1,
-              { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
+              { action: 'save_interview_transcript', interviewId: activeId, transcript: merged, interviewee: nameInput.value.trim() || undefined },
               []
             );
             showToast(t(`✓ 已完成「${file.name}」转写（共 ${text.length} 字）并填入文本框`, `✓ Transcribed "${file.name}" (${text.length} chars)`), 'ok', 4000);
@@ -4408,15 +4436,14 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             showToast(t('未能从文档中提取到有效文字，请确认文档非纯图片扫描件', 'No readable text found in document'), 'warn', 4000);
             return;
           }
-          const prev = (transcriptTa.value || fieldDrafts['interview-transcript'] || activeRec.transcript || '').trim();
+          const prev = (transcriptTa.value || fieldDrafts[tKey] || activeRec.transcript || '').trim();
           const merged = prev ? `${prev}\n${text}` : text;
-          interviewTranscriptDraft = merged;
-          fieldDrafts['interview-transcript'] = merged;
+          fieldDrafts[tKey] = merged;
           const liveTa = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
-          if (liveTa) liveTa.value = merged;
+          if (liveTa && liveTa.dataset.owner === activeId) liveTa.value = merged;
           await runStepAction(
             1,
-            { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
+            { action: 'save_interview_transcript', interviewId: activeId, transcript: merged, interviewee: nameInput.value.trim() || undefined },
             []
           );
           showToast(t(`✓ 已导入文档「${file.name}」（共 ${text.length} 字）`, `✓ Imported "${file.name}" (${text.length} chars)`), 'ok', 4000);
@@ -4453,11 +4480,11 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
         step2LiveRecorder = startSenseVoiceLiveRecorder({
           onText: (chunk) => {
-            const ta = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
-            const prev = (ta?.value || interviewTranscriptDraft || '').trim();
+            const taRaw = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            const ta = taRaw && taRaw.dataset.owner === activeId ? taRaw : null;
+            const prev = (ta?.value || fieldDrafts[tKey] || '').trim();
             const merged = prev ? `${prev}\n${chunk}` : chunk;
-            interviewTranscriptDraft = merged;
-            fieldDrafts['interview-transcript'] = merged;
+            fieldDrafts[tKey] = merged;
             if (ta) {
               ta.value = merged;
               ta.scrollTop = ta.scrollHeight;
@@ -4666,9 +4693,20 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         thumb.alt = t('现场照片', 'Field photo');
         thumb.style.cssText = 'height:72px;width:auto;max-width:130px;object-fit:cover;border-radius:6px;border:1px solid var(--border)';
         const tipSpan = document.createElement('span');
-        tipSpan.style.cssText = 'font-size:12.5px;color:var(--ok);font-weight:600';
+        tipSpan.style.cssText = 'font-size:12.5px;color:var(--ok);font-weight:600;flex:1;min-width:140px';
         tipSpan.textContent = t('✓ 已上传照片（点击或拖入新图片可更换）', '✓ Photo uploaded (click or drop to replace)');
-        photoDrop.append(thumb, tipSpan);
+        const delPhotoBtn = document.createElement('button');
+        delPhotoBtn.id = 'btn-s2-delete-photo';
+        delPhotoBtn.type = 'button';
+        delPhotoBtn.className = 'ghost';
+        delPhotoBtn.style.cssText = 'font-size:12px;padding:4px 10px;color:#b91c1c;border-color:#fca5a5;background:#fff';
+        delPhotoBtn.disabled = busy;
+        delPhotoBtn.textContent = t('🗑 删除照片', '🗑 Delete Photo');
+        delPhotoBtn.onclick = (e) => {
+          e.stopPropagation();
+          void runStepAction(1, { action: 'delete_discovery_photo' }, [2]);
+        };
+        photoDrop.append(thumb, tipSpan, delPhotoBtn);
       } else {
         const emptySpan = document.createElement('span');
         emptySpan.style.cssText = 'font-size:12.5px;color:var(--muted)';
@@ -4705,8 +4743,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
         delete fieldDrafts[quoteKey];
         delete fieldDrafts[obsKey];
-        delete fieldDrafts['interview-transcript'];
-        interviewTranscriptDraft = null;
         selectedCard = 2; // Automatically show the right-hand Discovery Cards panel!
         await runStepAction(
           1,
@@ -4923,6 +4959,21 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         };
 
         pActions.append(genImgBtn, uploadImgBtn, uploadImgInput);
+        if (currentPortrait) {
+          const delPersonaImgBtn = document.createElement('button');
+          delPersonaImgBtn.id = 'btn-s3-delete-portrait';
+          delPersonaImgBtn.type = 'button';
+          delPersonaImgBtn.className = 'ghost';
+          delPersonaImgBtn.style.cssText = 'font-size:12px;padding:5px 10px;color:#b91c1c;border-color:#fca5a5';
+          delPersonaImgBtn.disabled = busy || step3PortraitBusy;
+          delPersonaImgBtn.textContent = t('🗑 删除照片', '🗑 Delete Photo');
+          delPersonaImgBtn.onclick = async () => {
+            autoPersonaPhotoAttempted.add(portraitKey);
+            await runStepAction(2, { action: 'delete_persona_photo', personaId: activePersona.id }, [3]);
+            showToast(t('✓ 已清空当前用户画像照片', '✓ Persona portrait cleared'), 'ok');
+          };
+          pActions.append(delPersonaImgBtn);
+        }
         portraitInfo.append(pActions);
         portraitCard.append(thumbBox, portraitInfo);
         multiBox.append(portraitCard);
@@ -6911,6 +6962,7 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
     progressMsg: initProgressMsg,
     progressPct: stagedImgs.length > 0 ? 5 : undefined,
   };
+  shouldScrollConvToBottom = true;
   busy = true;
   renderTopbar();
   render();
@@ -7970,7 +8022,7 @@ function render() {
       !restored.disabled &&
       (restored instanceof HTMLTextAreaElement || restored instanceof HTMLInputElement)
     ) {
-      restored.focus();
+      restored.focus({ preventScroll: true });
       if (activeSelStart !== null && activeSelEnd !== null && typeof restored.setSelectionRange === 'function') {
         try {
           restored.setSelectionRange(activeSelStart, activeSelEnd);
