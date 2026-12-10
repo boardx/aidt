@@ -882,6 +882,13 @@ async fn api_update_check() -> impl IntoResponse {
                 }
                 if let Some(arr) = m.get("notes").and_then(|x| x.as_array()) {
                     notes = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                } else if let Some(s) = m.get("notes").and_then(|x| x.as_str()) {
+                    notes = s
+                        .lines()
+                        .map(|l| l.trim())
+                        .filter(|l| !l.is_empty())
+                        .map(|l| l.to_string())
+                        .collect();
                 }
                 if let Some(p) = m.get("downloadPageUrl").and_then(|x| x.as_str()) {
                     if !p.trim().is_empty() {
@@ -891,6 +898,16 @@ async fn api_update_check() -> impl IntoResponse {
                 if let Some(plat) = m.get(platform) {
                     download_url = plat.get("url").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                     filename = plat.get("filename").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                }
+                if filename.is_empty() {
+                    filename = if platform == "windows" {
+                        format!("AIDT-Setup-{latest}-x64.exe")
+                    } else {
+                        format!("AIDT-{latest}-arm64.dmg")
+                    };
+                }
+                if download_url.is_empty() || download_url.contains("github.com/boardx/aidt/releases/download/") {
+                    download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
                 }
             }
         }
@@ -946,9 +963,9 @@ async fn api_update_status() -> impl IntoResponse {
 }
 
 async fn api_update_download(Json(body): Json<Value>) -> Response {
-    let url = body.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let raw_url = body.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let filename_raw = body.get("filename").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if url.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
+    if raw_url.is_empty() || (!raw_url.starts_with("https://") && !raw_url.starts_with("http://")) {
         return json_err(StatusCode::BAD_REQUEST, "无效的安装包下载地址");
     }
     let cur = get_update_state();
@@ -959,7 +976,13 @@ async fn api_update_download(Json(body): Json<Value>) -> Response {
     let filename = if !filename_raw.is_empty() {
         filename_raw.replace(['/', '\\', ':'], "-")
     } else {
-        url.rsplit('/').next().unwrap_or("AIDT-Update").to_string()
+        raw_url.rsplit('/').next().unwrap_or("AIDT-Update").to_string()
+    };
+    // Always accelerate in-app installer downloads via Aliyun OSS (Hangzhou) instead of slow GitHub Releases
+    let url = if raw_url.contains("github.com/boardx/aidt/releases/download/") {
+        format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}")
+    } else {
+        raw_url
     };
 
     let downloads_dir = std::env::var("HOME")
