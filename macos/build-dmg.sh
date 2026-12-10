@@ -56,10 +56,15 @@ cp -R "$root/public" "$app/Contents/Resources/app/public"
 cp -R "$root/voice" "$app/Contents/Resources/app/voice"
 cp -R "$root/image-engine" "$app/Contents/Resources/app/image-engine"
 
-speech_src="${AIDT_SPEECH_RUNTIME:-$root/speech-output}"
+speech_src="${AIDT_SPEECH_RUNTIME:-$root/third_party/kokoro-tts-macos}"
+if [ ! -d "$speech_src" ] && [ -d "$root/speech-output" ]; then
+  speech_src="$root/speech-output"
+fi
 if [ -d "$speech_src" ]; then
-  echo "    内置开源神经语音引擎 Qwen3-TTS Q5_K..."
+  echo "    内置统一离线神经网络语音引擎 AIDT Kokoro v1.1-zh..."
   cp -R "$speech_src" "$app/Contents/Resources/speech-output"
+  rm -rf "$app/Contents/Resources/speech-output/src"
+  chmod +x "$app/Contents/Resources/speech-output/aidt-kokoro" 2>/dev/null || true
 fi
 
 stt_src="${AIDT_STT_RUNTIME:-$root/third_party/stt-runtime-macos}"
@@ -130,7 +135,7 @@ echo "5/6 执行本机签名校验..."
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-server"
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
 if [ -d "$app/Contents/Resources/speech-output" ]; then
-  find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "speech" \) -exec codesign --force --sign - {} \;
+  find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "speech" -o -name "aidt-kokoro" \) -exec codesign --force --sign - {} \;
 fi
 if [ -d "$app/Contents/Resources/ollama-runtime" ]; then
   find "$app/Contents/Resources/ollama-runtime" -type f \( -name "*.dylib" -o -name "*.so" -o -name "ollama" \) -exec codesign --force --sign - {} \;

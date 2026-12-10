@@ -134,6 +134,10 @@ export class FacilitatorVoiceController {
     return this.active;
   }
 
+  isSpeaking() {
+    return this.speaking;
+  }
+
   stopSpeaking() {
     if (this.ttsAbort) {
       this.ttsAbort.abort();

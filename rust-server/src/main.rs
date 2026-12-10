@@ -290,6 +290,48 @@ async fn api_forma_status(State(state): State<Arc<AppState>>) -> impl IntoRespon
     Json(status)
 }
 
+async fn api_forma_sand3d_search(Json(body): Json<Value>) -> Response {
+    let query = body.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let context = body.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let limit = body.get("limit").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+    let model = body
+        .pointer("/engine/model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let port = body
+        .pointer("/engine/port")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(11434) as u16;
+    match forma::search_sand3d_hf(query, context, limit, model, port).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn api_forma_sand3d_object(AxumPath(id): AxumPath<String>) -> Response {
+    match forma::fetch_sand3d_object(&id).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn api_forma_sand3d_asset(Query(params): Query<HashMap<String, String>>) -> Response {
+    let path = params.get("path").map(|s| s.as_str()).unwrap_or("");
+    match forma::proxy_sand3d_asset(path).await {
+        Ok((bytes, mime)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))),
+                (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400")),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => json_err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
 async fn api_engine_test(Json(body): Json<Value>) -> Response {
     let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(11434) as u16;
     let requested_model = body
@@ -1644,10 +1686,6 @@ fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
     let idea_s = trim_chars(idea, 28);
     let outcome_s = trim_chars(outcome, 28);
 
-    let visual_bible = format!(
-        "固定主人公（{who_s}，统一外貌、发型与服装）、固定环境（{scene_s}）、电影感暖色调写实故事板插画、16:9 宽屏构图、无画面文字水印"
-    );
-
     // Dramatic pyramid structure: 6-step mode vs 9-step mode (adaptive for 3-12)
     let templates: Vec<(&str, String)> = if target_count <= 6 {
         vec![
@@ -1675,17 +1713,26 @@ fn default_storyboard_frames(ws: &Value, count: usize) -> Vec<Value> {
         ]
     };
 
+    let shots_zh = [
+        "远景建立镜头，完整展现建筑空间与真实环境陈设",
+        "中全景镜头，清晰呈现周围环境、关键物品与人物半身动作",
+        "过肩中全景镜头，前景是遭遇阻碍的现场物体，背景交代空间纵深",
+        "广角戏剧镜头，展现人物全身处境、环境光影反差与空间压迫感",
+        "中全景互动镜头，清晰拍出人物使用新方案时的动作与周边场景细节",
+        "温暖全景双人镜头，展现焕新后的真实环境与人与人之间的微笑互动",
+    ];
     templates
         .into_iter()
         .take(target_count)
         .enumerate()
         .map(|(i, (title, desc))| {
             let num = format!("{:02}", i + 1);
+            let shot = shots_zh[i % shots_zh.len()];
             json!({
                 "index": i,
                 "title": format!("{num} · {title}"),
                 "desc": desc,
-                "imagePrompt": format!("{visual_bible}；第{num}格关键瞬间（{title}）：{desc}；人物表情与肢体动作清晰可辨，光影与景别随戏剧张力递进")
+                "imagePrompt": format!("{shot}，真实地点在{scene_s}，画面中可见{who_s}的全身或半身动态与「{idea_s}」相关现场道具，自然环境光影，丰富背景层次，禁止大头照或画面文字")
             })
         })
         .collect()
@@ -1733,11 +1780,11 @@ async fn generate_storyboard_frames_llm(
     extra_context: &str,
     model: &str,
     port: u16,
-) -> Vec<Value> {
+) -> (String, Vec<Value>) {
     let target_count = count.clamp(3, 12);
     let fallback = default_storyboard_frames(ws, target_count);
     if model.trim().is_empty() {
-        return fallback;
+        return (String::new(), fallback);
     }
 
     // Gather comprehensive workshop context across Steps 01-05 (inferring missing fields naturally)
@@ -1770,37 +1817,33 @@ async fn generate_storyboard_frames_llm(
     let usage = ws.pointer("/steps/3/fields/使用过程").and_then(|v| v.as_str()).unwrap_or("").trim();
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").trim();
     let expected_outcome = ws.pointer("/steps/2/fields/期望结果").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let raw_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard").trim();
+    let raw_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("illustration").trim();
     let visual_style = match raw_style {
-        "illustration" => "温暖手绘水彩插画风格（柔和绘本笔触、暖色调光影、富有情感的人物表情，不要写实摄影）",
-        "wireframe" => "手绘线框草图风格（纸面清晰深色墨线、淡雅点缀色、简洁分镜构图）",
-        "modern-ui" => "现代极简扁平插画风格（明亮自然光、干净几何构图、柔和色彩）",
-        "industrial" => "工业设计产品概念渲染风格（棚拍自然光、清晰产品材质与结构细节）",
-        "photorealistic" => "真实纪实生活摄影风格（35mm 镜头、自然光影、真实人物与环境质感）",
-        _ => "电影感视觉故事板风格（富有张力的镜头景别、统一光影色彩与人物造型）",
+        "photorealistic" => "电影感真实场景摄影风格（24mm/35mm 电影广角镜头，完整展现建筑/房间/街道等真实空间纵深、自然光影与人物动作互动，绝非大头照）",
+        _ => "温暖手绘场景分镜插画风格（绘本水彩与水粉质感，全景与中全景交替呈现真实生活环境、关键道具与人物全身动作互动，暖色调光影，绝非大头照）",
     };
 
     let structure_guide = if target_count == 6 {
         "严格采用【6 步戏剧金字塔结构】：\n\
-        01 · 故事背景（介绍主人公、生活环境、目标及潜在需求）\n\
-        02 · 触发事件（具体事件打破平衡，揭示核心问题与影响）\n\
-        03 · 冲突升级（主人公尝试现有方法但遇阻失败，张力上升）\n\
-        04 · 高潮与危机（冲突顶点、关键选择与重要洞察）\n\
-        05 · 行动与转折（采用新解决方案，通过具体行动解决核心问题）\n\
-        06 · 结局与升华（问题解决后的新场景、人物成长与前后呼应）"
+        01 · 故事背景（远景/全景：交代主人公所处的真实生活或工作环境、日常目标与潜在需求）\n\
+        02 · 触发事件（中全景：具体事件打破平衡，展现环境中的变化与主人公面临的核心问题）\n\
+        03 · 冲突升级（过肩/中景：主人公在现场尝试现有办法却遇阻，展现周围环境阻碍与焦虑情绪）\n\
+        04 · 高潮与危机（广角戏剧镜头：困境达到顶点，展现人物全身处境与环境压迫感，产生关键洞察）\n\
+        05 · 行动与转折（中全景互动镜头：主人公启用新方案，在真实场景中展开具体操作或与他人协作）\n\
+        06 · 结局与升华（温暖全景：展示问题解决后的焕新场景、人与人之间的温暖互动与开篇呼应）"
     } else if target_count == 9 {
         "严格采用【9 步戏剧金字塔结构】：\n\
-        01 · 人物与环境（建立故事世界，介绍主人公身份、生活状态与环境）\n\
-        02 · 需求与目标（通过具体行为展示主人公的真实需求与目标）\n\
-        03 · 问题出现（触发事件揭示现实与期望差距，引发核心冲突）\n\
-        04 · 尝试与失败（尝试现有方法未奏效，困难逐渐升级）\n\
-        05 · 高潮与危机（矛盾最高点，遭遇重大挫折与艰难选择）\n\
-        06 · 关键洞察（获得新认知，看清真实需求并重新定义问题）\n\
-        07 · 解决方案与行动（使用新方案，通过具体互动与协作推动改变）\n\
-        08 · 结果与改变（展示方案发挥作用后的具体结果与体验变化）\n\
-        09 · 成长与未来（展示改变后的长期价值与未来，与开头形成呼应）"
+        01 · 人物与环境（远景/全景建立故事世界与主人公生活空间）\n\
+        02 · 需求与目标（中全景展示主人公具体行为与真实目标）\n\
+        03 · 问题出现（中景触发事件揭示现实与期待落差）\n\
+        04 · 尝试与失败（中全景展现尝试旧办法遇阻的过程）\n\
+        05 · 高潮与危机（广角镜头表现最大挫折与艰难处境）\n\
+        06 · 关键洞察（中景展现关键观察或启发，重新理解问题）\n\
+        07 · 解决方案与行动（中全景展示在现场使用新方案及与他人协作）\n\
+        08 · 结果与改变（全景呈现新方案带来的具体结果与环境变化）\n\
+        09 · 成长与未来（温暖远景/全景展现长期价值并与开头呼应）"
     } else {
-        "采用完整【戏剧金字塔结构】（开篇人物与环境 → 触发冲突 → 尝试遇阻 → 高潮危机与洞察 → 新方案行动转折 → 解决改变与开篇呼应），按目标场景数自然分配每一幕。"
+        "采用完整【戏剧金字塔结构】（开篇人物与环境 → 触发冲突 → 尝试遇阻 → 高潮危机与洞察 → 新方案行动转折 → 解决改变与开篇呼应），按目标场景数自然分配每一幕，并全程以全景/中全景场景镜头为主。"
     };
 
     let extra_block = if extra_context.trim().is_empty() {
@@ -1832,8 +1875,8 @@ async fn generate_storyboard_frames_llm(
     });
 
     let prompt = format!(
-        "你是一位专业电影编剧、戏剧叙事专家、视觉故事板设计师和 AI 图像提示词工程师。\n\
-        请根据以下设计思维工作坊输入（缺失字段请基于已有信息合理推理补全，但不得将虚构情节表述为已验证真实测试事实），生成恰好 {target_count} 格以人为中心、具有情感张力与因果逻辑的连贯故事板。\n\n\
+        "你是一位专业电影编剧、戏剧叙事专家与视觉故事板分镜导演。\n\
+        请根据以下设计思维工作坊输入（缺失字段请基于已有信息合理推理补全，不得将虚构情节表述为已验证真实测试事实），生成恰好 {target_count} 格以主人公视角展开、有细腻情绪与真实场景画面的连贯故事板。\n\n\
         【输入参数】\n\
         - story_theme：{theme}\n\
         - step_count：{target_count}\n\
@@ -1849,25 +1892,31 @@ async fn generate_storyboard_frames_llm(
         - image_aspect_ratio：16:9{extra_block}\n\n\
         【叙事结构要求】\n\
         {structure_guide}\n\n\
-        【视觉一致性与输出规范】\n\
-        1. 先在 visualBible 中明确固定主人公外貌（年龄、发型、面部特征、服装配饰）、核心环境与统一艺术风格。\n\
+        【严格输出规范】\n\
+        1. visualBible（35-60字）：简洁锁定主人公（姓名/身份、年龄、发型与服装颜色）、核心地点环境（如老旧小区楼道与客厅、高校图书馆、社区医院大厅等）与统一艺术风格。\n\
         2. frames 长度必须严格等于 {target_count}：\n\
-           - title：格式为「01 · 阶段名」（简洁有画面感）\n\
-           - desc：简洁旁白/画面说明（30-55 个中文字，交代人物行动、情感变化与因果，禁止粘贴大段方案说明书）\n\
-           - imagePrompt：完整可独立生图的中文画面提示词，必须重复固定主人公外貌与服装特征、场景环境与时间、人物具体动作与表情、关键物品/方案细节、景别构图与光影色彩、统一艺术风格与 16:9，且明确禁止画面内出现文字或水印；严禁写“与上一张相同的人物”。"
+           - title：格式严格为「01 · 简短画面标题」（如「01 · 暮色空巷」，4-8个字，不要写成「01 · 故事背景：xxx」）。\n\
+           - desc：以主人公的亲历视角讲述这一幕的真实故事（45-80 个中文字），写清楚主人公此刻身处什么具体环境、做了什么动作、心里有什么感受、如何承上启下；绝对禁止以「01 · 」「故事背景：」等序号或标题开头！\n\
+           - imagePrompt：专门用于 AI 绘画的**单场景分镜画面描述**（55-95 个中文字，严禁复制照抄 title 或 desc！）。必须按顺序写清：①景别（远景/全景/中全景/过肩镜头，严禁大头照或面部特写！）+ ②具体的物理环境、前景中景背景与建筑家具陈设 + ③主人公的全身或半身具体动作、与关键道具或他人的互动（简短带出固定服装）+ ④光线氛围与统一画风。禁止画面中出现任何文字或水印。"
     );
 
     if let Ok(res) = ollama::generate_json(
         model,
         port,
-        "你是专业电影编剧与视觉故事板设计师。严格输出符合 JSON Schema 的结果，不输出多余解释。",
+        "你是专业电影编剧与视觉故事板导演。严格输出符合 JSON Schema 的中文结果，确保 desc 以主人公视角生动叙事、imagePrompt 专注广角/全景真实场景画面且不重复文案。",
         &prompt,
         schema,
         0.55,
-        1800,
+        2400,
     )
     .await
     {
+        let visual_bible = res
+            .get("visualBible")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if let Some(arr) = res.get("frames").and_then(|v| v.as_array()) {
             if !arr.is_empty() {
                 let mut out = Vec::with_capacity(target_count);
@@ -1885,37 +1934,64 @@ async fn generate_storyboard_frames_llm(
                             format!("{num} · {raw_title}")
                         };
                         let mut clean_desc = desc.to_string();
-                        // Strip duplicated title/step prefix such as "01 · 人物与环境 " or "人物与环境："
+                        // Strip duplicated title, step number, or stage-name prefix (e.g. "01 · 故事背景：" or "故事背景：")
                         let bare_title = title
                             .trim_start_matches(|c: char| c.is_ascii_digit() || c == '·' || c == '.' || c == '、' || c == '-' || c == ' ')
                             .trim();
-                        for prefix in [title.as_str(), raw_title, bare_title] {
-                            if !prefix.is_empty() && clean_desc.starts_with(prefix) {
-                                clean_desc = clean_desc[prefix.len()..]
-                                    .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
-                                    .trim()
-                                    .to_string();
-                            }
-                        }
-                        if clean_desc.starts_with(&num) {
-                            let after_num = clean_desc[num.len()..]
+                        let stage_part = bare_title
+                            .split(|c| matches!(c, '：' | ':' | '—' | '-'))
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        let stage_keywords = [
+                            "故事背景", "触发事件", "冲突升级", "高潮与危机", "行动与转折", "结局与升华",
+                            "人物与环境", "需求与目标", "问题出现", "尝试与失败", "关键洞察", "解决方案与行动",
+                            "结果与改变", "成长与未来",
+                        ];
+                        // First strip leading number like "01 · " if followed by title/stage
+                        let trimmed_num_prefix = if clean_desc.starts_with(&num) {
+                            let rest = clean_desc[num.len()..]
                                 .trim_start_matches(|c: char| matches!(c, ' ' | '·' | '.' | '、' | '-' | '—' | ':' | '：'));
-                            if !bare_title.is_empty() && after_num.starts_with(bare_title) {
-                                clean_desc = after_num[bare_title.len()..]
-                                    .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
-                                    .trim()
-                                    .to_string();
+                            Some(rest.to_string())
+                        } else {
+                            None
+                        };
+                        if let Some(rest) = trimmed_num_prefix {
+                            clean_desc = rest;
+                        }
+                        let mut prefixes: Vec<&str> = vec![title.as_str(), raw_title, bare_title, stage_part];
+                        prefixes.extend_from_slice(&stage_keywords);
+                        for prefix in prefixes {
+                            if !prefix.is_empty() && clean_desc.starts_with(prefix) {
+                                let after = &clean_desc[prefix.len()..];
+                                let has_sep = after.starts_with(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'));
+                                if has_sep || prefix == title.as_str() || prefix == bare_title {
+                                    clean_desc = after
+                                        .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
+                                        .trim()
+                                        .to_string();
+                                }
                             }
                         }
                         let final_desc = if clean_desc.is_empty() {
                             fallback[i]["desc"].as_str().unwrap_or("").to_string()
                         } else {
-                            trim_chars(&clean_desc, 75)
+                            trim_chars(&clean_desc, 120)
                         };
-                        let final_prompt = if img_p.is_empty() {
+                        // Ensure imagePrompt does not repeat title or desc verbatim
+                        let mut clean_prompt = img_p.to_string();
+                        for dup in [title.as_str(), raw_title] {
+                            if !dup.is_empty() && clean_prompt.starts_with(dup) {
+                                clean_prompt = clean_prompt[dup.len()..]
+                                    .trim_start_matches(|c: char| matches!(c, ' ' | ':' | '：' | '-' | '—' | '·' | '.' | '、' | ',' | '，'))
+                                    .trim()
+                                    .to_string();
+                            }
+                        }
+                        let final_prompt = if clean_prompt.is_empty() {
                             fallback[i]["imagePrompt"].as_str().unwrap_or("").to_string()
                         } else {
-                            img_p.to_string()
+                            clean_prompt
                         };
                         out.push(json!({
                             "index": i,
@@ -1927,11 +2003,11 @@ async fn generate_storyboard_frames_llm(
                         out.push(fallback[i].clone());
                     }
                 }
-                return out;
+                return (visual_bible, out);
             }
         }
     }
-    fallback
+    (String::new(), fallback)
 }
 
 async fn api_step4_generate_storyboard_frame(
@@ -1978,8 +2054,8 @@ async fn api_step4_generate_storyboard_frame_sync(
     if frame_index >= 12 {
         return json_err(StatusCode::BAD_REQUEST, "分镜序号超出范围（0-11）");
     }
-    let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(9).clamp(1, 12) as usize;
-    let use_prev_ref = body.get("usePrevRef").and_then(|v| v.as_bool()).unwrap_or(true);
+    let total_frames = body.get("totalFrames").and_then(|v| v.as_u64()).unwrap_or(6).clamp(1, 12) as usize;
+    let use_prev_ref = body.get("usePrevRef").and_then(|v| v.as_bool()).unwrap_or(false);
     let img2img_strength = body.get("strength").and_then(|v| v.as_f64()).unwrap_or(0.74);
     let style = body
         .get("style")
@@ -1999,7 +2075,7 @@ async fn api_step4_generate_storyboard_frame_sync(
         .and_then(|p| p.get("steps"))
         .or_else(|| body.get("steps"))
         .and_then(|v| v.as_i64())
-        .unwrap_or(6);
+        .unwrap_or(8);
     let guidance_scale = sd_obj
         .and_then(|p| p.get("guidanceScale"))
         .and_then(|v| v.as_f64())
@@ -2215,6 +2291,11 @@ async fn api_step4_generate_3d(
         .and_then(|v| v.as_str())
         .map(|s| s.trim())
         .filter(|s| !s.is_empty());
+    let sand3d_ref_id = body
+        .get("sand3dRefId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
     let custom_script = body
         .get("customScript")
         .and_then(|v| v.as_str())
@@ -2250,6 +2331,7 @@ async fn api_step4_generate_3d(
         &iteration_note,
         custom_script,
         template_id,
+        sand3d_ref_id,
         &model,
         port,
     )
@@ -3519,17 +3601,6 @@ async fn api_step_action(
         ("set_prototype_config", 4) => {
             if let Some(sc) = body.get("scenario").and_then(|v| v.as_str()) {
                 ws["steps"][4]["prototypeScenario"] = json!(sc);
-                if sc == "storyboard" {
-                    let is_empty = ws["steps"][4]
-                        .get("storyboardFrames")
-                        .and_then(|v| v.as_array())
-                        .map(|a| a.is_empty())
-                        .unwrap_or(true);
-                    if is_empty {
-                        let init_frames = generate_storyboard_frames_llm(&ws, 6, "", &model, port).await;
-                        ws["steps"][4]["storyboardFrames"] = json!(init_frames);
-                    }
-                }
             }
             if let Some(st_val) = body.get("style").and_then(|v| v.as_str()) {
                 ws["steps"][4]["prototypeStyle"] = json!(st_val);
@@ -3564,7 +3635,10 @@ async fn api_step_action(
                         return;
                     };
                     let extra = collect_step_iteration_context(&latest_ws, 4, &feedback);
-                    let mut frames = generate_storyboard_frames_llm(&latest_ws, count, &extra, &bg_model, port).await;
+                    let (visual_bible, mut frames) = generate_storyboard_frames_llm(&latest_ws, count, &extra, &bg_model, port).await;
+                    if !visual_bible.is_empty() {
+                        latest_ws["steps"][4]["storyboardAnchor"] = json!(visual_bible);
+                    }
                     let needs_prompt_fill = lang == "en"
                         || frames.iter().any(|f| f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty());
                     if needs_prompt_fill {
@@ -3578,7 +3652,7 @@ async fn api_step_action(
                         let idea = latest_ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
                         let purpose = latest_ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
                         let hmw = latest_ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
-                        let style = latest_ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+                        let style = latest_ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("illustration");
                         let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &lang, &bg_model, port).await;
                         for (i, f) in frames.iter_mut().enumerate() {
                             if let Some(p) = prompts.get(i) {
@@ -3587,7 +3661,9 @@ async fn api_step_action(
                                 }
                             }
                         }
-                        latest_ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                        if !anchor.is_empty() {
+                            latest_ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                        }
                     }
                     let n = frames.len();
                     latest_ws["steps"][4]["storyboardFrames"] = json!(frames);
@@ -3613,7 +3689,10 @@ async fn api_step_action(
             }
 
             let extra = collect_step_iteration_context(&ws, 4, &feedback);
-            let mut frames = generate_storyboard_frames_llm(&ws, count, &extra, &model, port).await;
+            let (visual_bible, mut frames) = generate_storyboard_frames_llm(&ws, count, &extra, &model, port).await;
+            if !visual_bible.is_empty() {
+                ws["steps"][4]["storyboardAnchor"] = json!(visual_bible);
+            }
             let needs_prompt_fill = lang == "en"
                 || frames.iter().any(|f| f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty());
             if needs_prompt_fill {
@@ -3629,7 +3708,7 @@ async fn api_step_action(
                 let idea = ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("");
                 let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("");
                 let hmw = ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("");
-                let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("storyboard");
+                let style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("illustration");
                 let (anchor, prompts) = image::translate_storyboard_prompts(&pairs, idea, purpose, hmw, style, &lang, &model, port).await;
                 for (i, f) in frames.iter_mut().enumerate() {
                     if let Some(p) = prompts.get(i) {
@@ -3638,7 +3717,9 @@ async fn api_step_action(
                         }
                     }
                 }
-                ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                if !anchor.is_empty() {
+                    ws["steps"][4]["storyboardAnchor"] = json!(anchor);
+                }
             }
             let n = frames.len();
             ws["steps"][4]["storyboardFrames"] = json!(frames);
@@ -5277,6 +5358,9 @@ async fn main() {
         .route("/api/voice/stt", post(api_voice_stt))
         .route("/api/voice/extract-doc", post(api_voice_extract_doc))
         .route("/api/forma/status", get(api_forma_status))
+        .route("/api/forma/sand3d/search", post(api_forma_sand3d_search))
+        .route("/api/forma/sand3d/object/:id", get(api_forma_sand3d_object))
+        .route("/api/forma/sand3d/asset", get(api_forma_sand3d_asset))
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))
         .route("/api/image/test", post(api_image_test))

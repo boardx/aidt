@@ -1150,19 +1150,13 @@ pub async fn translate_storyboard_prompts(
     let is_en = lang.eq_ignore_ascii_case("en");
     let style_tag = if is_en {
         match style {
-            "wireframe" => "clean UX storyboard ink line art, crisp architectural sketch, subtle coral and blue highlights",
-            "modern-ui" => "clean modern editorial product storyboard illustration, bright daylight, crisp clear details",
-            "industrial" => "realistic industrial design storyboard concept art, clean studio daylight, sharp focus",
-            "photorealistic" => "realistic documentary lifestyle photograph, natural daylight, sharp focus, 35mm lens",
-            _ => "clean modern cinematic storyboard illustration, consistent character design, clear environment, crisp details",
+            "photorealistic" => "cinematic 24mm wide film still, natural environmental lighting, deep architectural background, full scene",
+            _ => "warm hand-drawn storybook watercolor illustration, wide environmental composition, detailed scenery, cozy lighting",
         }
     } else {
         match style {
-            "wireframe" => "手绘线框分镜草图风格，清晰墨线，局部暖色高亮",
-            "modern-ui" => "现代极简产品分镜插画风格，自然明亮日光，构图清晰",
-            "industrial" => "写实工业设计概念分镜风格，柔和自然光，材质细节清晰",
-            "photorealistic" => "真实纪实摄影风格，自然日光，35mm镜头质感，焦点清晰",
-            _ => "电影感写实故事板插画风格，人物外观前后一致，环境真实清晰",
+            "photorealistic" => "电影感真实广角场景摄影，24mm电影镜头，真实环境纵深与自然光影，非大头照",
+            _ => "温暖手绘水彩场景分镜插画，广角环境构图，建筑家具与道具细节清晰，暖色调光影，非大头照",
         }
     };
 
@@ -1191,27 +1185,27 @@ pub async fn translate_storyboard_prompts(
 
     let (sys_prompt, user_msg) = if is_en {
         (
-            "You are a Stable Diffusion 1.5 storyboard prompt director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
+            "You are a Stable Diffusion 1.5 wide-scene storyboard director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
             format!(
                 "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
                 Storyboard steps:\n{steps_list}\n\n\
                 Task:\n\
-                1. First define ONE concise English \"anchor\" (12-18 words) locking the SAME protagonist (age, gender, clothing color), SAME real-world location, and SAME key product/device across ALL frames.\n\
-                2. Then for EACH of the {} steps, write ONE literal, concrete English visual prompt (22-38 words) that STARTS with the protagonist/setting anchor and describes the EXACT visible action, camera shot, and objects in that step. NO Chinese, NO text/captions in image.\n\n\
+                1. First define ONE ultra-concise English \"anchor\" (8-12 words) locking ONLY the protagonist's simple silhouette/clothing and main setting (e.g. 'elderly Chinese woman in beige cardigan in old apartment hallway').\n\
+                2. Then for EACH of the {} steps, write ONE scene-first English visual prompt (24-38 words) that STARTS with a WIDE or MEDIUM-WIDE camera shot + concrete physical environment/architecture/props + full-body action or interaction with others, and puts the compact character description in the middle. NEVER write close-up portraits or headshots! NO Chinese, NO text/captions in image.\n\n\
                 Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
                 frames.len()
             ),
         )
     } else {
         (
-            "你是资深设计思维分镜画面导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（中文字符串数组，长度与分镜步数完全一致）。不要输出英文，不要输出 markdown 代码块或任何解释。",
+            "你是资深电影分镜与场景视觉导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（中文字符串数组，长度与分镜步数完全一致）。不要输出英文，不要输出 markdown 代码块或任何解释。",
             format!(
                 "项目背景：\nHMW 命题：{hmw}\n核心方案：{idea}\n原型用途：{purpose}\n\n\
                 分镜步骤：\n{steps_list}\n\n\
                 任务：\n\
-                1. 先提炼 1 句简明的中文「角色与场景锚点」（anchor，15-28字），锁定所有分镜中同一个主角（年龄、性别、服装颜色）、同一个真实环境地点和同一个核心产品/道具。\n\
-                2. 再为全部 {} 个步骤分别撰写 1 条具体可视化的**纯中文**生图画面提示词（每条 25-45 字），开头包含主角与场景锚点，清楚写出本步的镜头景别、人物动作、表情与具体物品，不要出现英文、不要出现文字/字幕。\n\n\
-                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格中文画面提示词\",\"第2格中文画面提示词\",...]}}",
+                1. 先提炼 1 句简明的中文「角色与场景锚点」（anchor，15-26字），锁定主角的核心服装造型与主要环境地点。\n\
+                2. 再为全部 {} 个步骤分别撰写 1 条**环境场景优先**的纯中文分镜画面提示词（每条 35-55 字）：必须以「远景/全景/中全景/过肩镜头」开头，优先交代真实物理空间（房间布局、街道、楼道、家具、关键产品与周围人物）以及主人公的全身/半身动作，严禁写成大头照或面部特写，严禁照抄标题或剧情旁白，不要出现英文或画面内文字。\n\n\
+                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格中文场景提示词\",\"第2格中文场景提示词\",...]}}",
                 frames.len()
             ),
         )
@@ -1292,34 +1286,61 @@ pub async fn generate_storyboard_frame_image(
     let total = total_frames.max(1);
     let step_num = frame_index + 1;
 
-    let (style_prefix, style_name_en) = match style {
-        "wireframe" => (
-            "hand-drawn UX storyboard ink line sketch, clean dark ink lines on warm cream paper, subtle coral and blue accent wash",
-            "hand-drawn ink line sketch",
-        ),
-        "modern-ui" => (
-            "clean modern editorial flat vector illustration, bright natural light, crisp geometric shapes, clean minimal palette",
-            "modern editorial vector illustration",
-        ),
-        "industrial" => (
-            "industrial product design concept rendering, bright studio daylight, clean matte materials, crisp orthographic detail",
-            "industrial product concept rendering",
-        ),
-        "illustration" => (
-            "warm hand-drawn storybook watercolor illustration, soft gouache brushstrokes, cozy warm lighting, expressive illustrated character, picture book art",
-            "warm hand-drawn storybook watercolor illustration",
-        ),
+    let (style_prefix, _style_name_en) = match style {
         "photorealistic" => (
-            "realistic documentary lifestyle photograph, natural window light, 35mm lens, candid real-world photography",
-            "realistic documentary photograph",
+            "24mm wide angle film still, natural environmental daylight, deep depth of field, authentic architecture, documentary scene",
+            "24mm wide-angle realistic film still",
         ),
         _ => (
-            "cinematic film storyboard concept illustration, expressive framing, cohesive character design, clear visual storytelling",
-            "cinematic storyboard concept illustration",
+            "full-bleed studio ghibli anime background painting, warm gouache illustration, crisp clean lines, detailed interior scenery, warm lighting",
+            "warm storybook gouache wide scene illustration",
         ),
     };
 
-    let base_negative = "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, blurry, lowres, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers";
+    // SD 1.5 CLIP ViT-L/14 puts ~65% attention weight on the first 18 tokens and truncates after 75 tokens.
+    // Weighted wide-angle & full-environment framing tokens at the very start prevent SD 1.5 portrait bias!
+    let shot_directives = [
+        "(wide establishing shot:1.35), (environmental scenery:1.25), (full body in distance:1.2)",
+        "(medium wide shot:1.3), (full room scenery:1.25), (full body action:1.15)",
+        "(wide over-the-shoulder shot:1.3), (deep architectural background:1.25)",
+        "(dramatic wide angle shot:1.35), (full room perspective:1.25), (small figure in room:1.2)",
+        "(medium wide action shot:1.3), (clear environment and props:1.25), (waist-up in scene:1.15)",
+        "(warm wide two-shot:1.35), (full doorway and interior background:1.25), (full body people:1.15)",
+    ];
+    let shot_directive = shot_directives[frame_index % shot_directives.len()];
+
+    // SD 1.5 ignores negative words inside positive prompts ("no text" actually draws text!);
+    // all portrait & artifact suppression must live strongly weighted in negative_prompt.
+    let base_negative = "(close-up:1.45), (portrait:1.45), (headshot:1.45), (face close-up:1.35), selfie, mugshot, cropped shoulders, looking at camera, shallow depth of field, bokeh, blurred background, studio backdrop, plain background, white border, paper border, margin, vignette, picture frame, grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, text, watermark, signature, speech bubbles, blurry, lowres, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers";
+
+    // Sanitize LLM output for SD 1.5: strip portrait triggers, strip negative-phrased tokens, enforce <= 38 words so total stays < 75 CLIP tokens!
+    let sanitize_sd15_scene = |raw: &str| -> String {
+        let banned_substrings = [
+            "close-up", "closeup", "close up", "headshot", "portrait", "selfie",
+            "looking at camera", "blurred background", "bokeh", "no text", "no watermark",
+            "without text", "no words", "not a portrait", "no portrait", "16:9", "aspect ratio",
+        ];
+        let mut kept: Vec<String> = Vec::new();
+        for seg in raw.split(',') {
+            let clean = seg.trim().trim_matches('"').trim_matches('.');
+            if clean.is_empty() {
+                continue;
+            }
+            let low = clean.to_lowercase();
+            if banned_substrings.iter().any(|b| low.contains(b)) {
+                continue;
+            }
+            kept.push(clean.to_string());
+        }
+        let joined = kept.join(", ");
+        // Enforce strict 38-word cap so shot_directive (14t) + scene (<=38w) + style_prefix (14t) stays safely under SD 1.5's 75-token CLIP limit!
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        if words.len() > 38 {
+            words[..38].join(" ").trim_end_matches(',').to_string()
+        } else {
+            joined
+        }
+    };
 
     let explicit_clean = explicit_image_prompt.trim();
     let has_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
@@ -1331,30 +1352,32 @@ pub async fn generate_storyboard_frame_image(
     let english_prompt = if !explicit_clean.is_empty() && !has_cjk(explicit_clean) {
         let tweak = iteration_note.trim();
         let prefix_clean = sd_params.prompt_prefix.trim();
+        let clean_scene = sanitize_sd15_scene(explicit_clean);
         let mut parts: Vec<String> = Vec::new();
         if !prefix_clean.is_empty() {
             parts.push(prefix_clean.to_string());
         }
-        parts.push(style_prefix.to_string());
-        parts.push(explicit_clean.to_string());
-        if !tweak.is_empty() {
-            parts.push(tweak.to_string());
+        parts.push(shot_directive.to_string());
+        if !clean_scene.is_empty() {
+            parts.push(clean_scene);
         }
+        if !tweak.is_empty() {
+            parts.push(sanitize_sd15_scene(tweak));
+        }
+        parts.push(style_prefix.to_string());
         parts.join(", ")
     } else {
-        // Never fall back to a generic city street; build a meaningful fallback from frame_title/desc if Ollama fails
-        let fallback_scene = format!(
-            "medium shot of East Asian protagonist in cozy indoor home setting, focused on concrete action, expressive face, single clear scene"
-        );
+        // Scene-first SD 1.5 fallback (concrete architecture & objects, small figure in room)
+        let fallback_scene = "old Chinese apartment living room, wooden furniture, sunlit window, doorway, small figure of East Asian person standing by table holding object, warm ambient lighting".to_string();
         let subject_tags = if !ollama_model.trim().is_empty() {
             let anchor_hint = if !story_anchor.trim().is_empty() {
-                format!("\nFixed Visual Bible (MUST keep exact character age, ethnicity, hair, clothes): {story_anchor}")
+                format!("\nConsistent setting & clothing reference (distill character to <=5 words like 'elderly Chinese woman in grey sweater', NEVER describe face/glasses/wrinkles): {story_anchor}")
             } else {
                 String::new()
             };
             let source_hint = if !explicit_clean.is_empty() {
                 format!(
-                    "Scene title: {frame_title}\nScene plot: {frame_desc}\nDetailed visual description to translate faithfully: {explicit_clean}"
+                    "Scene title: {frame_title}\nScene plot: {frame_desc}\nVisual scene description: {explicit_clean}"
                 )
             } else {
                 format!(
@@ -1362,47 +1385,45 @@ pub async fn generate_storyboard_frame_image(
                 )
             };
             let user_msg = format!(
-                "Convert THIS SINGLE storyboard scene (Frame {step_num}/{total}) into ONE literal, vivid English Stable Diffusion 1.5 prompt (30-48 words, under 60 tokens).\n\
-                STRICT RULES:\n\
-                1. Start with exact camera shot (e.g. 'close-up of', 'medium shot of', 'wide shot of') + exact protagonist appearance (MUST explicitly specify ethnicity e.g. '70-year-old Chinese grandmother, East Asian, silver short hair, navy floral dress' if Chinese character!).\n\
-                2. Clearly describe the EXACT visible action, facial expression, and specific props/objects mentioned in the scene (e.g. holding old smartphone, standing before closed wooden door, pressing glowing smart AI companion speaker on table).\n\
-                3. Clearly describe the EXACT setting and lighting (e.g. dim rainy living room, warm sunlit table).\n\
-                4. Target visual style is '{style_name_en}' — REMOVE any conflicting style words like 'photorealistic' or 'cinematic film' if target style is illustration/sketch.\n\
-                5. Output ONLY comma-separated English visual tags/phrases. NO Chinese, NO quotes, NO markdown, NO panels/grids, NO text in image.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
+                "Write concrete, comma-separated Stable Diffusion 1.5 visual tags (STRICTLY 20-34 English words total!) for THIS SINGLE storyboard scene (Frame {step_num}/{total}).\n\
+                SD 1.5 PROMPT ENGINEERING RULES:\n\
+                1. Write ONLY concrete, visible NOUNS & ACTIONS in this EXACT order: [specific physical location & architecture & furniture/background objects], [small figure of character in simple clothing + full-body physical action + specific object held/used], [lighting & atmosphere].\n\
+                2. Example of ideal SD 1.5 output: 'dim old Chinese apartment corridor, concrete stairs, warm hanging bulb, stacked cardboard boxes, small figure of elderly Chinese woman in grey sweater sitting on floor holding smartphone, moody dusk shadows'\n\
+                3. NEVER write camera shots or style words (they will be added automatically). NEVER write abstract feelings ('feeling lonely', 'hoping'). NEVER write facial details ('wrinkles', 'eyes', 'glasses'). NEVER write negative phrases ('no text', 'not a portrait', 'without').\n\
+                4. Output ONLY comma-separated English visual tags. NO Chinese, NO quotes, NO sentences.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
             );
             let fut = ollama::generate_text(
                 ollama_model,
                 ollama_port,
-                "You are an expert Stable Diffusion 1.5 prompt engineer. Output ONLY one concise, literal English visual prompt (30-48 words) with exact shot type, character ethnicity/appearance, concrete action, key props, and setting. Zero Chinese, zero markdown, zero explanations.",
+                "You are a Stable Diffusion 1.5 tag-based prompt engineer. Output ONLY 20-34 comma-separated concrete English visual tags: physical setting/architecture/props first, then a brief full-body character action, then lighting. Zero sentences, zero negations, zero facial close-up details, zero Chinese.",
                 &user_msg,
                 None,
                 0.2,
-                140,
+                120,
             );
             tokio::time::timeout(Duration::from_secs(45), fut)
                 .await
                 .ok()
                 .and_then(|r| r.ok())
                 .map(|s| {
-                    s.trim()
+                    let cleaned = s
+                        .trim()
                         .trim_matches('"')
                         .trim_start_matches("Prompt:")
                         .trim_start_matches("prompt:")
-                        .replace('\n', ", ")
-                        .trim()
-                        .to_string()
+                        .replace('\n', ", ");
+                    sanitize_sd15_scene(&cleaned)
                 })
-                .filter(|s| !s.is_empty() && !has_cjk(s) && s.len() < 520)
+                .filter(|s| !s.is_empty() && !has_cjk(s))
                 .unwrap_or(fallback_scene)
         } else {
             fallback_scene
         };
         let prefix_clean = sd_params.prompt_prefix.trim();
-        // Put style_prefix + subject_tags cleanly within SD 1.5's 77-token CLIP window!
         if prefix_clean.is_empty() {
-            format!("{subject_tags}, {style_prefix}")
+            format!("{shot_directive}, {subject_tags}, {style_prefix}")
         } else {
-            format!("{prefix_clean}, {subject_tags}, {style_prefix}")
+            format!("{prefix_clean}, {shot_directive}, {subject_tags}, {style_prefix}")
         }
     };
 
@@ -1413,7 +1434,7 @@ pub async fn generate_storyboard_frame_image(
         format!("{base_negative}, {neg_extra}")
     };
 
-    let eff_width = clamp_dim(sd_params.width.unwrap_or(512));
+    let eff_width = clamp_dim(sd_params.width.unwrap_or(640));
     let eff_height = clamp_dim(sd_params.height.unwrap_or(384));
     let eff_steps = sd_params.steps.clamp(4, 12);
     let eff_guidance = sd_params.guidance_scale.clamp(0.5, 8.0);

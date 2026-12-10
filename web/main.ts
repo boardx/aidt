@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.36';
+let appVersion = '2.2.37';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -338,8 +338,29 @@ function openUpdateModal() {
 let storyboardGenStatus = '';
 let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
-let storyboardUsePrevRef = true;
+let storyboardUsePrevRef = false;
 let storyboardCountDraft: number | null = null;
+type Sand3dSearchItem = {
+  id: string;
+  name: string;
+  dataset: string;
+  family: string;
+  parts: number;
+  joints: number;
+  loc: number;
+  hasGlb: boolean;
+  imageUrl: string;
+  glbUrl: string;
+  hfDatasetUrl: string;
+};
+let sand3dSearchQuery = '';
+let sand3dResolvedQuery = '';
+let sand3dSearchTotal = 0;
+let sand3dSearchLoading = false;
+let sand3dSearchError = '';
+let sand3dSearchForWs = '';
+let sand3dSearchItems: Sand3dSearchItem[] = [];
+let selectedSand3dRef: Sand3dSearchItem | null = null;
 let step4Stage: 'crazy8' | 'brainstorm' | 'scamper' | 'converge' = 'crazy8';
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
@@ -1124,9 +1145,46 @@ function formatVoiceState(): string {
   );
 }
 
+const UNIFIED_STEP_OPENING_TEXT: Record<number, { zh: string; en: string }> = {
+  1: {
+    zh: '欢迎进入第 1 步界定挑战！请小组先讨论 5 分钟，明确我们的目标用户是谁、在什么具体场景下遇到了什么核心问题，再从 3 个候选命题中选出最聚焦的一个。',
+    en: 'Welcome to Step 1, Define Challenge! Discuss for 5 minutes to clarify your target user, concrete scenario, and core problem, then choose the sharpest proposition.',
+  },
+  2: {
+    zh: '欢迎进入第 2 步共情用户！这一步我们先用 5 分钟一起设计访谈提纲，接着可以创建多位真实访谈对象、逐一录音或上传资料，并为每位受访者完成一张用户发现卡。',
+    en: 'Welcome to Step 2, Empathize! First draft your interview guide in 5 minutes, then add multiple interviewees to record or upload interviews and build one Discovery Card per person.',
+  },
+  3: {
+    zh: '欢迎进入第 3 步综合与定义！先基于前面的访谈生成并打磨多张用户画像，确认画像后再一起提炼开放式的我们如何能够问题定义。',
+    en: 'Welcome to Step 3, Synthesize and Define! First refine your user personas grounded in interview evidence, then craft your open-ended How Might We design challenge.',
+  },
+  4: {
+    zh: '欢迎进入第 4 步头脑风暴！我们将按三轮节奏推进：先用 18 分钟做八宫格速写与分享，再用 30 分钟白板便利贴发散，最后线下投票选出前 3 个最佳创意生成点子卡片。',
+    en: 'Welcome to Step 4, Ideation! We will run three rounds: Crazy 8s sketching and sharing, 30-minute whiteboard sticky-note brainstorming, optional SCAMPER, and offline voting for Top 3.',
+  },
+  5: {
+    zh: '欢迎进入第 5 步制作原型！你可以选择故事板、3D 实体产品原型或界面原型，按需生成并持续迭代，把最满意的方案确认后进入下一轮用户测试。',
+    en: 'Welcome to Step 5, Prototyping! Pick Storyboard, 3D Product Prototype, or UI Prototype to generate, iterate, and confirm your deliverable for user testing.',
+  },
+  6: {
+    zh: '欢迎进入第 6 步用户测试与迭代！请带着原型向真实用户展示，记录他们最直观的反馈与卡点，并提炼下一轮最关键的改进方向。',
+    en: 'Welcome to Step 6, Test and Iterate! Share your prototype with real users, capture honest feedback and friction points, and define your next iteration priorities.',
+  },
+  7: {
+    zh: '恭喜完成全部设计思维工作坊环节！现在可以在成果回顾页统一导出完整项目报告和高清展示板。',
+    en: 'Congratulations on completing the Design Thinking workshop! You can now review and export your full project report and presentation boards.',
+  },
+};
+
 function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
+  const entry = UNIFIED_STEP_OPENING_TEXT[stepNum];
+  if (entry) {
+    const text = isEn() ? entry.en : entry.zh;
+    void voiceController.speakText(text, facilitatorSpeechSpeed);
+    return;
+  }
   const v = narratorVoice();
   const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
   void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.${ext}`, facilitatorSpeechSpeed);
@@ -1212,7 +1270,7 @@ function getStep4RoundConfig(round: 'crazy8' | 'brainstorm' | 'scamper'): { seco
         'Snap and upload photos of your whiteboard sticky-note wall (multiple angles supported).'
       ),
       startVoicePrompt: t(
-        '欢迎进入第 2 轮 30 分钟团队白板便利贴头脑风暴！本轮录音已清空重新开始。请牢记 IDEO 头脑风暴核心原则：第一，延迟评判，不要批评或否定任何想法；第二，鼓励狂野和大胆的点子；第三，多在同伴的点子上做延伸与组合；第四，紧扣我们的 HMW 挑战、用便利贴贴在白板上追求数量。现在开始！',
+        '欢迎进入第 2 轮 30 分钟团队白板便利贴头脑风暴！请牢记 IDEO 头脑风暴核心原则：第一，延迟评判，不要批评或否定任何想法；第二，鼓励狂野和大胆的点子；第三，多在同伴的点子上做延伸与组合；第四，紧扣我们的 HMW 挑战、用便利贴贴在白板上追求数量。现在开始！',
         'Welcome to Round 2: 30-minute whiteboard sticky-note brainstorming! Remember IDEO rules: defer judgment, encourage wild ideas, build on others’ ideas, stay focused on HMW, and go for quantity.'
       ),
       endVoicePrompt: t(
@@ -1226,16 +1284,16 @@ function getStep4RoundConfig(round: 'crazy8' | 'brainstorm' | 'scamper'): { seco
     freshTranscript: true,
     title: t('第 3 轮 · 10 分钟 SCAMPER 创意深度拓展', 'Round 3 · 10-Min SCAMPER Idea Expansion'),
     guideTip: t(
-      '本轮录音已清空重新开始。围绕 SCAMPER 七大维度（S 替代 / C 合并 / A 改造 / M 修改 / P 他用 / E 消除 / R 重排）对前两轮高潜力点子进行二次升级与跨界组合。',
-      'Fresh transcript started. Challenge and upgrade your best ideas using SCAMPER (Substitute, Combine, Adapt, Modify, Put to another use, Eliminate, Reverse).'
+      '围绕 SCAMPER 七大维度（S 替代 / C 合并 / A 改造 / M 修改 / P 他用 / E 消除 / R 重排）对前两轮高潜力点子进行二次升级与跨界组合。',
+      'Challenge and upgrade your best ideas using SCAMPER (Substitute, Combine, Adapt, Modify, Put to another use, Eliminate, Reverse).'
     ),
     photoPrompt: t(
       '请拍下小组新增的「SCAMPER 拓展便利贴与升级草图」上传，完善最终候选创意池。',
       'Upload photos of your new SCAMPER expansion stickies and upgraded sketches.'
     ),
     startVoicePrompt: t(
-      '欢迎进入第 3 轮 SCAMPER 创意深化发散！本轮录音已清空重新开始。请大家运用替代、合并、改造、放大缩小、其他用途、消除和重排七个维度，把前两轮最有潜力的点子再往前推进一步，录音已自动开启。',
-      'Welcome to Round 3 SCAMPER! Fresh recording started. Push your strongest ideas further across all 7 SCAMPER lenses.'
+      '欢迎进入第 3 轮 SCAMPER 创意深化发散！请大家运用替代、合并、改造、放大缩小、其他用途、消除和重排七个维度，把前两轮最有潜力的点子再往前推进一步，录音已自动开启。',
+      'Welcome to Round 3 SCAMPER! Push your strongest ideas further across all 7 SCAMPER lenses.'
     ),
     endVoicePrompt: t(
       '第 3 轮 SCAMPER 拓展时间到！请上传拓展便利贴照片，总结完成后，请小组做一轮线下投票，把票数最多的 3 个最佳点子放在一起拍一张照片上传！',
@@ -1360,9 +1418,13 @@ function launchStepActivityTimer(
     },
     onSpeakReminder: (reminderText) => {
       if (autoSpeakReplies) {
-        void voiceController.speakText(reminderText);
+        void voiceController.speakText(reminderText, facilitatorSpeechSpeed);
       }
     },
+    onStopVoice: () => {
+      voiceController.stopSpeaking();
+    },
+    isVoiceSpeaking: () => voiceController.isSpeaking(),
   });
 }
 
@@ -3029,12 +3091,23 @@ function renderStage() {
   const stepTableAction = isEn() && metaEn ? metaEn.tableAction : meta.tableAction;
   const st = workshop.steps[idx];
 
+  const hasStep5ProtoContent =
+    idx === 4 &&
+    Boolean(
+      (st.storyboardFrames && st.storyboardFrames.length > 0) ||
+        (st.forma3dGallery && st.forma3dGallery.length > 0) ||
+        (st.prototypeGallery && st.prototypeGallery.length > 0) ||
+        st.customPrototypeImage
+    );
+
   // Auto-materialize live preview cards whenever step materials are ready so right panel never stays blank!
+  // Step 05 stays intentionally empty on entry until the user generates or uploads a prototype.
   const shouldPreviewCards =
-    stageCanConfirm(idx, st) ||
-    (idx === 2 && Boolean(st.personaChosen)) ||
-    (idx === 4 && st.prototypeImage !== null && st.prototypeImage !== undefined) ||
-    (idx === 5 && st.ready);
+    idx === 4
+      ? hasStep5ProtoContent
+      : stageCanConfirm(idx, st) ||
+        (idx === 2 && Boolean(st.personaChosen)) ||
+        (idx === 5 && st.ready);
   if (shouldPreviewCards) {
     for (const ci of meta.cardIndexes) {
       if (idx === 1 && ci === 2 && !st.fields['一句原话'] && !st.fields['当时情境'] && !st.discoveryPhoto) {
@@ -3050,7 +3123,10 @@ function renderStage() {
       }
     }
   }
-  const savedIndexes = meta.cardIndexes.filter((i) => Boolean(workshop!.artifacts.saved[i]));
+  const savedIndexes =
+    idx === 4 && !hasStep5ProtoContent
+      ? []
+      : meta.cardIndexes.filter((i) => Boolean(workshop!.artifacts.saved[i]));
 
   const ideaPhaseLabels: Record<string, string> = {
     sketch: t('速写点子', 'Sketch Ideas'),
@@ -3108,13 +3184,13 @@ function renderStage() {
                       : t('🎙️ 开启全双工语音引导', '🎙️ Start Duplex Voice')
                 }
               </button>
+              <button id="btn-voice-stop-speak" type="button" title="${t('立即取消当前引导语音播报', 'Stop current voice guidance immediately')}">🔇 ${t('停止语音', 'Stop Voice')}</button>
+              <button id="btn-voice-auto-intro" type="button" title="${t('开启或关闭每步自动播放开场引导语音', 'Toggle automatic step opening voice guidance')}">${t('开场语音：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               ${
                 facilitatorCompact
                   ? ''
                   : `<button id="btn-voice-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
-              <button id="btn-voice-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
-              <button id="btn-voice-speed" type="button" title="${t('点击切换引导师播报语速', 'Click to cycle facilitator speech speed')}">${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>
-              <button id="btn-voice-stop-speak" type="button">${t('静音打断', 'Mute')}</button>`
+              <button id="btn-voice-speed" type="button" title="${t('点击切换引导师播报语速', 'Click to cycle facilitator speech speed')}">${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>`
               }
               <button id="btn-mic-diagnostics" type="button" title="${t('一键测试麦克风权限、拾音音量、回放与本地离线识别', 'Test microphone, playback & offline STT')}">🩺 ${t('录音测试', 'Mic Test')}</button>
               <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? t('展开', 'Expand') : t('收起', 'Collapse')}</button>
@@ -3192,8 +3268,8 @@ function renderStage() {
                 if (idx === 3) {
                   if (step4Stage === 'brainstorm') {
                     return t(
-                      '📌 第 2 轮 · 30 分钟白板便利贴风暴（IDEO 原则）：基于 Crazy 8s 贴满白板、延迟评判、鼓励狂野、延伸他人点子。启动本轮自动清空上一轮录音。',
-                      '📌 Round 2 · 30-Min Whiteboard Brainstorm (IDEO Rules): Defer judgment, build on others’ ideas, go for quantity. Fresh transcript starts automatically.'
+                      '📌 第 2 轮 · 30 分钟白板便利贴风暴（IDEO 原则）：基于 Crazy 8s 贴满白板、延迟评判、鼓励狂野、延伸他人点子。',
+                      '📌 Round 2 · 30-Min Whiteboard Brainstorm (IDEO Rules): Defer judgment, build on others’ ideas, go for quantity.'
                     );
                   }
                   if (step4Stage === 'scamper') {
@@ -3392,7 +3468,6 @@ function renderStage() {
           <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，支持粘贴或直接拖拽多张图片到此输入框（超 3 张自动分批识别），Enter 发送，Shift+Enter 换行', 'Type discussion or drag & drop multiple images here (auto-batched)… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
           <div class="composerbar">
             <div style="display:flex;align-items:center;gap:6px">
-              <button id="btn-fill-demo" type="button" ${busy ? 'disabled' : ''}>${t('填入演示资料', 'Fill Demo Data')}</button>
               ${(() => {
                 const maxImgs = getMaxComposerImages();
                 const curCount = getComposerImages(idx).length;
@@ -3400,8 +3475,8 @@ function renderStage() {
                   return `<span style="font-size:11px;color:var(--muted);padding:4px 8px;border:1px dashed var(--border);border-radius:8px" title="${t('当前模型仅支持纯文本，切换至 Qwen3.5 4B / 9B 等多模态模型即可上传图片附件', 'Current model is text-only. Switch to Qwen3.5 4B/9B for image attachments.')}">📷 ${t('当前模型不支持识图', 'Text-only model')}</span>`;
                 }
                 const full = curCount >= 24;
-                return `<label class="ghost" style="cursor:${busy || full ? 'not-allowed' : 'pointer'};opacity:${full ? '0.6' : '1'};display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);margin:0" title="${t(`支持一次选择或拖拽多张图片（最多 24 张）；当前模型每批处理 ${maxImgs} 张，超出将自动分批识别`, `Attach up to 24 images; auto-batched in chunks of ${maxImgs} for active model`)}">
-                  📷 ${curCount > 0 ? t(`图片 (${curCount} 张)`, `Images (${curCount})`) : t('添加图片', 'Add Images')}
+                return `<label class="ghost" style="cursor:${busy || full ? 'not-allowed' : 'pointer'};opacity:${full ? '0.6' : '1'};display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);margin:0" title="${t(`最多可上传 24 张图片，当前已添加 ${curCount} 张；当前模型每批处理 ${maxImgs} 张，超出将自动分批识别`, `Up to 24 images (${curCount} attached); auto-batched in chunks of ${maxImgs} for active model`)}">
+                  📷 ${curCount > 0 ? t(`已添图片 (${curCount}/24)`, `Images (${curCount}/24)`) : t('添加图片 (0/24)', 'Add Images (0/24)')}
                   <input id="composer-image-input" type="file" accept="image/*,.heic,.heif" multiple hidden ${busy || full ? 'disabled' : ''} />
                 </label>`;
               })()}
@@ -3506,12 +3581,12 @@ function renderStage() {
             body: JSON.stringify({ action: 'select_top3_idea_card', cardId }),
           });
           workshop = res.workshop;
-          await syncMaterializedArtifacts(3, [6]);
+          await syncMaterializedArtifacts(3, [5]);
           const confirmRes = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/3/action`, {
             method: 'POST',
             body: JSON.stringify({
               action: 'confirm_step',
-              artifacts: [{ index: 6, html: workshop.artifacts.drafts[6] || workshop.artifacts.saved[6] || '' }],
+              artifacts: [{ index: 5, html: workshop.artifacts.drafts[5] || workshop.artifacts.saved[5] || '' }],
             }),
           });
           workshop = confirmRes.workshop;
@@ -3567,7 +3642,8 @@ function renderStage() {
           t(
             '请小组成员做一轮线下投票，选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传。上传后我将为你们生成 3 张独立点子卡片，请大家从中挑选 1 个进入第 05 步原型制作。',
             'Please hold an offline vote for your top 3 ideas, place them together, and upload 1 photo so I can generate 3 Idea Cards for you to pick one.'
-          )
+          ),
+          facilitatorSpeechSpeed
         );
         return;
       }
@@ -3760,7 +3836,6 @@ function renderStage() {
 
   const input = appEl.querySelector('#chat-input') as HTMLTextAreaElement;
   const sendBtn = appEl.querySelector('#btn-send') as HTMLButtonElement;
-  const demoBtn = appEl.querySelector('#btn-fill-demo') as HTMLButtonElement;
   const composerImgInput = appEl.querySelector('#composer-image-input') as HTMLInputElement | null;
 
   const stageComposerImageFiles = async (files: File[]) => {
@@ -3902,7 +3977,6 @@ function renderStage() {
   if (idx === 3 && !['start', 'sketch', 'scamper', 'usage', 'test'].includes(st.ideas.phase)) {
     input.disabled = true;
     sendBtn.disabled = true;
-    demoBtn.disabled = true;
   } else if (idx === 3 && st.ideas.phase === 'start') {
     input.placeholder = t(
       '直接输入第 1 个创意点子即可开始 Crazy 8s，或点击上方「开始限时速写」…',
@@ -3918,7 +3992,6 @@ function renderStage() {
       send();
     }
   });
-  demoBtn.addEventListener('click', () => fillDemoInput(idx, input));
 
   appEl.querySelector('#btn-confirm-step')?.addEventListener('click', async () => {
     if (!workshop || busy || !stageCanConfirm(idx, st) || st.confirmed) return;
@@ -5261,7 +5334,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             t(
               '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
               'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-            )
+            ),
+            facilitatorSpeechSpeed
           );
         }
         render();
@@ -5329,7 +5403,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     } else if (step4Stage === 'brainstorm') {
       box.innerHTML = `
         <strong>${t('第 2 轮 · 30 分钟集体头脑风暴（白板便利贴 + IDEO 原则）', 'Round 2 · 30-Min Team Brainstorming (Sticky Notes + IDEO Rules)')}</strong>
-        <p>${t('基于第 1 轮 Crazy 8s 创意，在白板上用便利贴自由组合与延伸。启动本轮时自动清空上一轮录音框（第 1 轮报告已保留在右侧）。', 'Build on Round 1 ideas on the whiteboard with sticky notes. Starting Round 2 opens a fresh transcript.')}</p>
+        <p>${t('基于第 1 轮 Crazy 8s 创意，在白板上用便利贴自由组合与延伸（第 1 轮报告已保留在右侧）。', 'Build on Round 1 ideas on the whiteboard with sticky notes (Round 1 report is preserved on the right).')}</p>
         <div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;margin:8px 0 12px;font-size:12px;line-height:1.6;color:#78350f">
           <strong style="display:block;margin-bottom:4px;color:#92400e">💡 ${t('IDEO 头脑风暴 6 大核心原则', '6 Core IDEO Brainstorming Rules')}</strong>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 12px">
@@ -5357,7 +5431,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         start30Btn.type = 'button';
         start30Btn.className = 'accent';
         start30Btn.style.cssText = 'width:100%;padding:12px 16px;font-size:14px';
-        start30Btn.textContent = t('🎙 开始第 2 轮（30 分钟白板便利贴风暴 · 全新录音）', '🎙 Start Round 2 Whiteboard Brainstorm (30 min · Fresh)');
+        start30Btn.textContent = t('🎙 开始第 2 轮（30 分钟白板便利贴风暴）', '🎙 Start Round 2 Whiteboard Brainstorm (30 min)');
         start30Btn.onclick = () => {
           const cfg = getStep4RoundConfig('brainstorm');
           launchStepActivityTimer(3, cfg.seconds, false, cfg);
@@ -5376,7 +5450,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               t(
                 '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
                 'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-              )
+              ),
+              facilitatorSpeechSpeed
             );
           }
           render();
@@ -5391,7 +5466,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     } else if (step4Stage === 'scamper') {
       box.innerHTML = `
         <strong>${t('第 3 轮 · SCAMPER 深化发散（10 分钟 · 可选）', 'Round 3 · SCAMPER Idea Expansion (10 Min · Optional)')}</strong>
-        <p style="margin-bottom:12px">${t('围绕 SCAMPER 七大维度（替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排）升级前两轮高潜力点子。启动本轮自动清空第 2 轮录音框。', 'Push your best ideas further across 7 SCAMPER lenses. Starting Round 3 opens a fresh transcript.')}</p>
+        <p style="margin-bottom:12px">${t('围绕 SCAMPER 七大维度（替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排）升级前两轮高潜力点子。', 'Push your best ideas further across 7 SCAMPER lenses.')}</p>
         ${
           r3Done
             ? `<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;margin:0 0 12px;font-size:12.5px;color:#065f46;line-height:1.55">
@@ -5408,7 +5483,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         recRound3.type = 'button';
         recRound3.className = 'accent';
         recRound3.style.cssText = 'flex:1;padding:12px 16px;font-size:14px';
-        recRound3.textContent = t('🎙 开始第 3 轮 SCAMPER 拓展（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10 min · Fresh)');
+        recRound3.textContent = t('🎙 开始第 3 轮 SCAMPER 拓展（10 分钟）', '🎙 Start Round 3 SCAMPER (10 min)');
         recRound3.onclick = () => {
           const cfg = getStep4RoundConfig('scamper');
           launchStepActivityTimer(3, cfg.seconds, false, cfg);
@@ -5424,7 +5499,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               t(
                 '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
                 'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-              )
+              ),
+              facilitatorSpeechSpeed
             );
           }
           render();
@@ -5443,7 +5519,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               t(
                 '现在进入线下投票收敛环节！请小组成员投票选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传，我将为你们生成 3 张独立点子卡片供挑选。',
                 'Now hold an offline vote for your top 3 ideas, place them together, and upload one photo to generate 3 Idea Cards.'
-              )
+              ),
+              facilitatorSpeechSpeed
             );
           }
           render();
@@ -5487,7 +5564,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           t(
             '请小组成员做一轮线下投票，选出票数最多的 3 个最佳点子，把这 3 个点子放在一起拍一张照片上传。上传后我将为你们生成 3 张点子卡片，请大家从中挑选 1 个进入原型制作阶段。',
             'Please hold an offline vote for your top 3 ideas, place them together, and upload 1 photo so I can generate 3 Idea Cards for you to pick one.'
-          )
+          ),
+          facilitatorSpeechSpeed
         );
       });
 
@@ -5694,16 +5772,21 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const STYLES =
       curScenario === 'storyboard'
         ? [
-            { id: 'illustration', label: t('🖍️ 温暖手绘插画', '🖍️ Warm Illustration') },
-            { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
-            { id: 'storyboard', label: t('🎞️ 电影感故事板', '🎞️ Cinematic Storyboard') },
-            { id: 'photorealistic', label: t('📸 真实摄影场景', '📸 Documentary Photo') },
+            { id: 'illustration', label: t('🖍️ 温暖手绘插画（场景分镜）', '🖍️ Warm Scene Illustration') },
+            { id: 'photorealistic', label: t('🎬 电影感真实场景', '🎬 Cinematic Real Scene') },
           ]
         : [
             { id: 'modern-ui', label: t('🎨 现代极简 UI', '🎨 Modern Minimal UI') },
             { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
           ];
-    const curStyle = st.prototypeStyle || (curScenario === 'storyboard' ? 'illustration' : 'modern-ui');
+    const curStyle =
+      curScenario === 'storyboard'
+        ? st.prototypeStyle === 'photorealistic'
+          ? 'photorealistic'
+          : 'illustration'
+        : st.prototypeStyle === 'wireframe'
+          ? 'wireframe'
+          : 'modern-ui';
     const gallery = st.prototypeGallery || [];
 
     // Auto-imported chosen idea banner from Step 04 (or direct-entry hint if started directly at Step 05)
@@ -5762,8 +5845,14 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       b.textContent = sc.label;
       b.disabled = busy;
       b.onclick = () => {
-        const nextStyle = sc.id === 'storyboard' ? 'storyboard' : curStyle;
-        void runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: nextStyle }, [6]);
+        const nextStyle = sc.id === 'storyboard' ? 'illustration' : sc.id === 'app' ? 'modern-ui' : curStyle;
+        const hasProto = Boolean(
+          (st.storyboardFrames && st.storyboardFrames.length > 0) ||
+            (st.forma3dGallery && st.forma3dGallery.length > 0) ||
+            (st.prototypeGallery && st.prototypeGallery.length > 0) ||
+            st.customPrototypeImage
+        );
+        void runStepAction(4, { action: 'set_prototype_config', scenario: sc.id, style: nextStyle }, hasProto ? [6] : []);
       };
       scChips.append(b);
     });
@@ -5851,10 +5940,30 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const tweakRow = document.createElement('div');
       tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
+      if (selectedSand3dRef) {
+        const refChip = document.createElement('div');
+        refChip.style.cssText = 'width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:12px;color:#065f46';
+        refChip.innerHTML = `
+          ${selectedSand3dRef.imageUrl ? `<img src="${escapeHtml(selectedSand3dRef.imageUrl)}" alt="${escapeHtml(selectedSand3dRef.name)}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid #a7f3d0" />` : ''}
+          <div style="flex:1;min-width:0">
+            <strong>🎯 ${t('已选定 Sand3D 改造基底：', 'Selected Sand3D Base Model: ')}${escapeHtml(selectedSand3dRef.name)}</strong>
+            <span style="opacity:.8"> (${escapeHtml(selectedSand3dRef.dataset)} · ${selectedSand3dRef.parts} parts)</span><br/>
+            <span style="font-size:11.5px;opacity:.9">${t('在下方输入你的改造要求后点击生成，AI 将读取此模型源码并推理改造成你的 3D 原型。', 'Describe your desired modifications below — AI will read this model’s Sand3D code and adapt it.')}</span>
+          </div>
+          <button type="button" class="ghost" id="btn-clear-sand3d-ref" style="font-size:11.5px;padding:3px 8px">✕ ${t('取消基底', 'Clear')}</button>
+        `;
+        refChip.querySelector('#btn-clear-sand3d-ref')?.addEventListener('click', () => {
+          selectedSand3dRef = null;
+          render();
+        });
+        tweakRow.append(refChip);
+      }
       const tweakInput = document.createElement('input');
       tweakInput.type = 'text';
       tweakInput.value = formaTweakDraft;
-      tweakInput.placeholder = t('可选：补充结构/尺寸/材质微调要求（回车直接生成 3D）', 'Optional: structure/size/material tweaks (press Enter to generate 3D)');
+      tweakInput.placeholder = selectedSand3dRef
+        ? t(`描述如何基于「${selectedSand3dRef.name}」改造（如：加红色物理SOS按钮、圆润适老外观、底座加宽）…`, `Describe how to adapt "${selectedSand3dRef.name}" for your design…`)
+        : t('可选：补充结构/尺寸/材质微调要求（回车直接生成 3D）', 'Optional: structure/size/material tweaks (press Enter to generate 3D)');
       tweakInput.style.cssText = 'flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px';
       tweakInput.addEventListener('input', () => {
         formaTweakDraft = tweakInput.value;
@@ -5862,7 +5971,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       tweakInput.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !busy) {
           ev.preventDefault();
-          void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt);
+          void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
         }
       });
       const gen3dBtn = document.createElement('button');
@@ -5870,98 +5979,166 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       gen3dBtn.dataset.formaGenerate = '1';
       gen3dBtn.className = 'accent';
       gen3dBtn.disabled = busy || Boolean(isLoadingOpts);
-      gen3dBtn.textContent = activeOpt
-        ? t(`🧊 生成「${activeOpt.name}」3D 原型`, `🧊 Generate "${activeOpt.name}" 3D Model`)
-        : t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
-      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt);
+      gen3dBtn.textContent = selectedSand3dRef
+        ? t(`🧊 基于「${selectedSand3dRef.name}」推理改造 3D 原型`, `🧊 Adapt "${selectedSand3dRef.name}" into 3D Prototype`)
+        : activeOpt
+          ? t(`🧊 生成「${activeOpt.name}」3D 原型`, `🧊 Generate "${activeOpt.name}" 3D Model`)
+          : t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
+      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
       tweakRow.append(tweakInput, gen3dBtn);
       sec3d.append(tweakRow);
 
-      // Search & Filter 3D Product Template Library (14 practical real-world templates + Category Chips + Auto-Recommendation!)
-      if (formaStatus.templates && formaStatus.templates.length > 0) {
-        const ideaCtxText = `${workshop?.title || ''} ${workshop?.steps?.[3]?.fields?.['一句话点子'] || ''} ${workshop?.steps?.[4]?.fields?.['原型用途'] || ''}`.toLowerCase();
-        const scoreTpl = (tpl: any) => {
-          let score = 0;
-          const kws: string[] = tpl.keywords || [];
-          for (const kw of kws) {
-            if (kw && ideaCtxText.includes(String(kw).toLowerCase())) score += 3;
-          }
-          if (tpl.name && ideaCtxText.includes(String(tpl.name).toLowerCase())) score += 5;
-          return score;
-        };
-        const sortedTpls = [...formaStatus.templates].sort((a, b) => scoreTpl(b) - scoreTpl(a));
-        const topMatchId = scoreTpl(sortedTpls[0]) > 0 ? sortedTpls[0].id : '';
-        const categories = Array.from(new Set(formaStatus.templates.map((tpl: any) => tpl.category).filter(Boolean))) as string[];
-        let activeCat = '';
+      // LIVE HuggingFace Sand3D Database Search (https://huggingface.co/collections/Sandflow/sand3d · 113,854+ models!)
+      const autoSand3dContext = `${workshop?.title || ''} ${workshop?.steps?.[3]?.fields?.['一句话点子'] || ''} ${activeOpt?.name || ''} ${workshop?.steps?.[4]?.fields?.['原型用途'] || ''}`.trim();
+      const runSand3dLiveSearch = async (queryText: string) => {
+        if (!workshop || sand3dSearchLoading) return;
+        sand3dSearchLoading = true;
+        sand3dSearchError = '';
+        sand3dSearchForWs = workshop.id;
+        render();
+        try {
+          const res = await api<{
+            ok?: boolean;
+            resolvedQuery?: string;
+            total?: number;
+            items?: Sand3dSearchItem[];
+          }>('/api/forma/sand3d/search', {
+            method: 'POST',
+            body: JSON.stringify({
+              query: queryText.trim(),
+              context: autoSand3dContext,
+              limit: 8,
+              engine: currentEnginePayload(),
+            }),
+          });
+          sand3dSearchItems = res.items || [];
+          sand3dResolvedQuery = res.resolvedQuery || queryText.trim();
+          sand3dSearchTotal = res.total || 0;
+        } catch (err) {
+          sand3dSearchError = (err as Error).message || t('检索 HuggingFace Sand3D 失败', 'Failed to search Sand3D');
+        } finally {
+          sand3dSearchLoading = false;
+          render();
+        }
+      };
 
-        const libBox = document.createElement('div');
-        libBox.style.cssText = 'margin:8px 0 12px;padding:10px 12px;background:#faf9f6;border:1px solid var(--border);border-radius:10px';
-        libBox.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <strong style="font-size:12.5px">🔍 ${t(`从内置 3D 产品模板库搜索筛选（共 ${formaStatus.templates.length} 款实用原型）`, `Search 3D Product Templates (${formaStatus.templates.length} Ready-to-Use)`)}</strong>
-            <input type="search" id="forma-tpl-search" placeholder="${t('输入关键词筛选：老人、陪伴、药盒、台灯、手环、社区、环保…', 'Filter by keyword: elderly, lamp, pill, band, community…')}" style="flex:1;min-width:200px;max-width:300px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px" />
+      if (workshop && sand3dSearchForWs !== workshop.id && !sand3dSearchLoading) {
+        void runSand3dLiveSearch(sand3dSearchQuery || '');
+      }
+
+      const hfBox = document.createElement('div');
+      hfBox.style.cssText = 'margin:10px 0 12px;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px';
+      hfBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div>
+            <strong style="font-size:13px;color:#0f172a">🌐 ${t('Sand3D 实时动态模型检索库', 'Live Sand3D HuggingFace Model Search')}</strong>
+            <a href="https://huggingface.co/collections/Sandflow/sand3d" target="_blank" rel="noopener noreferrer" style="margin-left:6px;font-size:11px;color:#0284c7;text-decoration:none">HuggingFace · Sandflow/sand3d${sand3dSearchTotal ? ` (${sand3dSearchTotal.toLocaleString()} 模型)` : ''} ↗</a>
           </div>
-          <div id="forma-tpl-cats" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
-          <div id="forma-tpl-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;max-height:230px;overflow-y:auto"></div>
-        `;
-        const searchEl = libBox.querySelector('#forma-tpl-search') as HTMLInputElement;
-        const catsEl = libBox.querySelector('#forma-tpl-cats') as HTMLElement;
-        const tplGridEl = libBox.querySelector('#forma-tpl-grid') as HTMLElement;
-        const renderCatChips = () => {
-          const allCats = [{ id: '', label: t('全部', 'All') }, ...categories.map((c) => ({ id: c, label: c }))];
-          catsEl.innerHTML = allCats
-            .map(
-              (c) =>
-                `<button type="button" data-tpl-cat="${escapeHtml(c.id)}" style="font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid ${activeCat === c.id ? 'var(--accent)' : 'var(--border)'};background:${activeCat === c.id ? 'var(--accent)' : '#fff'};color:${activeCat === c.id ? '#fff' : 'var(--ink)'};cursor:pointer">${escapeHtml(c.label)}</button>`
-            )
-            .join('');
-          catsEl.querySelectorAll<HTMLButtonElement>('[data-tpl-cat]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              activeCat = btn.dataset.tplCat || '';
-              renderCatChips();
-              renderFilteredTpls(searchEl.value);
-            });
-          });
-        };
-        const renderFilteredTpls = (q: string) => {
-          const needle = q.trim().toLowerCase();
-          const list = sortedTpls.filter((tpl: any) => {
-            if (activeCat && tpl.category !== activeCat) return false;
-            if (!needle) return true;
-            const hay = `${tpl.name || ''} ${tpl.nameEn || ''} ${tpl.category || ''} ${tpl.description || ''} ${(tpl.keywords || []).join(' ')}`.toLowerCase();
-            return hay.includes(needle);
-          });
-          if (!list.length) {
-            tplGridEl.innerHTML = `<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:8px">${t('未找到匹配模板，请直接在上方的「AI 动态生成」输入框描述你想要的产品。', 'No matching template — describe your custom product above.')}</div>`;
-            return;
-          }
-          tplGridEl.innerHTML = list
-            .map(
-              (tpl: any) => `
-              <div style="border:1px solid ${selectedSand3dTemplateId === tpl.id ? 'var(--accent)' : tpl.id === topMatchId ? '#0a7a61' : 'var(--border)'};border-radius:8px;padding:8px;background:${tpl.id === topMatchId ? '#f0fdf4' : '#fff'};display:flex;flex-direction:column;gap:4px">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
-                  <strong style="font-size:12px;color:var(--ink)">${tpl.id === topMatchId ? '⭐ ' : ''}${escapeHtml(tpl.name)}</strong>
-                  <span style="font-size:10px;padding:1px 5px;border-radius:999px;background:#f3f1ec;color:var(--muted);white-space:nowrap">${escapeHtml(tpl.category || '')}</span>
-                </div>
-                <p style="margin:0;font-size:11px;line-height:1.4;color:var(--muted);flex:1">${escapeHtml(tpl.description || '')}</p>
-                <button type="button" class="${tpl.id === topMatchId ? 'primary' : 'ghost'}" data-use-sand3d-tpl="${escapeHtml(tpl.id)}" style="font-size:11px;padding:4px 6px;margin-top:2px" ${busy ? 'disabled' : ''}>🧊 ${tpl.id === topMatchId ? t('推荐匹配 · 生成 3D', 'Best Match · Generate 3D') : t('选用并生成 3D', 'Use & Generate 3D')}</button>
+          ${sand3dResolvedQuery ? `<span style="font-size:11px;color:#475569;background:#e2e8f0;padding:2px 8px;border-radius:999px">${t('当前检索词：', 'Query: ')}<b>${escapeHtml(sand3dResolvedQuery)}</b></span>` : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <input type="search" id="sand3d-hf-query" value="${escapeHtml(sand3dSearchQuery)}" placeholder="${t('输入中英文提示词实时搜索 11 万+ Sand3D 模型（如：智能呼叫音箱、护眼台灯、适老药盒、社区长椅）…', 'Search 113k+ Sand3D models by prompt (e.g. smart speaker, desk lamp, pill box, bench)…')}" style="flex:1;min-width:220px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff" />
+          <button type="button" class="primary" id="btn-sand3d-hf-search" style="font-size:12px;padding:6px 12px" ${sand3dSearchLoading || busy ? 'disabled' : ''}>${sand3dSearchLoading ? t('⏳ 检索中…', '⏳ Searching…') : t('🔍 动态检索 Sand3D', '🔍 Search Sand3D')}</button>
+        </div>
+        <div id="sand3d-hf-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px;max-height:310px;overflow-y:auto"></div>
+      `;
+      const hfInput = hfBox.querySelector('#sand3d-hf-query') as HTMLInputElement;
+      const hfBtn = hfBox.querySelector('#btn-sand3d-hf-search') as HTMLButtonElement;
+      const hfGrid = hfBox.querySelector('#sand3d-hf-grid') as HTMLElement;
+      hfInput.addEventListener('input', () => {
+        sand3dSearchQuery = hfInput.value;
+      });
+      hfInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void runSand3dLiveSearch(hfInput.value);
+        }
+      });
+      hfBtn.addEventListener('click', () => {
+        void runSand3dLiveSearch(hfInput.value);
+      });
+
+      if (sand3dSearchLoading) {
+        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:18px;text-align:center;font-size:12.5px;color:#475569">⏳ ${t('正在根据当前设计场景从 HuggingFace Sandflow/sand3d 动态检索匹配的 3D 模型…', 'Searching HuggingFace Sandflow/sand3d for matching 3D models…')}</div>`;
+      } else if (sand3dSearchError) {
+        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12px;color:#9a3412">⚠ ${escapeHtml(sand3dSearchError)} · ${t('可重试或展开下方离线模板库', 'Retry or use offline fallback templates below.')}</div>`;
+      } else if (!sand3dSearchItems.length) {
+        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:14px;text-align:center;font-size:12px;color:#64748b">${t('输入产品或物体描述后点击「动态检索 Sand3D」，系统将实时返回可 3D 预览与 AI 改造的真实参数化模型。', 'Enter a product description and click Search Sand3D to browse live parametric 3D models.')}</div>`;
+      } else {
+        hfGrid.innerHTML = sand3dSearchItems
+          .map((item) => {
+            const isPicked = selectedSand3dRef?.id === item.id;
+            return `
+            <div style="border:${isPicked ? '2px solid #059669' : '1px solid #e2e8f0'};border-radius:9px;padding:8px;background:${isPicked ? '#ecfdf5' : '#fff'};display:flex;flex-direction:column;gap:6px">
+              <div style="height:102px;background:#f1f5f9;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative">
+                ${item.imageUrl ? `<img src="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)}" style="width:100%;height:100%;object-fit:contain" loading="lazy" />` : `<span style="font-size:24px">🧊</span>`}
+                <span style="position:absolute;top:4px;left:4px;font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(15,23,42,0.72);color:#fff">${escapeHtml(item.dataset)}</span>
               </div>
-            `
-            )
-            .join('');
-          tplGridEl.querySelectorAll<HTMLButtonElement>('[data-use-sand3d-tpl]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              const tid = btn.dataset.useSand3dTpl || '';
-              if (!tid || busy) return;
-              selectedSand3dTemplateId = tid;
-              void triggerStep5FormaGenerate(tweakInput.value.trim(), tid, '', null);
+              <div style="min-width:0">
+                <strong style="display:block;font-size:12px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
+                <span style="font-size:10.5px;color:#64748b">${escapeHtml(item.family || '3D Model')} · ${item.parts} ${t('部件', 'parts')}</span>
+              </div>
+              <div style="display:flex;gap:4px;margin-top:auto">
+                ${item.glbUrl ? `<button type="button" class="ghost btn-sand3d-preview" data-sand3d-id="${escapeHtml(item.id)}" style="font-size:11px;padding:4px 6px;flex:0 0 auto" title="${t('360° 交互查看原模型', 'Interactive 360° 3D preview')}">👁 3D</button>` : ''}
+                <button type="button" class="${isPicked ? 'primary' : 'accent'} btn-sand3d-adapt" data-sand3d-id="${escapeHtml(item.id)}" style="font-size:11px;padding:4px 6px;flex:1" ${busy ? 'disabled' : ''}>${isPicked ? t('✓ 已选为基底', '✓ Selected') : t('✨ 选为基底改造', '✨ Adapt Base')}</button>
+              </div>
+            </div>`;
+          })
+          .join('');
+        hfGrid.querySelectorAll<HTMLButtonElement>('.btn-sand3d-preview').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const item = sand3dSearchItems.find((x) => x.id === btn.dataset.sand3dId);
+            if (!item || !item.glbUrl) return;
+            open3DViewerModal({
+              glbUrl: item.glbUrl,
+              glbFilename: `${item.id}.glb`,
+              title: `Sand3D · ${item.name} (${item.dataset})`,
+              isEn: getLang() === 'en',
             });
           });
-        };
-        renderCatChips();
-        renderFilteredTpls('');
-        searchEl.addEventListener('input', () => renderFilteredTpls(searchEl.value));
-        sec3d.append(libBox);
+        });
+        hfGrid.querySelectorAll<HTMLButtonElement>('.btn-sand3d-adapt').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const item = sand3dSearchItems.find((x) => x.id === btn.dataset.sand3dId);
+            if (!item) return;
+            selectedSand3dRef = item;
+            showToast(
+              t(`已选定 Sand3D 模型「${item.name}」为改造基底！请在上方补充期望修改并点击「推理改造 3D 原型」。`, `Selected "${item.name}" as adaptation base! Describe tweaks above and click Adapt.`),
+              'ok'
+            );
+            render();
+          });
+        });
+      }
+      sec3d.append(hfBox);
+
+      // Compact offline built-in fallback templates
+      if (formaStatus.templates && formaStatus.templates.length > 0) {
+        const offlineDetails = document.createElement('details');
+        offlineDetails.style.cssText = 'margin:0 0 10px';
+        offlineDetails.innerHTML = `<summary style="cursor:pointer;font-size:11.5px;color:var(--muted)">📦 ${t(`无网络兜底：本地内置 ${formaStatus.templates.length} 款快速模板`, `Offline Fallback: ${formaStatus.templates.length} Built-In Local Templates`)}</summary>`;
+        const tplGridEl = document.createElement('div');
+        tplGridEl.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:6px;margin-top:8px;max-height:180px;overflow-y:auto';
+        tplGridEl.innerHTML = formaStatus.templates
+          .map(
+            (tpl: any) => `
+            <div style="border:1px solid var(--border);border-radius:8px;padding:7px;background:#fff;display:flex;flex-direction:column;gap:4px">
+              <strong style="font-size:11.5px;color:var(--ink)">${escapeHtml(tpl.name)}</strong>
+              <p style="margin:0;font-size:10.5px;line-height:1.35;color:var(--muted);flex:1">${escapeHtml(tpl.description || '')}</p>
+              <button type="button" class="ghost" data-use-sand3d-tpl="${escapeHtml(tpl.id)}" style="font-size:11px;padding:3px 6px" ${busy ? 'disabled' : ''}>🧊 ${t('快速生成', 'Quick Gen')}</button>
+            </div>`
+          )
+          .join('');
+        tplGridEl.querySelectorAll<HTMLButtonElement>('[data-use-sand3d-tpl]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tid = btn.dataset.useSand3dTpl || '';
+            if (!tid || busy) return;
+            selectedSand3dTemplateId = tid;
+            void triggerStep5FormaGenerate(tweakInput.value.trim(), tid, '', null, '');
+          });
+        });
+        offlineDetails.append(tplGridEl);
+        sec3d.append(offlineDetails);
       }
 
       const formaGallery = st.forma3dGallery || [];
@@ -6058,24 +6235,9 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       secSt.append(stChips);
       box.append(secSt);
 
-      // ③ Per-Step Storyboard Generator (default 9 steps, customizable 3-12, with regenerate/add/delete/edit)
-      const defaultFrames: Array<{ index: number; title: string; desc: string; imagePrompt?: string; englishPrompt?: string; dataUrl?: string; elapsedMs?: number }> = [
-        { index: 0, title: t('01 · 痛点场景', '01 · Pain Point'), desc: t('用户在日常情境中遇到核心痛点与不便', 'User encounters the core pain point in context') },
-        { index: 1, title: t('02 · 触发契机', '02 · Trigger Moment'), desc: t('关键情境出现，用户意识到急需更高效的新方案', 'A trigger moment makes the user seek a better solution') },
-        { index: 2, title: t('03 · 首次接触', '03 · First Discovery'), desc: t('用户发现并首次接触我们的新方案，入口一目了然', 'User discovers and opens our new solution') },
-        { index: 3, title: t('04 · 快速上手', '04 · Onboarding'), desc: t('通过清晰引导，用户无需复杂学习即可完成初步设置', 'Guided onboarding lets the user start effortlessly') },
-        { index: 4, title: t('05 · 核心操作', '05 · Core Action'), desc: t('用户顺畅使用核心功能完成关键步骤', 'User actively uses the key feature smoothly') },
-        { index: 5, title: t('06 · 智能协同', '06 · Smart Assist'), desc: t('方案在关键节点提供贴心辅助，减轻用户决策负担', 'Solution provides helpful guidance at the key step') },
-        { index: 6, title: t('07 · 突破痛点', '07 · Breakthrough'), desc: t('原本卡顿耗时的痛点被顺利化解，阶段成果立即可见', 'Core friction is resolved with immediate visible results') },
-        { index: 7, title: t('08 · 满意成果', '08 · Positive Outcome'), desc: t('痛点化解，用户轻松达成目标并露出满意笑容', 'Problem resolved with a delighted user outcome') },
-        { index: 8, title: t('09 · 持续分享', '09 · Habit & Sharing'), desc: t('用户将方案融入日常习惯，并乐于分享推荐给同伴', 'User adopts the solution and recommends it to peers') },
-      ].map((f, i) => ({
-        ...f,
-        imagePrompt: isEn()
-          ? `Frame ${String(i + 1).padStart(2, '0')} single scene: ${f.title}, ${f.desc}, consistent protagonist and real-world environment, clean cinematic storyboard illustration`
-          : `第${String(i + 1).padStart(2, '0')}格单场景画面：${f.title}，${f.desc}，人物外观与真实环境前后一致，自然明亮日光，电影感写实故事板插画`,
-      }));
-      const frames = st.storyboardFrames && st.storyboardFrames.length > 0 ? st.storyboardFrames : defaultFrames;
+      // ③ Per-Step Storyboard Generator — NEVER auto-initialized; user explicitly triggers generation!
+      const frames = Array.isArray(st.storyboardFrames) ? st.storyboardFrames : [];
+      const hasFrames = frames.length > 0;
 
       const secGen = document.createElement('div');
       secGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
@@ -6091,7 +6253,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }));
       };
 
-      const currentCount = storyboardCountDraft ?? frames.length;
+      const currentCount = storyboardCountDraft ?? (hasFrames ? frames.length : 6);
       const countWrap = document.createElement('div');
       countWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px';
       countWrap.innerHTML = `
@@ -6124,7 +6286,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         busy = true;
         renderTopbar();
         render();
-        showToast(t(`⏳ 正在按戏剧结构生成 ${count} 步分镜故事线与生图提示词…`, `⏳ Generating ${count}-step dramatic storyboard…`), 'ok');
+        showToast(t(`⏳ 正在以主人公视角按戏剧结构生成 ${count} 步分镜故事线与场景画面提示词…`, `⏳ Generating ${count}-step protagonist dramatic storyboard…`), 'ok');
         try {
           const done = await apiWithJobPoll<{ workshop: Workshop }>(
             `/api/workshops/${workshop.id}/steps/4/action`,
@@ -6143,7 +6305,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           await syncMaterializedArtifacts(4, [6]);
           showToast(t(`✓ 已按戏剧结构生成 ${storyboardCountDraft} 步分镜故事线`, `✓ Generated ${storyboardCountDraft}-step dramatic storyboard`), 'ok');
         } catch (err) {
-          showToast((err as Error).message || t('重新生成分镜故事线失败，请重试', 'Failed to regenerate storyboard'), 'error');
+          showToast((err as Error).message || t('生成分镜故事线失败，请重试', 'Failed to generate storyboard'), 'error');
         } finally {
           busy = false;
           renderTopbar();
@@ -6153,10 +6315,12 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const regenStoryBtn = document.createElement('button');
       regenStoryBtn.type = 'button';
-      regenStoryBtn.className = 'primary';
-      regenStoryBtn.style.fontSize = '12px';
+      regenStoryBtn.className = hasFrames ? 'primary' : 'accent';
+      regenStoryBtn.style.fontSize = hasFrames ? '12px' : '13px';
       regenStoryBtn.disabled = busy;
-      regenStoryBtn.textContent = t('🔄 重新生成分镜故事线', '🔄 Regenerate Storyline');
+      regenStoryBtn.textContent = hasFrames
+        ? t('🔄 重新生成分镜故事线', '🔄 Regenerate Storyline')
+        : t('✨ 生成分镜故事线', '✨ Generate Storyboard Script');
       regenStoryBtn.onclick = () => {
         const fb = iterDraftByKey.get(`step4-sb-${workshop?.id || ''}`) || '';
         void triggerRegenStoryboardAsync(fb);
@@ -6164,12 +6328,12 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       secGen.append(regenStoryBtn);
       const sbIterDetails = document.createElement('details');
       sbIterDetails.style.cssText = 'width:100%;margin-top:4px';
-      sbIterDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${t('可选：补充剧情新想法并迭代故事板分镜', 'Optional: Add story ideas & iterate storyboard')}</summary>`;
+      sbIterDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${hasFrames ? t('可选：补充剧情新想法并迭代故事板分镜', 'Optional: Add story ideas & iterate storyboard') : t('可选：生成前先补充剧情想法或关键场景', 'Optional: Add story ideas or key scenes before generating')}</summary>`;
       const sbIterWrap = createOptionIterationPanel({
         draftKey: `step4-sb-${workshop?.id || ''}`,
-        title: t('💡 补充剧情新想法并迭代故事板分镜', '💡 Add Story Ideas & Iterate Storyboard'),
-        placeholder: t('输入或语音补充想突出的情节、人物动作、转折或结尾画面…', 'Type or speak story tweaks, character actions, or ending scenes…'),
-        buttonLabel: t('🔄 按新想法重新规划故事线', '🔄 Iterate Storyline'),
+        title: t('💡 补充剧情想法与场景要求', '💡 Add Story & Scene Requirements'),
+        placeholder: t('输入或语音补充主人公所处环境、关键动作、转折或结尾画面…', 'Type or speak protagonist setting, key actions, turning point, or ending scenes…'),
+        buttonLabel: hasFrames ? t('🔄 按新想法重新规划故事线', '🔄 Iterate Storyline') : t('✨ 按想法生成故事线', '✨ Generate Storyline'),
         disabled: busy,
         onSubmit: (feedback) => triggerRegenStoryboardAsync(feedback),
       });
@@ -6177,74 +6341,84 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       sbIterDetails.append(sbIterWrap);
       secGen.append(sbIterDetails);
 
-      const translatePromptBtn = document.createElement('button');
-      translatePromptBtn.type = 'button';
-      translatePromptBtn.className = 'ghost';
-      translatePromptBtn.style.fontSize = '12px';
-      translatePromptBtn.disabled = busy;
-      translatePromptBtn.textContent = t('✨ 转化为生图提示词（保持角色连贯）', '✨ Translate to Coherent Image Prompts');
-      translatePromptBtn.onclick = () => {
-        void runStepAction(4, { action: 'translate_storyboard_prompts', frames: collectLiveFrames(), style: curStyle, lang: isEn() ? 'en' : 'zh' }, []);
-      };
-      secGen.append(translatePromptBtn);
-
-      const prevRefLbl = document.createElement('label');
-      prevRefLbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface)';
-      prevRefLbl.innerHTML = `<input type="checkbox" id="sb-prev-ref" ${storyboardUsePrevRef ? 'checked' : ''} /><span>${t('🔗 上一帧作连贯种子（Img2Img）', '🔗 Chain Prev Frame (Img2Img)')}</span>`;
-      prevRefLbl.querySelector('#sb-prev-ref')?.addEventListener('change', (e) => {
-        storyboardUsePrevRef = (e.target as HTMLInputElement).checked;
-      });
-      secGen.append(prevRefLbl);
-
-      const genAllBtn = document.createElement('button');
-      genAllBtn.type = 'button';
-      genAllBtn.className = 'accent';
-      genAllBtn.disabled = busy;
-      genAllBtn.textContent = storyboardGenStatus
-        ? storyboardGenStatus
-        : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图（每步 1 张单场景图）`, `🎞️ Generate All ${frames.length} Storyboard Frames (1 Image per Step)`);
-      genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames());
-      secGen.append(genAllBtn);
-
-      if (storyboardGenProgress.total > 0) {
-        const stopBtn = document.createElement('button');
-        stopBtn.type = 'button';
-        stopBtn.className = 'ghost';
-        stopBtn.style.fontSize = '12px';
-        stopBtn.textContent = t('⏹ 停止批量生成', '⏹ Stop');
-        stopBtn.onclick = () => {
-          storyboardCancelRequested = true;
+      if (hasFrames) {
+        const translatePromptBtn = document.createElement('button');
+        translatePromptBtn.type = 'button';
+        translatePromptBtn.className = 'ghost';
+        translatePromptBtn.style.fontSize = '12px';
+        translatePromptBtn.disabled = busy;
+        translatePromptBtn.textContent = t('✨ 优化全套场景生图提示词', '✨ Optimize Scene Prompts');
+        translatePromptBtn.onclick = () => {
+          void runStepAction(4, { action: 'translate_storyboard_prompts', frames: collectLiveFrames(), style: curStyle, lang: isEn() ? 'en' : 'zh' }, []);
         };
-        secGen.append(stopBtn);
-      }
+        secGen.append(translatePromptBtn);
 
-      if (frames.length < 12) {
-        const addFrameBtn = document.createElement('button');
-        addFrameBtn.type = 'button';
-        addFrameBtn.className = 'ghost';
-        addFrameBtn.style.fontSize = '12px';
-        addFrameBtn.disabled = busy;
-        addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Step');
-        addFrameBtn.onclick = () => {
-          const live = collectLiveFrames();
-          const n = live.length + 1;
-          const numStr = String(n).padStart(2, '0');
-          live.push({ index: n - 1, title: `${numStr} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
-          void runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
-        };
-        secGen.append(addFrameBtn);
-      }
+        const prevRefLbl = document.createElement('label');
+        prevRefLbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface)';
+        prevRefLbl.title = t('默认关闭，避免上一格构图限制下一格场景视角；如需强风格延续可手动勾选', 'Off by default so each frame gets a fresh wide scene composition; enable optionally for tighter visual carryover.');
+        prevRefLbl.innerHTML = `<input type="checkbox" id="sb-prev-ref" ${storyboardUsePrevRef ? 'checked' : ''} /><span>${t('🔗 延续上一帧画面（可选）', '🔗 Chain Prev Frame (Optional)')}</span>`;
+        prevRefLbl.querySelector('#sb-prev-ref')?.addEventListener('change', (e) => {
+          storyboardUsePrevRef = (e.target as HTMLInputElement).checked;
+        });
+        secGen.append(prevRefLbl);
 
-      const saveSbBtn = document.createElement('button');
-      saveSbBtn.type = 'button';
-      saveSbBtn.className = 'ghost';
-      saveSbBtn.style.fontSize = '12px';
-      saveSbBtn.disabled = busy;
-      saveSbBtn.textContent = t('💾 保存分镜文案', '💾 Save Captions');
-      saveSbBtn.onclick = () => void runStepAction(4, { action: 'update_storyboard_frames', frames: collectLiveFrames() }, [6]);
-      secGen.append(saveSbBtn);
+        const genAllBtn = document.createElement('button');
+        genAllBtn.type = 'button';
+        genAllBtn.className = 'accent';
+        genAllBtn.disabled = busy;
+        genAllBtn.textContent = storyboardGenStatus
+          ? storyboardGenStatus
+          : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图（每步 1 张单场景图）`, `🎞️ Generate All ${frames.length} Storyboard Frames (1 Image per Step)`);
+        genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames());
+        secGen.append(genAllBtn);
+
+        if (storyboardGenProgress.total > 0) {
+          const stopBtn = document.createElement('button');
+          stopBtn.type = 'button';
+          stopBtn.className = 'ghost';
+          stopBtn.style.fontSize = '12px';
+          stopBtn.textContent = t('⏹ 停止批量生成', '⏹ Stop');
+          stopBtn.onclick = () => {
+            storyboardCancelRequested = true;
+          };
+          secGen.append(stopBtn);
+        }
+
+        if (frames.length < 12) {
+          const addFrameBtn = document.createElement('button');
+          addFrameBtn.type = 'button';
+          addFrameBtn.className = 'ghost';
+          addFrameBtn.style.fontSize = '12px';
+          addFrameBtn.disabled = busy;
+          addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Step');
+          addFrameBtn.onclick = () => {
+            const live = collectLiveFrames();
+            const n = live.length + 1;
+            const numStr = String(n).padStart(2, '0');
+            live.push({ index: n - 1, title: `${numStr} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
+            void runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
+          };
+          secGen.append(addFrameBtn);
+        }
+
+        const saveSbBtn = document.createElement('button');
+        saveSbBtn.type = 'button';
+        saveSbBtn.className = 'ghost';
+        saveSbBtn.style.fontSize = '12px';
+        saveSbBtn.disabled = busy;
+        saveSbBtn.textContent = t('💾 保存分镜文案', '💾 Save Captions');
+        saveSbBtn.onclick = () => void runStepAction(4, { action: 'update_storyboard_frames', frames: collectLiveFrames() }, [6]);
+        secGen.append(saveSbBtn);
+      }
 
       box.append(secGen);
+
+      if (!hasFrames) {
+        const emptyHint = document.createElement('div');
+        emptyHint.style.cssText = 'margin-top:12px;padding:18px 16px;border-radius:10px;border:1.5px dashed var(--border);background:#faf8f3;text-align:center;color:var(--muted);font-size:13px;line-height:1.65';
+        emptyHint.innerHTML = `<div style="font-size:22px;margin-bottom:4px">🎬</div><strong style="color:var(--ink);display:block;margin-bottom:4px">${t('尚未生成故事板分镜', 'No Storyboard Generated Yet')}</strong>${t('请先选择 6 步（六宫格）或 9 步（九宫格）与视觉风格，然后点击上方「✨ 生成分镜故事线」按钮；生成后可逐格修改剧情文案、单独生图或上传手绘草图。', 'Pick 6 or 9 steps and a visual style above, then click "✨ Generate Storyboard Script". You can then edit each scene, generate images, or upload hand-drawn sketches.')}`;
+        box.append(emptyHint);
+      }
 
       if (st.storyboardAnchor) {
         const anchorBar = document.createElement('div');
@@ -6973,7 +7147,8 @@ async function triggerStep5FormaGenerate(
   iterationNote = '',
   templateId = '',
   customScript = '',
-  selectedOption: { id: string; name: string; category: string; description: string; dimensions?: string } | null = null
+  selectedOption: { id: string; name: string; category: string; description: string; dimensions?: string } | null = null,
+  sand3dRefId = ''
 ) {
   if (!workshop || busy) return;
   busy = true;
@@ -6989,6 +7164,7 @@ async function triggerStep5FormaGenerate(
         method: 'POST',
         body: JSON.stringify({
           templateId: templateId || '',
+          sand3dRefId: sand3dRefId || '',
           customScript,
           iterationNote,
           selectedOption,

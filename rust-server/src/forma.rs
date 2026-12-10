@@ -628,6 +628,7 @@ pub async fn generate_3d_prototype(
     iteration_note: &str,
     custom_script: Option<&str>,
     template_id: Option<&str>,
+    sand3d_ref_id: Option<&str>,
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
@@ -644,8 +645,88 @@ pub async fn generate_3d_prototype(
     let mut repaired = false;
     let mut used_fallback = false;
     let mut dsl: String;
+    let mut sand3d_source_meta: Option<Value> = None;
 
-    if let Some(custom) = custom_script.map(str::trim).filter(|s| !s.is_empty()) {
+    // If user selected a live Sand3D model from HuggingFace (Sandflow/sand3d), fetch its real parametric Python program
+    // and have Ollama reason over its real geometry/parts to adapt it into the user's desired Forma 3D prototype!
+    if let Some(ref_id) = sand3d_ref_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(obj) = fetch_sand3d_object(ref_id).await {
+            let ref_name = obj.get("name").and_then(|v| v.as_str()).unwrap_or(ref_id).to_string();
+            let ref_family = obj.get("family").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let ref_dataset = obj.get("dataset").and_then(|v| v.as_str()).unwrap_or("sand3d").to_string();
+            let ref_program: String = obj
+                .get("program")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(2600)
+                .collect();
+            let ref_dataset_url = obj
+                .get("dataset_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://huggingface.co/collections/Sandflow/sand3d")
+                .to_string();
+            sand3d_source_meta = Some(json!({
+                "id": ref_id,
+                "name": ref_name,
+                "family": ref_family,
+                "dataset": ref_dataset,
+                "datasetUrl": ref_dataset_url,
+            }));
+            if !ollama_model.trim().is_empty() && !ref_program.trim().is_empty() {
+                let prompt = format!(
+                    "You are adapting a real parametric 3D model retrieved from HuggingFace Sand3D (https://huggingface.co/collections/Sandflow/sand3d) into a clean, watertight, 3D-printable Forma-Pipe v0.4.4 prototype.\n\n\
+                    Retrieved Sand3D Reference Model:\n\
+                    - Name: {ref_name} (family: {ref_family}, dataset: Sandflow/sand3d-{ref_dataset}, id: {ref_id})\n\
+                    - Original Sand3D Python parametric program (study its structure, sub-assemblies, proportions, and dimensions):\n\
+                    ```python\n{ref_program}\n```\n\n\
+                    Target Design Thinking Prototype Requirements:\n\
+                    - Core Idea: {idea}\n\
+                    - Prototype Purpose: {purpose}\n\
+                    - Design Context: {description}\n\
+                    - User's Requested Modifications / Adaptations: {iter}\n\n\
+                    Task:\n\
+                    Reason carefully from the retrieved Sand3D model's real geometry and parts, then rewrite and modify it into valid Forma-Pipe v0.4.4 DSL so it preserves the recognizable form factor while adding/adjusting the requested features, controls, proportions, and materials for the user's design scenario.\n\
+                    Output ONLY raw Forma-Pipe v0.4.4 code (no markdown fences, no explanations).",
+                    idea = idea.trim(),
+                    purpose = purpose.trim(),
+                    description = description.trim(),
+                    iter = if iteration_note.trim().is_empty() { "结合本工作坊设计场景优化人机交互部件、比例与材质细节" } else { iteration_note.trim() },
+                );
+                if let Ok(raw) = crate::ollama::generate_text(
+                    ollama_model,
+                    ollama_port,
+                    FORMA_DSL_CHEAT_SHEET,
+                    &prompt,
+                    None,
+                    0.28,
+                    1100,
+                )
+                .await
+                {
+                    let cleaned = clean_dsl_output(&raw);
+                    if !cleaned.is_empty() {
+                        dsl = cleaned;
+                        used_ollama = true;
+                    } else {
+                        dsl = String::new();
+                    }
+                } else {
+                    dsl = String::new();
+                }
+            } else {
+                dsl = String::new();
+            }
+        } else {
+            dsl = String::new();
+        }
+    } else {
+        dsl = String::new();
+    }
+
+    if !dsl.is_empty() {
+        // Already synthesized from live Sand3D HuggingFace model!
+    } else if let Some(custom) = custom_script.map(str::trim).filter(|s| !s.is_empty()) {
         dsl = clean_dsl_output(custom);
     } else if let Some(tpl) = matched_template {
         if iteration_note.trim().is_empty() {
@@ -815,7 +896,236 @@ pub async fn generate_3d_prototype(
         "repaired": repaired,
         "fallback": used_fallback,
         "templateId": matched_template.map(|t| t.id).unwrap_or(if used_fallback { fallback_template.id } else { "" }),
+        "sand3dRef": sand3d_source_meta,
     }))
+}
+
+const SAND3D_EXPLORER_BASE: &str = "https://sandflow-sand3d-explorer.hf.space";
+
+fn sand3d_http_client(timeout_secs: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .user_agent("AIDT-Workshop/2.2.37")
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn heuristic_zh_to_sand3d_query(text: &str) -> String {
+    let rules: &[(&[&str], &str)] = &[
+        (&["老人", "陪伴", "呼叫", "音箱", "语音", "中枢", "守护", "sos", "求助"], "speaker"),
+        (&["台灯", "照明", "灯", "阅读", "护眼"], "lamp"),
+        (&["药盒", "医药", "急救", "健康", "医疗"], "medicine box"),
+        (&["椅", "凳", "座椅", "长椅", "休息", "休憩", "沙发"], "chair"),
+        (&["桌", "书桌", "茶几", "课桌"], "table"),
+        (&["杯", "水杯", "保温", "咖啡", "瓶"], "mug"),
+        (&["手环", "手表", "穿戴", "腕带"], "watch"),
+        (&["终端", "信息亭", "导览", "自助", "站台", "屏幕", "亭"], "kiosk"),
+        (&["手机", "支架", "充电", "移动"], "phone stand"),
+        (&["垃圾", "分类", "回收", "环保", "桶"], "trash bin"),
+        (&["车", "推车", "轮椅", "代步", "助行"], "cart"),
+        (&["柜", "收纳", "储物", "箱", "盒"], "cabinet"),
+        (&["机器", "机器人", "宠物"], "robot"),
+        (&["相机", "摄像", "监控", "传感器"], "camera"),
+    ];
+    let low = text.to_lowercase();
+    for (keys, en) in rules {
+        if keys.iter().any(|k| low.contains(k)) {
+            return (*en).to_string();
+        }
+    }
+    "gadget".to_string()
+}
+
+pub async fn resolve_sand3d_english_query(
+    raw_query: &str,
+    context: &str,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> String {
+    let trimmed = raw_query.trim();
+    let has_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+    if !trimmed.is_empty() && !has_cjk(trimmed) {
+        return trimmed.to_string();
+    }
+    let source = if !trimmed.is_empty() { trimmed } else { context.trim() };
+    if source.is_empty() {
+        return "smart device".to_string();
+    }
+    if !ollama_model.trim().is_empty() {
+        let prompt = format!(
+            "Convert this product design description into 1-2 simple, common English physical object nouns to search a 3D CAD/Objaverse library (examples: 'desk lamp', 'speaker', 'chair', 'cabinet', 'kiosk', 'watch', 'pill box', 'bench', 'sensor', 'bottle', 'cart').\n\
+            Description: {source}\n\
+            Output ONLY 1-2 lowercase English words, nothing else."
+        );
+        let fut = crate::ollama::generate_text(
+            ollama_model,
+            ollama_port,
+            "Output ONLY 1-2 simple English object search words for a 3D model database. No punctuation, no Chinese, no explanation.",
+            &prompt,
+            None,
+            0.1,
+            24,
+        );
+        if let Ok(Ok(raw)) = tokio::time::timeout(std::time::Duration::from_secs(12), fut).await {
+            let clean: String = raw
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .split('\n')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
+                .collect::<String>()
+                .split_whitespace()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !clean.is_empty() {
+                return clean;
+            }
+        }
+    }
+    heuristic_zh_to_sand3d_query(source)
+}
+
+pub async fn search_sand3d_hf(
+    raw_query: &str,
+    context: &str,
+    limit: usize,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> Result<Value, String> {
+    let resolved = resolve_sand3d_english_query(raw_query, context, ollama_model, ollama_port).await;
+    let lim = limit.clamp(4, 16);
+    let client = sand3d_http_client(15);
+    let encoded_q: String = resolved
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            b' ' => "+".to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect();
+    let url = format!("{SAND3D_EXPLORER_BASE}/api/search?q={encoded_q}&limit={lim}");
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("连接 HuggingFace Sand3D 数据库失败：{e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Sand3D 检索接口返回 HTTP {}", res.status()));
+    }
+    let body: Value = res
+        .json()
+        .await
+        .map_err(|e| format!("解析 Sand3D 检索结果失败：{e}"))?;
+
+    let total = body.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+    let items: Vec<Value> = body
+        .get("items")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|it| {
+                    let id = it.get("id").and_then(|v| v.as_str())?.trim();
+                    let name = it.get("name").and_then(|v| v.as_str()).unwrap_or(id);
+                    let dataset = it.get("dataset").and_then(|v| v.as_str()).unwrap_or("objaverse");
+                    let family = it.get("family").and_then(|v| v.as_str()).unwrap_or("");
+                    let parts = it.get("parts").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let joints = it.get("joints").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let loc = it.get("loc").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let has_glb = it.get("glb").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let img_path = it.get("image_url").and_then(|v| v.as_str()).unwrap_or("");
+                    let proxied_img = if img_path.starts_with("/r/") {
+                        format!("/api/forma/sand3d/asset?path={img_path}")
+                    } else {
+                        String::new()
+                    };
+                    let proxied_glb = if has_glb {
+                        format!("/api/forma/sand3d/asset?path=/glb/{id}.glb")
+                    } else {
+                        String::new()
+                    };
+                    Some(json!({
+                        "id": id,
+                        "name": name,
+                        "dataset": dataset,
+                        "family": family,
+                        "parts": parts,
+                        "joints": joints,
+                        "loc": loc,
+                        "hasGlb": has_glb,
+                        "imageUrl": proxied_img,
+                        "glbUrl": proxied_glb,
+                        "hfDatasetUrl": format!("https://huggingface.co/datasets/Sandflow/sand3d-{dataset}"),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(json!({
+        "ok": true,
+        "collectionUrl": "https://huggingface.co/collections/Sandflow/sand3d",
+        "query": raw_query.trim(),
+        "resolvedQuery": resolved,
+        "total": total,
+        "items": items,
+    }))
+}
+
+pub async fn fetch_sand3d_object(id: &str) -> Result<Value, String> {
+    let clean_id = id.trim();
+    if clean_id.is_empty()
+        || !clean_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("无效的 Sand3D 模型 ID".to_string());
+    }
+    let client = sand3d_http_client(15);
+    let url = format!("{SAND3D_EXPLORER_BASE}/api/object/{clean_id}");
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("获取 Sand3D 模型源码失败：{e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Sand3D 模型接口返回 HTTP {}", res.status()));
+    }
+    res.json::<Value>()
+        .await
+        .map_err(|e| format!("解析 Sand3D 模型详情失败：{e}"))
+}
+
+pub async fn proxy_sand3d_asset(path: &str) -> Result<(Vec<u8>, String), String> {
+    let clean = path.trim();
+    let is_valid = (clean.starts_with("/r/") && clean.ends_with(".png"))
+        || (clean.starts_with("/glb/") && clean.ends_with(".glb"));
+    if !is_valid || clean.contains("..") || clean.contains('\\') || clean.contains('?') {
+        return Err("不允许的 Sand3D 资源路径".to_string());
+    }
+    let client = sand3d_http_client(20);
+    let url = format!("{SAND3D_EXPLORER_BASE}{clean}");
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("拉取 Sand3D 模型资源失败：{e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Sand3D 资源返回 HTTP {}", res.status()));
+    }
+    let mime = if clean.ends_with(".glb") {
+        "model/gltf-binary".to_string()
+    } else {
+        "image/png".to_string()
+    };
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| format!("读取 Sand3D 资源字节失败：{e}"))?;
+    Ok((bytes.to_vec(), mime))
 }
 
 pub async fn generate_contextual_3d_options(

@@ -737,61 +737,20 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           grid.append(fig);
         });
         gallery.append(grid);
-      } else if (typeIdx === 2) {
-        const defaultPanels = isEn()
-          ? [
-              { title: '01 · Scene Opens', desc: 'Task is about to start' },
-              { title: '02 · Change Hits', desc: 'Key constraints tighten' },
-              { title: '03 · Friction Appears', desc: 'Old workflow gets stuck' },
-              { title: '04 · Launch Solution', desc: 'Open collaborative tool' },
-              { title: '05 · Check Priorities', desc: 'Separate critical items' },
-              { title: '06 · Compare Options', desc: 'Find feasible adjustments' },
-              { title: '07 · Mutual Alignment', desc: 'Both sides confirm plan' },
-              { title: '08 · Smooth Execution', desc: 'New schedule runs cleanly' },
-              { title: '09 · Log & Review', desc: 'Record & deliver outcome' },
-            ]
-          : [
-              { title: '01 · 场景开启', desc: '任务准备开始' },
-              { title: '02 · 发现变化', desc: '关键条件收紧' },
-              { title: '03 · 出现阻碍', desc: '原有方式受阻' },
-              { title: '04 · 启用方案', desc: '打开协同工具' },
-              { title: '05 · 核对重点', desc: '区分优先事项' },
-              { title: '06 · 比对窗口', desc: '寻找可行调整' },
-              { title: '07 · 双方确认', desc: '方案获得确认' },
-              { title: '08 · 按计划执行', desc: '新排期顺利启动' },
-              { title: '09 · 留痕复盘', desc: '完成记录交付' },
-            ];
-        const panels = st.storyboardPanels?.length === 9 ? st.storyboardPanels : defaultPanels;
-        const pos = [
-          '0% 0%',
-          '50% 0%',
-          '100% 0%',
-          '0% 50%',
-          '50% 50%',
-          '100% 50%',
-          '0% 100%',
-          '50% 100%',
-          '100% 100%',
-        ];
-        const boardSrc = st.customPrototypeImage || sampleAssets[2];
-        const grid = doc.createElement('div');
-        grid.className = 'clean-grid';
-        grid.setAttribute('style', `--board:url('${boardSrc}')`);
-        panels.forEach((p, idx) => {
-          const fig = doc.createElement('figure');
-          fig.innerHTML = `<div class="panel-image" style="background-position:${pos[idx]}"></div><figcaption><b>${escapeHtml(p.title)}</b><span>${escapeHtml(p.desc)}</span></figcaption>`;
-          grid.append(fig);
-        });
-        gallery.append(grid);
-      } else {
-        const protoAltNames = isEn()
-          ? ['UI Wireframe', 'Facility Concept', '9-Panel Storyboard']
-          : ['UI 界面示意', '设施概念示意', '九宫格故事板'];
+      } else if (st.customPrototypeImage) {
         const img = doc.createElement('img');
-        img.src = st.customPrototypeImage || sampleAssets[typeIdx] || sampleAssets[0];
-        img.alt = protoAltNames[typeIdx] || t('原型展示图', 'Prototype Visual');
+        img.src = st.customPrototypeImage;
+        img.alt = t('原型展示图', 'Prototype Visual');
         img.style.cssText = 'display:block;width:100%;height:auto;max-height:360px;object-fit:contain;border-radius:8px;border:1px solid #e2ded7';
         gallery.append(img);
+      } else {
+        const emptyBox = doc.createElement('div');
+        emptyBox.style.cssText = 'padding:44px 20px;border:1.5px dashed #d6d1c7;border-radius:10px;background:#faf8f3;text-align:center;color:#78716c;font-size:13px;line-height:1.6';
+        emptyBox.textContent = t(
+          '尚未生成原型展示内容，请在左侧选择模式并生成故事板、3D 实体或 UI 界面原型。',
+          'No prototype visual generated yet. Choose a mode on the left to generate a Storyboard, 3D model, or UI prototype.'
+        );
+        gallery.append(emptyBox);
       }
     }
   }
