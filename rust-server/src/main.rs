@@ -3031,33 +3031,40 @@ async fn api_step_action(
                     }
                 }
             }
-            if generated.is_empty() {
-                let archetypes = [
-                    ("高频刚需核心型", "每天都会遇到该痛点，最渴望省心直接的解决方式", "降低操作门槛并快速完成核心任务", "日常高频使用场景", "现有工具步骤繁琐且缺少即时反馈", "3步内轻松完成目标并获得安心感"),
-                    ("谨慎观望痛点型", "曾多次尝试现有方案但受挫，对信任感和容错率要求高", "获得清晰引导与可信赖的同伴/家人支持", "遇到突发困扰或不确定情境时", "信息不透明导致犹豫不敢下手", "每一步都有明确反馈与兜底保障"),
-                    ("深度协同拓展型", "不仅自己使用，还希望带动身边人共同参与或长期坚持", "建立持续激励机制与社区/团队协同体验", "多人互动或长期养成习惯场景", "缺乏持续动力与协同工具", "形成正向循环并乐于分享推荐"),
-                    ("边缘特殊情境型", "在时间紧、光线差或行动不便等极限条件下需要无障碍支持", "单手/语音极简操作与零学习成本体验", "外出、夜间或紧急突发场景", "传统交互在特殊场景下完全失效", "任何环境下都能 1 秒触发有效帮助"),
-                ];
-                let start_idx = if append { existing_names.len() } else { 0 };
-                for k in 0..req_count {
-                    let (tag, sum, need, sc, bar, out) = archetypes[(start_idx + k) % archetypes.len()];
-                    generated.push(json!({
-                        "id": format!("per-{}", uuid::Uuid::new_v4()),
-                        "personName": format!("典型用户{}", start_idx + k + 1),
-                        "tagline": tag,
-                        "gender": "",
-                        "age": "",
-                        "name": format!("典型用户{} · {}", start_idx + k + 1, tag),
-                        "role": who_base,
-                        "summary": format!("围绕「{}」的{}典型用户：{}", if topic.is_empty() { &who_base } else { &topic }, tag, sum),
-                        "coreNeed": need,
-                        "scene": sc,
-                        "barrier": if prob_base.is_empty() { bar } else { &prob_base },
-                        "outcome": out,
-                        "version": 1,
-                        "discussionNotes": ""
-                    }));
-                }
+            // Guarantee exact req_count personas (pad with distinct archetypes if LLM returned fewer)
+            let archetypes = [
+                ("高频刚需核心型", "每天都会遇到该痛点，最渴望省心直接的解决方式", "降低操作门槛并快速完成核心任务", "日常高频使用场景", "现有工具步骤繁琐且缺少即时反馈", "3步内轻松完成目标并获得安心感"),
+                ("谨慎观望痛点型", "曾多次尝试现有方案但受挫，对信任感和容错率要求高", "获得清晰引导与可信赖的同伴/家人支持", "遇到突发困扰或不确定情境时", "信息不透明导致犹豫不敢下手", "每一步都有明确反馈与兜底保障"),
+                ("深度协同拓展型", "不仅自己使用，还希望带动身边人共同参与或长期坚持", "建立持续激励机制与社区/团队协同体验", "多人互动或长期养成习惯场景", "缺乏持续动力与协同工具", "形成正向循环并乐于分享推荐"),
+                ("边缘特殊情境型", "在时间紧、光线差或行动不便等极限条件下需要无障碍支持", "单手/语音极简操作与零学习成本体验", "外出、夜间或紧急突发场景", "传统交互在特殊场景下完全失效", "任何环境下都能 1 秒触发有效帮助"),
+            ];
+            let start_idx = if append { existing_names.len() } else { 0 };
+            while generated.len() < req_count {
+                let k = generated.len();
+                let (tag, sum, need, sc, bar, out) = archetypes[(start_idx + k) % archetypes.len()];
+                generated.push(json!({
+                    "id": format!("per-{}", uuid::Uuid::new_v4()),
+                    "personName": format!("典型用户{}", start_idx + k + 1),
+                    "tagline": tag,
+                    "gender": "",
+                    "age": "",
+                    "name": format!("典型用户{} · {}", start_idx + k + 1, tag),
+                    "role": who_base,
+                    "summary": format!("围绕「{}」的{}典型用户：{}", if topic.is_empty() { &who_base } else { &topic }, tag, sum),
+                    "coreNeed": need,
+                    "scene": sc,
+                    "barrier": if prob_base.is_empty() { bar } else { &prob_base },
+                    "outcome": out,
+                    "version": 1,
+                    "discussionNotes": ""
+                }));
+            }
+
+            // Populate structured card details for every newly generated persona so ALL personas display cleanly on the right!
+            for cand in generated.iter_mut() {
+                let cname = cand.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户").to_string();
+                let (det, _) = workflow::generate_persona_details_for(&ws, &cname, Some(cand), "", port).await;
+                cand["details"] = det;
             }
 
             if append {
@@ -3069,16 +3076,63 @@ async fn api_step_action(
                 }
             } else {
                 ws["steps"][2]["personaCandidates"] = json!(generated);
+                ws["steps"][2]["personaConfirmed"] = json!(false);
+            }
+            if let Some(first) = ws["steps"][2].pointer("/personaCandidates/0").cloned() {
+                let fname = first.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户");
+                let fpname = first.get("personName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(fname);
+                ws["steps"][2]["activePersonaId"] = first.get("id").cloned().unwrap_or(Value::Null);
+                ws["steps"][2]["personaChosen"] = json!(fname);
+                ws["steps"][2]["fields"]["画像名称"] = json!(fpname);
+                ws["steps"][2]["fields"]["目标用户"] = first.get("role").cloned().unwrap_or_else(|| json!(""));
+                ws["steps"][2]["fields"]["核心需求"] = first.get("coreNeed").cloned().unwrap_or_else(|| json!(""));
+                ws["steps"][2]["fields"]["具体场景"] = first.get("scene").cloned().unwrap_or_else(|| json!(""));
+                ws["steps"][2]["fields"]["核心阻碍"] = first.get("barrier").cloned().unwrap_or_else(|| json!(""));
+                ws["steps"][2]["fields"]["期望结果"] = first.get("outcome").cloned().unwrap_or_else(|| json!(""));
+                if let Some(det) = first.get("details") {
+                    ws["steps"][2]["personaDetails"] = det.clone();
+                }
             }
             let total_now = ws["steps"][2].get("personaCandidates").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
             if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": if append { "追加 1 个细分候选用户画像".to_string() } else { format!("基于访谈综合生成 {total_now} 个候选用户画像") },
-                    "reply": format!("已综合前序访谈证据生成共 {total_now} 个候选用户画像！请在下方点击选择最核心的画像，并可用语音录音讨论对单个画像进行定向迭代。"),
+                    "reply": format!("已综合前序访谈证据生成共 {total_now} 个用户画像并全部平铺展示！可在每张画像卡内生成/上传照片或点击「迭代此画像」打磨细节，满意后点击「确认用户画像」。"),
                     "aiPowered": ai_powered,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
             }
+        }
+        ("confirm_personas_stage", 2) => {
+            ws["steps"][2]["personaConfirmed"] = json!(true);
+            if ws["steps"][2].get("personaChosen").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                if let Some(first) = ws["steps"][2].pointer("/personaCandidates/0").cloned() {
+                    let fname = first.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户");
+                    let fpname = first.get("personName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(fname);
+                    ws["steps"][2]["activePersonaId"] = first.get("id").cloned().unwrap_or(Value::Null);
+                    ws["steps"][2]["personaChosen"] = json!(fname);
+                    ws["steps"][2]["fields"]["画像名称"] = json!(fpname);
+                    ws["steps"][2]["fields"]["目标用户"] = first.get("role").cloned().unwrap_or_else(|| json!(""));
+                    ws["steps"][2]["fields"]["核心需求"] = first.get("coreNeed").cloned().unwrap_or_else(|| json!(""));
+                    ws["steps"][2]["fields"]["具体场景"] = first.get("scene").cloned().unwrap_or_else(|| json!(""));
+                    ws["steps"][2]["fields"]["核心阻碍"] = first.get("barrier").cloned().unwrap_or_else(|| json!(""));
+                    ws["steps"][2]["fields"]["期望结果"] = first.get("outcome").cloned().unwrap_or_else(|| json!(""));
+                    if let Some(det) = first.get("details") {
+                        ws["steps"][2]["personaDetails"] = det.clone();
+                    }
+                }
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": "确认用户画像，进入 HMW 问题定义",
+                    "reply": "用户画像已确认！现在进入第二阶段：请基于以上用户画像，用「我们如何能够……」写下一条 HMW 问题原稿，我会提供 3 个开放式改写供小组定稿。",
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("reopen_personas_stage", 2) => {
+            ws["steps"][2]["personaConfirmed"] = json!(false);
         }
         ("select_persona_candidate", 2) => {
             let pid = body.get("personaId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
@@ -3152,12 +3206,36 @@ async fn api_step_action(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| ws["steps"][2].get("activePersonaId").and_then(|v| v.as_str()).unwrap_or("").to_string());
-            let name = ws.pointer("/steps/2/personaDetails/姓名").or_else(|| ws.pointer("/steps/2/fields/画像名称")).and_then(|v| v.as_str()).unwrap_or("典型用户");
-            let role = ws.pointer("/steps/2/fields/目标用户").and_then(|v| v.as_str()).unwrap_or(name);
-            let scene = ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()).unwrap_or("");
-            let gender_raw = ws.pointer("/steps/2/personaDetails/性别").and_then(|v| v.as_str()).unwrap_or("");
-            let age_raw = ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()).unwrap_or("");
-            let job = ws.pointer("/steps/2/personaDetails/职位").and_then(|v| v.as_str()).unwrap_or(role);
+            let target_cand = ws["steps"][2]
+                .get("personaCandidates")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|x| x.as_str()) == Some(pid.as_str())))
+                .cloned();
+            let name = target_cand.as_ref().and_then(|p| p.get("personName").or_else(|| p.get("name"))).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/personaDetails/姓名").and_then(|v| v.as_str()))
+                .or_else(|| ws.pointer("/steps/2/fields/画像名称").and_then(|v| v.as_str()))
+                .unwrap_or("典型用户")
+                .to_string();
+            let role = target_cand.as_ref().and_then(|p| p.get("role")).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/fields/目标用户").and_then(|v| v.as_str()))
+                .unwrap_or(&name)
+                .to_string();
+            let scene = target_cand.as_ref().and_then(|p| p.get("scene")).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let gender_raw = target_cand.as_ref().and_then(|p| p.get("gender").or_else(|| p.pointer("/details/性别"))).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/personaDetails/性别").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let age_raw = target_cand.as_ref().and_then(|p| p.get("age").or_else(|| p.pointer("/details/年龄"))).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let job = target_cand.as_ref().and_then(|p| p.pointer("/details/职位").or_else(|| p.get("role"))).and_then(|v| v.as_str())
+                .or_else(|| ws.pointer("/steps/2/personaDetails/职位").and_then(|v| v.as_str()))
+                .unwrap_or(&role)
+                .to_string();
 
             let gender_inferred = if gender_raw.contains('女') {
                 "女"
@@ -3173,8 +3251,8 @@ async fn api_step_action(
             } else {
                 "modern Chinese person"
             };
-            let age_en = workflow::parse_age(age_raw)
-                .or_else(|| workflow::parse_age(role))
+            let age_en = workflow::parse_age(&age_raw)
+                .or_else(|| workflow::parse_age(&role))
                 .map(|a| format!("{a}-year-old "))
                 .unwrap_or_default();
 

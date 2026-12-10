@@ -153,6 +153,7 @@ export interface StepState {
   personaChosen: string | null;
   personaDetails: Record<string, string | string[]> | null;
   personaPhoto?: string | null;
+  personaConfirmed?: boolean;
   personaCandidates?: PersonaCandidate[];
   activePersonaId?: string;
   hmwOriginal: string | null;

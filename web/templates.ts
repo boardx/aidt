@@ -532,42 +532,104 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   }
 
-  // Card 3-1: Persona Wall with User Portrait (AI-generated or user-uploaded) + 6x6 sticky notes
+  // Card 3-1: Persona Wall(s) — renders EVERY synthesized user persona with its own portrait + 9 fields + 6x6 sticky notes!
   if (cardIndex === 3) {
-    const activeCand = (st.personaCandidates || []).find((c) => c.id === st.activePersonaId);
-    const portraitSrc = st.personaPhoto || activeCand?.photoDataUrl || '';
-    const portraitBox = doc.querySelector('[data-persona-portrait]');
-    if (portraitBox && portraitSrc) {
+    const fillOnePersonaArticle = (
+      art: HTMLElement,
+      idxNum: number,
+      totalCount: number,
+      titleLabel: string,
+      portraitSrc: string,
+      details: Record<string, string | string[]> | null | undefined,
+      fallbackRole?: string
+    ) => {
+      const findField = (key: string) =>
+        art.querySelector(`[data-field="${key}"]`) || art.querySelector(`[aria-label="${key}"]`);
+      const h1 = art.querySelector('header h1');
+      if (h1 && totalCount > 1) {
+        h1.textContent = `${t('用户画像卡', 'User Persona Card')} #${idxNum} · ${titleLabel}`;
+      }
       const pName =
-        (st.personaDetails && typeof st.personaDetails['姓名'] === 'string' && st.personaDetails['姓名']) ||
-        st.personaChosen ||
+        (details && typeof details['姓名'] === 'string' && details['姓名'].trim()) ||
+        titleLabel ||
         t('典型用户', 'User Persona');
-      portraitBox.innerHTML = `<img src="${portraitSrc}" alt="${escapeHtml(pName)}" /><div class="persona-portrait-cap">${escapeHtml(pName)}</div>`;
-    }
-    if (st.personaChosen) {
-      const cap = doc.createElement('p');
-      cap.style.cssText = 'margin:0;font-weight:600;color:#b83a3a;font-size:14px';
-      cap.textContent = t('画像侧重点 · ', 'Persona Focus · ') + st.personaChosen;
-      doc.querySelector('.rule')?.after(cap);
-    }
-    const details = st.personaDetails;
-    if (details) {
-      for (const k of ['姓名', '性别', '年龄', '职位', '行业', '区域', '教育水平', '家庭情况', '收入水平']) {
-        const el = getFieldEl(k);
-        if (el && typeof details[k] === 'string' && (details[k] as string).trim()) {
-          el.textContent = details[k] as string;
+      const portraitBox = art.querySelector('[data-persona-portrait]');
+      if (portraitBox) {
+        if (portraitSrc) {
+          portraitBox.innerHTML = `<img src="${portraitSrc}" alt="${escapeHtml(pName)}" /><div class="persona-portrait-cap">${escapeHtml(pName)}</div>`;
+        } else {
+          portraitBox.innerHTML = `<div class="persona-portrait-empty">👤 ${escapeHtml(pName)}<br/>${t('（待生成或上传照片）', '(Portrait pending)')}</div>`;
         }
       }
-      const sections = ['用户描述', '目标和需求', '行为与偏好', '痛点和挑战', '动机', '影响因素'];
-      for (const sec of sections) {
-        const arr = details[sec];
-        if (Array.isArray(arr)) {
-          arr.slice(0, 6).forEach((text, i) => {
-            const el = getFieldEl(`${sec} ${i + 1}`);
-            if (el) el.textContent = text;
-          });
-        }
+      art.querySelectorAll('.persona-focus-cap').forEach((el) => el.remove());
+      if (titleLabel) {
+        const cap = doc.createElement('p');
+        cap.className = 'persona-focus-cap';
+        cap.style.cssText = 'margin:0;font-weight:600;color:#b83a3a;font-size:14px';
+        cap.textContent = `${t('典型用户画像', 'User Persona')} · ${titleLabel}`;
+        art.querySelector('.rule')?.after(cap);
       }
+      if (details) {
+        for (const k of ['姓名', '性别', '年龄', '职位', '行业', '区域', '教育水平', '家庭情况', '收入水平']) {
+          const el = findField(k);
+          if (el && typeof details[k] === 'string' && (details[k] as string).trim()) {
+            el.textContent = details[k] as string;
+          }
+        }
+        const sections = ['用户描述', '目标和需求', '行为与偏好', '痛点和挑战', '动机', '影响因素'];
+        for (const sec of sections) {
+          const arr = details[sec];
+          if (Array.isArray(arr)) {
+            arr.slice(0, 6).forEach((text, i) => {
+              const el = findField(`${sec} ${i + 1}`);
+              if (el) el.textContent = text;
+            });
+          }
+        }
+      } else if (fallbackRole) {
+        const nameEl = findField('姓名');
+        if (nameEl) nameEl.textContent = pName;
+        const jobEl = findField('职位');
+        if (jobEl) jobEl.textContent = fallbackRole;
+      }
+      if (totalCount > 1) {
+        const foot = art.querySelector('footer span:last-child');
+        if (foot) foot.textContent = `3-1 · #${idxNum}`;
+      }
+    };
+
+    const cands = st.personaCandidates || [];
+    const baseArticle = doc.querySelector('article') as HTMLElement | null;
+    if (baseArticle && cands.length > 0) {
+      const templateClone = baseArticle.cloneNode(true) as HTMLElement;
+      cands.forEach((cand, i) => {
+        const art = i === 0 ? baseArticle : (templateClone.cloneNode(true) as HTMLElement);
+        if (i > 0) {
+          art.id = `card4-${i + 1}`;
+          art.style.marginTop = '18px';
+          art.style.pageBreakBefore = 'always';
+          art.style.breakBefore = 'page';
+          baseArticle.parentElement?.append(art);
+        }
+        const photo = cand.photoDataUrl || (cand.id === st.activePersonaId ? st.personaPhoto || '' : '');
+        const det =
+          cand.details && Object.keys(cand.details).length > 0
+            ? cand.details
+            : cand.id === st.activePersonaId
+              ? st.personaDetails
+              : null;
+        fillOnePersonaArticle(art, i + 1, cands.length, cand.name, photo, det, cand.role);
+      });
+    } else if (baseArticle) {
+      fillOnePersonaArticle(
+        baseArticle,
+        1,
+        1,
+        st.personaChosen || st.fields['画像名称'] || '',
+        st.personaPhoto || '',
+        st.personaDetails,
+        st.fields['目标用户']
+      );
     }
   }
 

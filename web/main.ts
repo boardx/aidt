@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.35';
+let appVersion = '2.2.36';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -732,6 +732,8 @@ let step2MagicBusy = false;
 let step2AudioUploadBusy = false;
 let step2DocUploadBusy = false;
 let step3PortraitBusy = false;
+let step3PortraitBusyId: string | null = null;
+let step3IteratingPersonaId: string | null = null;
 let shouldScrollConvToBottom = false;
 let step2TranscriptSaveTimer: number | null = null;
 const autoPersonaPhotoAttempted = new Set<string>();
@@ -3119,43 +3121,133 @@ function renderStage() {
             </div>
           </div>
         </div>
-        ${idx === 3 ? '' : fieldPillsHtml}
+        ${idx === 3 || (idx === 2 && !(st.personaConfirmed || st.hmwChoice || st.confirmed)) ? '' : fieldPillsHtml}
         <div class="conversation" id="conversation">
           <div class="table-action-card" id="step-table-action-card">
             <div class="table-action-text">${escapeHtml(
-              idx === 3
-                ? step4Stage === 'brainstorm'
-                  ? t(
+              (() => {
+                if (idx === 0) {
+                  if (st.chosen) {
+                    return t(
+                      '📌 当前阶段 · 核对并确认命题：本轮命题已同步至右侧 1-1 卡片，核对无误后点击下方「确认本步成果」即可进入第 02 步。',
+                      '📌 Current Stage · Review Proposition: Your chosen proposition is synced to Card 1-1 on the right. Confirm below to proceed to Step 02.'
+                    );
+                  }
+                  if (st.candidates?.length) {
+                    return t(
+                      '📌 当前阶段 · 讨论并定题：请小组对比下方 3 个候选命题，可语音补充想法重新迭代，选定 1 个最聚焦的命题。',
+                      '📌 Current Stage · Compare & Pick: Discuss the 3 candidate propositions below (iterate with new ideas if needed) and pick the sharpest one.'
+                    );
+                  }
+                  return t(
+                    '📌 当前阶段 · 收集真实痛点：请小组讨论并分享「目标用户」「具体场景」和「遇到的问题」，AI 将帮你们提炼 3 个候选命题。',
+                    '📌 Current Stage · Capture Pain Points: Share Target User, Context, and Core Problem so AI can craft 3 candidate propositions.'
+                  );
+                }
+                if (idx === 1) {
+                  if (!st.ready) {
+                    return t(
+                      '📌 当前阶段 · 拟定访谈提纲：先讨论明确你们打算采访哪类用户、最想了解什么，确认访谈提纲（2-1）后再去采访用户。',
+                      '📌 Current Stage · Draft Interview Guide: Define who to interview and what to learn, then confirm Card 2-1 before interviewing.'
+                    );
+                  }
+                  const doneCnt = (st.interviews || []).filter((r) => Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim()))).length;
+                  if (doneCnt > 0) {
+                    return t(
+                      `📌 当前阶段 · 汇总用户发现卡：右侧已展示全部 ${doneCnt} 张用户发现卡！可继续「+ 新建访谈对象」，或直接确认进入第 03 步。`,
+                      `📌 Current Stage · Review Discovery Cards: ${doneCnt} Discovery Card(s) shown on the right. Add more participants or confirm to enter Step 03.`
+                    );
+                  }
+                  return t(
+                    '📌 当前阶段 · 采访用户与制作发现卡：点击「+ 新建访谈对象」为每位受访者录音或上传资料，并填好他的用户发现卡（2-2）。',
+                    '📌 Current Stage · Interview & Capture: Add participants, record or upload audio/docs, and complete 1 Discovery Card per interviewee.'
+                  );
+                }
+                if (idx === 2) {
+                  const isHmwPhase = Boolean(st.personaConfirmed || st.hmwChoice || st.confirmed);
+                  const candLen = (st.personaCandidates || []).length;
+                  if (!isHmwPhase) {
+                    if (candLen === 0) {
+                      return t(
+                        '📌 当前阶段 · 综合用户画像：请先基于第 02 步访谈洞察，一键综合出典型用户画像卡片（本阶段专注讨论用户画像）。',
+                        '📌 Current Stage · Synthesize User Personas: Generate typical user personas from your Step 02 interviews first.'
+                      );
+                    }
+                    return t(
+                      `📌 当前阶段 · 完善用户画像（共 ${candLen} 位）：请逐张审阅下方平铺的用户画像，生成或上传肖像并按需点击「迭代此画像」打磨细节，全部满意后再确认进入下一阶段。`,
+                      `📌 Current Stage · Refine Personas (${candLen}): Review all personas below, generate/upload portraits and iterate any persona until ready.`
+                    );
+                  }
+                  if (!st.hmwChoice) {
+                    return t(
+                      '📌 当前阶段 · 定义 HMW 问题：用户画像已确认！现在围绕画像用「我们如何能够……」写出 HMW 原稿，AI 将提供 3 个开放式改写供定稿。',
+                      '📌 Current Stage · Define HMW Question: Personas confirmed! Now draft an open-ended "How might we..." challenge below.'
+                    );
+                  }
+                  return t(
+                    '📌 当前阶段 · 核对并确认本步：用户画像卡（3-1）与 HMW 问题定义卡（3-2）已齐备，核对右侧无误后即可确认进入第 04 步。',
+                    '📌 Current Stage · Finalize Step 03: Persona Card (3-1) and HMW Card (3-2) are ready on the right. Confirm to enter Step 04.'
+                  );
+                }
+                if (idx === 3) {
+                  if (step4Stage === 'brainstorm') {
+                    return t(
                       '📌 第 2 轮 · 30 分钟白板便利贴风暴（IDEO 原则）：基于 Crazy 8s 贴满白板、延迟评判、鼓励狂野、延伸他人点子。启动本轮自动清空上一轮录音。',
                       '📌 Round 2 · 30-Min Whiteboard Brainstorm (IDEO Rules): Defer judgment, build on others’ ideas, go for quantity. Fresh transcript starts automatically.'
-                    )
-                  : step4Stage === 'scamper'
-                    ? t(
-                        '📌 第 3 轮 · SCAMPER 深化（可选）：用替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排升级高潜力点子，或跳过直接投票 Top 3。',
-                        '📌 Round 3 · SCAMPER (Optional): Push your best ideas further across 7 lenses, or skip straight to Top-3 voting.'
-                      )
-                    : step4Stage === 'converge'
-                      ? t(
-                          '📌 第 4 环 · 线下投票 Top 3：把票数最多的 3 个最佳点子摆在一起拍 1 张合照上传，AI 生成 3 张独立点子卡片，挑选 1 个即进入原型制作。',
-                          '📌 Stage 4 · Offline Vote Top 3: Place your top 3 voted ideas together in 1 photo to generate 3 Idea Cards, then pick 1 for Step 05.'
-                        )
-                      : stepTableAction
-                : idx === 4
-                  ? st.prototypeScenario === '3d-forma'
-                    ? t(
-                        '📌 第 05 步 · 3D 实体产品原型：搜索或选用最匹配的 3D 产品模板，一键生成可 360° 交互预览、支持导出 GLB 与 3D 打印 STL 的实体原型。',
-                        '📌 Step 05 · 3D Product Prototype: Search or select a matching 3D template to generate interactive GLB + 3D-printable STL models.'
-                      )
-                    : st.prototypeScenario === 'app'
-                      ? t(
-                          '📌 第 05 步 · UI 界面原型：选择极简 UI 或手绘线框风格，一键生成可展示的界面原型图，并与小组讨论迭代。',
-                          '📌 Step 05 · UI Prototype: Pick Minimal UI or Wireframe style and generate interface screens for testing.'
-                        )
-                      : t(
-                          '📌 第 05 步 · Storyboard 故事板：先确认 6 格或 9 格戏剧故事线，再一键逐格生成高清单场景分镜图（也可上传手绘草图替换任意一格）。',
-                          '📌 Step 05 · Storyboard: Choose 6 or 9 dramatic scenes, then generate each panel cleanly (or upload hand-drawn sketches).'
-                        )
-                  : stepTableAction
+                    );
+                  }
+                  if (step4Stage === 'scamper') {
+                    return t(
+                      '📌 第 3 轮 · SCAMPER 深化（可选）：用替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排升级高潜力点子，或跳过直接投票 Top 3。',
+                      '📌 Round 3 · SCAMPER (Optional): Push your best ideas further across 7 lenses, or skip straight to Top-3 voting.'
+                    );
+                  }
+                  if (step4Stage === 'converge') {
+                    return t(
+                      '📌 第 4 环 · 线下投票 Top 3：把票数最多的 3 个最佳点子摆在一起拍 1 张合照上传，AI 生成 3 张独立点子卡片，挑选 1 个即进入原型制作。',
+                      '📌 Stage 4 · Offline Vote Top 3: Place your top 3 voted ideas together in 1 photo to generate 3 Idea Cards, then pick 1 for Step 05.'
+                    );
+                  }
+                  return stepTableAction;
+                }
+                if (idx === 4) {
+                  if (st.prototypeScenario === '3d-forma') {
+                    return t(
+                      '📌 第 05 步 · 3D 实体产品原型：搜索或选用最匹配的 3D 产品模板，一键生成可 360° 交互预览、支持导出 GLB 与 3D 打印 STL 的实体原型。',
+                      '📌 Step 05 · 3D Product Prototype: Search or select a matching 3D template to generate interactive GLB + 3D-printable STL models.'
+                    );
+                  }
+                  if (st.prototypeScenario === 'app') {
+                    return t(
+                      '📌 第 05 步 · UI 界面原型：选择极简 UI 或手绘线框风格，一键生成可展示的界面原型图，并与小组讨论迭代。',
+                      '📌 Step 05 · UI Prototype: Pick Minimal UI or Wireframe style and generate interface screens for testing.'
+                    );
+                  }
+                  return t(
+                    '📌 第 05 步 · Storyboard 故事板：先确认 6 格或 9 格戏剧故事线，再一键逐格生成高清单场景分镜图（也可上传手绘草图替换任意一格）。',
+                    '📌 Step 05 · Storyboard: Choose 6 or 9 dramatic scenes, then generate each panel cleanly (or upload hand-drawn sketches).'
+                  );
+                }
+                if (idx === 5) {
+                  if (!st.fields['测试目标']) {
+                    return t(
+                      '📌 当前阶段 · 设定测试目标：先在下方写下你们最想通过本次用户测试验证的 1 个核心问题或假设。',
+                      '📌 Current Stage · Set Test Goal: State the key assumption or question you want real users to validate.'
+                    );
+                  }
+                  if (!st.feedbackGrid) {
+                    return t(
+                      '📌 当前阶段 · 现场测试与记录反馈：请真实用户操作原型，如实记录有效之处、卡点、疑问与新点子，生成四象限反馈表（6-2）。',
+                      '📌 Current Stage · Run User Test & Capture Feedback: Observe real users testing your prototype and capture notes for the 4-quadrant grid.'
+                    );
+                  }
+                  return t(
+                    '📌 当前阶段 · 确定本轮改进项：核对右侧测试清单与四象限反馈表，定下优先改进措施即可确认完成！',
+                    '📌 Current Stage · Decide Priority Improvements: Review your Feedback Grid on the right and confirm key improvements.'
+                  );
+                }
+                return stepTableAction;
+              })()
             )}</div>
             <div class="table-action-btns">
               <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
@@ -3164,18 +3256,22 @@ function renderStage() {
                     ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
                     : idx === 1 && st.ready
                       ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
-                      : idx === 3
-                        ? step4Stage === 'brainstorm'
-                          ? t('🎙 开启第 2 轮 30 分钟风暴（全新录音）', '🎙 Start Round 2 Brainstorm (30m · Fresh)')
-                          : step4Stage === 'scamper'
-                            ? t('🎙 开启第 3 轮 SCAMPER（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10m · Fresh)')
-                            : step4Stage === 'converge'
-                              ? t('🔊 语音提醒小组线下投票 Top 3', '🔊 Speak Top-3 Voting Reminder')
-                              : t('⏱ 开启第 1 轮（8 分钟静默 + 10 分钟分享录音）', '⏱ Start Round 1 (8m Sketch + 10m Share)')
-                        : t(
-                            `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
-                            `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
-                          )
+                      : idx === 2
+                        ? st.personaConfirmed || st.hmwChoice || st.confirmed
+                          ? t('⏱ 5 分钟小组讨论 · 提炼 HMW 问题', '⏱ 5-Min Discussion · Refine HMW')
+                          : t('🎙 5 分钟小组讨论 · 完善用户画像', '🎙 5-Min Discussion · Refine Personas')
+                        : idx === 3
+                          ? step4Stage === 'brainstorm'
+                            ? t('🎙 开启第 2 轮 30 分钟风暴（全新录音）', '🎙 Start Round 2 Brainstorm (30m · Fresh)')
+                            : step4Stage === 'scamper'
+                              ? t('🎙 开启第 3 轮 SCAMPER（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10m · Fresh)')
+                              : step4Stage === 'converge'
+                                ? t('🔊 语音提醒小组线下投票 Top 3', '🔊 Speak Top-3 Voting Reminder')
+                                : t('⏱ 开启第 1 轮（8 分钟静默 + 10 分钟分享录音）', '⏱ Start Round 1 (8m Sketch + 10m Share)')
+                          : t(
+                              `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
+                              `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
+                            )
                 }${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}
               </button>
               <button type="button" class="table-act-btn" id="btn-step-method-guide">
@@ -3223,7 +3319,25 @@ function renderStage() {
                       '点击下方「+ 新建访谈对象」，为每位受访者录音、上传录音文件或上传文本，再填好他的用户发现卡（右侧会实时展示全部发现卡）。',
                       'Click "+ Add Participant" below to record or upload audio/text for each interviewee, then fill in their Discovery Card.'
                     )}</small>`
-                : `<p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => tArtifactTitle(CARD_TITLES[i])).join(isEn() ? ', ' : '、')}</p>
+                : idx === 2
+                  ? !(st.personaConfirmed || st.hmwChoice || st.confirmed)
+                    ? `<p>${t(
+                        '欢迎来到综合与定义！我们先专注做好<strong>第 1 件事：基于前序访谈综合并完善用户画像</strong>。',
+                        'Welcome to Define! Let’s focus on <strong>Step 1: Synthesize & Refine Your User Personas</strong> first.'
+                      )}</p>
+                      <small style="color:var(--muted)">${t(
+                        '下方将把所有生成的用户画像全部平铺展示，每张画像卡片内都可直接生成/上传头像并点击「迭代此画像」打磨细节；全部满意后再确认进入下一阶段。',
+                        'All generated personas are displayed side-by-side below. Generate/upload portraits or iterate any card directly, then confirm when ready.'
+                      )}</small>`
+                    : `<p>${t(
+                        '用户画像已确认！现在进入<strong>第 2 件事：定义 How Might We（我们如何能够……）设计挑战</strong>。',
+                        'User Personas confirmed! Now let’s move to <strong>Step 2: Define Your "How Might We..." Challenge</strong>.'
+                      )}</p>
+                      <small style="color:var(--muted)">${t(
+                        '请围绕已确认的用户画像，在下方输入框发送一条「我们如何能够……」HMW 原稿，我会提供 3 个开放式改写版本供小组选定。',
+                        'Draft a "How might we..." statement below; AI will suggest 3 open-ended rewrites for your team to pick.'
+                      )}</small>`
+                  : `<p>${escapeHtml(stepSubtitle)}<br>${t('最终产出：', 'Deliverables: ')}${meta.cardIndexes.map((i) => tArtifactTitle(CARD_TITLES[i])).join(isEn() ? ', ' : '、')}</p>
             <p>${escapeHtml(stepPrompt)}</p>
             ${
               idx === 3
@@ -3424,6 +3538,29 @@ function renderStage() {
         ),
         endVoicePrompt: t('5 分钟讨论结束！我马上根据讨论整理标准访谈提纲。', '5-minute brainstorm complete! Generating your interview guide now.'),
       });
+    } else if (idx === 2) {
+      const isHmwPhase = Boolean(st.personaConfirmed || st.hmwChoice || st.confirmed);
+      if (!isHmwPhase) {
+        launchStepActivityTimer(2, 300, false, {
+          title: t('5 分钟小组讨论 · 综合与完善用户画像', '5-Min Team Discussion · Refine User Personas'),
+          guideTip: t('目标：对照第 02 步访谈发现，核对每位用户画像的身份、痛点与需求是否真实贴切，记下需要迭代修改的点。', 'Goal: Review synthesized personas against Step 02 interviews and note refinements.'),
+          startVoicePrompt: t(
+            '现在开始 5 分钟用户画像讨论！请小组成员对照刚才的访谈发现，一起看看生成的每位典型用户画像是否真实、痛点是否抓准、有哪些细节需要调整。5 分钟倒计时和录音已开启！',
+            'Starting a 5-minute user persona discussion! Review each generated persona against your interview findings.'
+          ),
+          endVoicePrompt: t('5 分钟画像讨论结束！现在可以点击对应画像卡片内的「迭代此画像」按钮更新内容。', 'Discussion complete! Click Iterate on any persona card to refine it.'),
+        });
+      } else {
+        launchStepActivityTimer(2, 300, false, {
+          title: t('5 分钟小组讨论 · 提炼 HMW 设计挑战', '5-Min Team Discussion · Craft HMW Statement'),
+          guideTip: t('目标：围绕已确认的用户画像，用「我们如何能够帮【用户】在【场景】克服【阻碍】……」拼出开放式 HMW 问题。', 'Goal: Craft an open-ended "How might we..." challenge grounded in your confirmed personas.'),
+          startVoicePrompt: t(
+            '现在开始 5 分钟 HMW 问题定义讨论！请大家围绕已经确认的用户画像，不要预设具体方案，一起用「我们如何能够……」的句式提炼最核心的设计挑战。5 分钟倒计时和录音已开启！',
+            'Starting a 5-minute HMW discussion! Frame an open-ended "How might we..." challenge without jumping to solutions.'
+          ),
+          endVoicePrompt: t('5 分钟 HMW 讨论结束！请把你们的 HMW 原稿发到下方输入框，我帮你们生成 3 个优化版本。', 'Discussion complete! Send your HMW draft below for 3 AI rewrites.'),
+        });
+      }
     } else if (idx === 3) {
       if (step4Stage === 'converge') {
         void voiceController.speakText(
@@ -4772,281 +4909,274 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     }
   }
 
-  // Step 03: Multi-Persona Synthesis (3+ personas) + Per-Persona Voice Discussion & Single-Persona Iteration + HMW
+  // Step 03: Strictly Progressive 2-Stage Flow:
+  //   Stage 3A (!isHmwStage): ALL user personas displayed flat with inline portrait (AI generate / upload / delete)
+  //                           and a SINGLE "✨ 迭代此画像" button per card — NO premature selection, NO HMW yet!
+  //   Stage 3B (isHmwStage):  After user confirms personas, advance to How Might We (HMW) problem definition!
   if (idx === 2) {
     const candidates = st.personaCandidates || [];
-    const activePid = st.activePersonaId || candidates[0]?.id || '';
-    const activePersona = candidates.find((p) => p.id === activePid) || null;
     const step2InterviewCount = (workshop?.steps?.[1]?.interviews || []).length;
+    const isHmwStage = Boolean(st.personaConfirmed || st.hmwChoice || st.confirmed);
 
-    const multiBox = document.createElement('div');
-    multiBox.className = 'card-box';
-    multiBox.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-        <strong>${t(`① 基于访谈综合多个候选用户画像（当前 ${candidates.length} 个）`, `① Synthesize Candidate User Personas (${candidates.length})`)}</strong>
-        <span style="font-size:12px;color:var(--muted)">${step2InterviewCount > 0 ? t(`已关联第 02 步 ${step2InterviewCount} 场访谈`, `Linked to ${step2InterviewCount} interview(s)`) : t('结合前序调研证据自动综合', 'Synthesized from research evidence')}</span>
-      </div>
-      <p style="margin-bottom:10px">${t('先基于前序访谈综合出 3 个或更多差异化候选用户画像，点击选中单个画像后，可通过语音录音讨论并定向迭代该画像，右侧 A1 画像卡（3-1）实时同步更新。', 'Synthesize 3 or more distinct user personas from your interviews, select one, discuss via voice recording, and iterate that single persona directly.')}</p>
-    `;
+    if (!isHmwStage) {
+      const multiBox = document.createElement('div');
+      multiBox.className = 'card-box';
+      multiBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          <strong>${t(`第 1 步 · 综合与完善用户画像（当前 ${candidates.length} 位）`, `Step 1 · Synthesize & Refine User Personas (${candidates.length})`)}</strong>
+          <span style="font-size:12px;color:var(--muted)">${step2InterviewCount > 0 ? t(`已关联第 02 步 ${step2InterviewCount} 场访谈`, `Linked to ${step2InterviewCount} interview(s)`) : t('结合前序调研证据自动综合', 'Synthesized from research evidence')}</span>
+        </div>
+        <p style="margin-bottom:10px;font-size:12.5px;color:var(--muted)">${t('所有用户画像全部平铺展示，每张卡片内可直接生成/上传头像并点击「迭代此画像」打磨细节；确认用户画像后再进入 HMW 问题定义。', 'All personas are displayed side-by-side. Generate/upload portraits or iterate each card directly, then confirm personas to unlock HMW.')}</p>
+      `;
 
-    const genRow = document.createElement('div');
-    genRow.className = 'actions';
-    genRow.style.margin = '0 0 10px';
-    if (candidates.length === 0) {
-      for (const cnt of [3, 4, 5]) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = cnt === 3 ? 'accent' : 'ghost';
-        b.disabled = busy;
-        b.textContent = cnt === 3 ? t('✨ 综合生成 3 个候选用户画像', '✨ Generate 3 Personas') : t(`生成 ${cnt} 个画像`, `Generate ${cnt}`);
-        b.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: cnt, append: false }, [3]);
-        genRow.append(b);
+      const genRow = document.createElement('div');
+      genRow.className = 'actions';
+      genRow.style.margin = '0 0 12px';
+      if (candidates.length === 0) {
+        for (const cnt of [3, 4, 5]) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = cnt === 3 ? 'primary' : 'ghost';
+          b.disabled = busy;
+          b.textContent = cnt === 3 ? t('✨ 综合生成 3 个用户画像', '✨ Generate 3 Personas') : t(`生成 ${cnt} 个画像`, `Generate ${cnt}`);
+          b.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: cnt, append: false }, [3]);
+          genRow.append(b);
+        }
+      } else {
+        const addOneBtn = document.createElement('button');
+        addOneBtn.type = 'button';
+        addOneBtn.className = 'ghost';
+        addOneBtn.disabled = busy;
+        addOneBtn.textContent = t('+ 追加 1 个用户画像', '+ Add 1 Persona');
+        addOneBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 1, append: true }, [3]);
+
+        const regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.className = 'ghost';
+        regenBtn.disabled = busy;
+        regenBtn.textContent = t('🔄 重新综合 3 个画像', '🔄 Regenerate 3 Personas');
+        regenBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 3, append: false }, [3]);
+
+        genRow.append(addOneBtn, regenBtn);
       }
-    } else {
-      const addOneBtn = document.createElement('button');
-      addOneBtn.type = 'button';
-      addOneBtn.className = 'ghost';
-      addOneBtn.disabled = busy;
-      addOneBtn.textContent = t('+ 追加 1 个细分用户画像', '+ Add 1 More Persona');
-      addOneBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 1, append: true }, [3]);
+      multiBox.append(genRow);
 
-      const regenBtn = document.createElement('button');
-      regenBtn.type = 'button';
-      regenBtn.className = 'ghost';
-      regenBtn.disabled = busy;
-      regenBtn.textContent = t('🔄 重新综合 3 个画像', '🔄 Regenerate 3 Personas');
-      regenBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 3, append: false }, [3]);
+      if (candidates.length > 0) {
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:12px;margin-bottom:14px';
 
-      genRow.append(addOneBtn, regenBtn);
-    }
-    multiBox.append(genRow);
+        candidates.forEach((p, i) => {
+          const cardPhoto = p.photoDataUrl || (p.id === st.activePersonaId ? st.personaPhoto || '' : '');
+          const isPhotoBusy = step3PortraitBusy && step3PortraitBusyId === p.id;
+          const isIterOpen = step3IteratingPersonaId === p.id;
+          const pKey = `${workshop?.id || ''}:${p.id}`;
 
-    if (candidates.length > 0) {
-      const grid = document.createElement('div');
-      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-bottom:12px';
-      candidates.forEach((p, i) => {
-        const isSel = p.id === activePid;
-        const card = document.createElement('div');
-        card.style.cssText = `border:1.5px solid ${isSel ? 'var(--accent)' : 'var(--border)'};background:${isSel ? '#fff8f8' : '#fff'};border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:5px`;
-        card.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <strong style="font-size:13px;color:var(--ink)">${escapeHtml(p.name || t(`用户画像 ${i + 1}`, `Persona ${i + 1}`))}</strong>
-            <span style="font-size:10.5px;padding:2px 6px;border-radius:999px;background:${isSel ? 'var(--accent)' : '#f3f1ec'};color:${isSel ? '#fff' : 'var(--muted)'}">V${p.version || 1}</span>
-          </div>
-          <div style="font-size:11.5px;color:var(--muted)">👤 ${escapeHtml(p.role || '—')}</div>
-          <p style="margin:2px 0;font-size:12px;line-height:1.45;color:var(--ink)">${escapeHtml(p.summary || '')}</p>
-          <div style="font-size:11.5px;line-height:1.45;color:#333">
-            <div><b>${t('核心需求：', 'Need: ')}</b>${escapeHtml(p.coreNeed || '—')}</div>
-            <div><b>${t('核心阻碍：', 'Barrier: ')}</b>${escapeHtml(p.barrier || '—')}</div>
-          </div>
-        `;
-        const selBtn = document.createElement('button');
-        selBtn.type = 'button';
-        selBtn.className = isSel ? 'primary' : 'ghost';
-        selBtn.style.cssText = 'margin-top:6px;width:100%;font-size:12px;padding:6px 8px';
-        selBtn.disabled = busy;
-        selBtn.textContent = isSel ? t('✓ 当前已选定（已同步至右侧 3-1）', '✓ Selected (Synced to Card 3-1)') : t('选用此用户画像 →', 'Select This Persona →');
-        selBtn.onclick = () => void runStepAction(2, { action: 'select_persona_candidate', personaId: p.id }, [3]);
-        card.append(selBtn);
-        grid.append(card);
-      });
-      multiBox.append(grid);
+          const card = document.createElement('div');
+          card.style.cssText = 'border:1px solid var(--border);background:#fff;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 3px rgba(0,0,0,0.03)';
 
-      if (activePersona) {
-        // Portrait section: AI auto-generates a realistic user photo + user can manually upload to replace!
-        const currentPortrait = st.personaPhoto || activePersona.photoDataUrl || '';
-        const portraitKey = `${workshop?.id || ''}:${activePersona.id}`;
-        if (!currentPortrait && !step3PortraitBusy && !busy && !autoPersonaPhotoAttempted.has(portraitKey)) {
-          autoPersonaPhotoAttempted.add(portraitKey);
-          step3PortraitBusy = true;
-          void (async () => {
+          // Top header: Portrait thumbnail + Name/Role
+          const headRow = document.createElement('div');
+          headRow.style.cssText = 'display:flex;gap:10px;align-items:flex-start';
+
+          const avatarBox = document.createElement('div');
+          avatarBox.style.cssText = 'width:72px;height:72px;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:#faf8f4;display:flex;align-items:center;justify-content:center;flex-shrink:0';
+          if (cardPhoto) {
+            avatarBox.innerHTML = `<img src="${cardPhoto}" alt="${escapeHtml(p.name)}" style="width:100%;height:100%;object-fit:cover;object-position:center 20%;display:block" />`;
+          } else {
+            avatarBox.innerHTML = `<span style="font-size:11px;color:var(--muted);text-align:center;padding:4px">${isPhotoBusy ? t('🎨 生成中…', 'Generating…') : t('👤 待生图', 'No Photo')}</span>`;
+          }
+
+          const headMeta = document.createElement('div');
+          headMeta.style.cssText = 'flex:1;min-width:0';
+          headMeta.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px">
+              <strong style="font-size:13.5px;color:var(--ink);line-height:1.3">${escapeHtml(p.name || t(`用户画像 ${i + 1}`, `Persona ${i + 1}`))}</strong>
+              <span style="font-size:10.5px;padding:1px 7px;border-radius:999px;background:#f3f1ec;color:var(--muted);flex-shrink:0">V${p.version || 1}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">👤 ${escapeHtml(p.role || '—')}</div>
+          `;
+
+          // Inline portrait controls right inside each persona card
+          const photoBtns = document.createElement('div');
+          photoBtns.style.cssText = 'display:flex;gap:5px;flex-wrap:wrap;align-items:center';
+
+          const aiImgBtn = document.createElement('button');
+          aiImgBtn.type = 'button';
+          aiImgBtn.className = 'ghost';
+          aiImgBtn.style.cssText = 'font-size:11px;padding:3px 7px';
+          aiImgBtn.disabled = busy || step3PortraitBusy;
+          aiImgBtn.textContent = isPhotoBusy ? t('⏳ 生成中…', '⏳…') : t('🎨 AI生图', '🎨 AI Photo');
+          aiImgBtn.onclick = async () => {
+            if (!workshop) return;
+            step3PortraitBusy = true;
+            step3PortraitBusyId = p.id;
+            render();
             try {
-              const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop!.id}/steps/2/action`, {
+              const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/2/action`, {
                 method: 'POST',
                 body: JSON.stringify({
                   action: 'generate_persona_photo',
-                  personaId: activePersona.id,
+                  personaId: p.id,
                   engine: currentEnginePayload(),
                 }),
               });
               workshop = res.workshop;
               await syncMaterializedArtifacts(2, [3]);
-            } catch {
-              // Silent fallback if local image engine is offline; user can click Generate or Upload anytime
+              showToast(t(`✓ 已为「${p.name}」生成中国人写实肖像并同步右侧`, `✓ Generated portrait for "${p.name}"`), 'ok');
+            } catch (err) {
+              showToast((err as Error).message || t('AI 生成肖像失败，可手工上传照片', 'AI portrait failed; try uploading a photo'), 'warn', 4500);
             } finally {
               step3PortraitBusy = false;
+              step3PortraitBusyId = null;
               render();
             }
-          })();
-        }
-
-        const portraitCard = document.createElement('div');
-        portraitCard.style.cssText = 'padding:10px 12px;background:#fff;border:1px solid var(--border);border-radius:10px;margin:4px 0 10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap';
-
-        const thumbBox = document.createElement('div');
-        thumbBox.style.cssText = 'width:84px;height:84px;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:#faf8f4;display:flex;align-items:center;justify-content:center;flex-shrink:0';
-        if (currentPortrait) {
-          thumbBox.innerHTML = `<img src="${currentPortrait}" alt="${escapeHtml(activePersona.name)}" style="width:100%;height:100%;object-fit:cover;display:block" />`;
-        } else {
-          thumbBox.innerHTML = `<span style="font-size:11px;color:var(--muted);text-align:center;padding:6px">${step3PortraitBusy ? t('🎨 生成中…', 'Generating…') : t('👤 待生成肖像', 'No portrait')}</span>`;
-        }
-
-        const portraitInfo = document.createElement('div');
-        portraitInfo.style.cssText = 'flex:1;min-width:200px';
-        portraitInfo.innerHTML = `
-          <strong style="font-size:12.5px;display:block;margin-bottom:3px">🖼 ${t(`用户画像图片 · ${escapeHtml(activePersona.name)}`, `Persona Portrait · ${escapeHtml(activePersona.name)}`)}</strong>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${t('AI 会根据用户画像描述自动生成肖像并同步到右侧画像卡（3-1），你也可以随时手工上传照片替换。', 'AI automatically generates a portrait for Card 3-1, or upload your own image to replace it.')}</div>
-        `;
-        const pActions = document.createElement('div');
-        pActions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
-
-        const genImgBtn = document.createElement('button');
-        genImgBtn.type = 'button';
-        genImgBtn.className = 'ghost';
-        genImgBtn.style.cssText = 'font-size:12px;padding:5px 10px';
-        genImgBtn.disabled = busy || step3PortraitBusy;
-        genImgBtn.textContent = step3PortraitBusy
-          ? t('🎨 AI 正在生成肖像…', '🎨 Generating…')
-          : currentPortrait
-            ? t('🎨 AI 重新生成图片', '🎨 Regenerate AI Portrait')
-            : t('🎨 AI 自动生成图片', '🎨 Generate AI Portrait');
-        genImgBtn.onclick = async () => {
-          if (!workshop) return;
-          step3PortraitBusy = true;
-          render();
-          try {
-            const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/2/action`, {
-              method: 'POST',
-              body: JSON.stringify({
-                action: 'generate_persona_photo',
-                personaId: activePersona.id,
-                engine: currentEnginePayload(),
-              }),
-            });
-            workshop = res.workshop;
-            await syncMaterializedArtifacts(2, [3]);
-            showToast(t('✓ 已生成用户画像肖像并同步右侧画像卡（3-1）', '✓ Persona portrait generated & synced to Card 3-1'), 'ok');
-          } catch (err) {
-            showToast((err as Error).message || t('AI 生成肖像失败，请手工上传照片', 'Portrait generation failed; you can upload a photo'), 'warn', 4500);
-          } finally {
-            step3PortraitBusy = false;
-            render();
-          }
-        };
-
-        const uploadImgInput = document.createElement('input');
-        uploadImgInput.type = 'file';
-        uploadImgInput.accept = 'image/png,image/jpeg,image/webp';
-        uploadImgInput.style.display = 'none';
-        const uploadImgBtn = document.createElement('button');
-        uploadImgBtn.type = 'button';
-        uploadImgBtn.className = 'primary';
-        uploadImgBtn.style.cssText = 'font-size:12px;padding:5px 10px';
-        uploadImgBtn.disabled = busy || step3PortraitBusy;
-        uploadImgBtn.textContent = t('📷 手工上传替换照片', '📷 Upload Custom Photo');
-        uploadImgBtn.onclick = () => uploadImgInput.click();
-        uploadImgInput.onchange = async () => {
-          const f = uploadImgInput.files?.[0];
-          uploadImgInput.value = '';
-          if (!f) return;
-          try {
-            const dataUrl = await compressImageToDataUrl(f, 1024);
-            await runStepAction(2, { action: 'upload_persona_photo', personaId: activePersona.id, dataUrl }, [3]);
-            showToast(t('✓ 已替换用户画像照片并同步右侧画像卡（3-1）', '✓ Custom persona photo uploaded to Card 3-1'), 'ok');
-          } catch (err) {
-            showToast((err as Error).message || t('上传照片失败', 'Failed to upload photo'), 'error');
-          }
-        };
-
-        pActions.append(genImgBtn, uploadImgBtn, uploadImgInput);
-        if (currentPortrait) {
-          const delPersonaImgBtn = document.createElement('button');
-          delPersonaImgBtn.id = 'btn-s3-delete-portrait';
-          delPersonaImgBtn.type = 'button';
-          delPersonaImgBtn.className = 'ghost';
-          delPersonaImgBtn.style.cssText = 'font-size:12px;padding:5px 10px;color:#b91c1c;border-color:#fca5a5';
-          delPersonaImgBtn.disabled = busy || step3PortraitBusy;
-          delPersonaImgBtn.textContent = t('🗑 删除照片', '🗑 Delete Photo');
-          delPersonaImgBtn.onclick = async () => {
-            autoPersonaPhotoAttempted.add(portraitKey);
-            await runStepAction(2, { action: 'delete_persona_photo', personaId: activePersona.id }, [3]);
-            showToast(t('✓ 已清空当前用户画像照片', '✓ Persona portrait cleared'), 'ok');
           };
-          pActions.append(delPersonaImgBtn);
-        }
-        portraitInfo.append(pActions);
-        portraitCard.append(thumbBox, portraitInfo);
-        multiBox.append(portraitCard);
 
-        const discussBox = document.createElement('div');
-        discussBox.style.cssText = 'padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px;margin-top:4px';
-        discussBox.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <strong style="font-size:12.5px">🎙 ${t(`② 针对「${activePersona.name}」进行语音讨论与单画像迭代`, `② Voice Discussion & Iteration for "${activePersona.name}"`)}</strong>
-            <button type="button" class="accent" id="btn-persona-voice-discuss" style="font-size:12px;padding:4px 10px" ${busy ? 'disabled' : ''}>🎙 ${t('开启 3 分钟专属讨论录音', 'Start 3m Voice Discussion')}</button>
-          </div>
-        `;
-        discussBox.querySelector('#btn-persona-voice-discuss')?.addEventListener('click', () => {
-          launchStepActivityTimer(2, 180, false, {
-            title: t(`单画像讨论 · ${activePersona.name}`, `Persona Discussion · ${activePersona.name}`),
-            guideTip: t(`目标：针对「${activePersona.name}」讨论痛点是否真实、场景是否具体、需要补充哪些细节。结束后自动总结并可用于下方单画像迭代。`, `Discuss "${activePersona.name}" — refine pain points, context, and details.`),
-            startVoicePrompt: t(
-              `现在开始针对用户画像「${activePersona.name}」的 3 分钟小组讨论！请大家围绕这位典型用户的核心痛点、使用场景和真实需求展开讨论，看看哪些地方需要补充或修正。3 分钟倒计时和录音已自动开启！`,
-              `Starting a 3-minute discussion for persona "${activePersona.name}". Timer and recording have started.`
-            ),
-            endVoicePrompt: t(`针对「${activePersona.name}」的讨论结束！请点击下方按钮按讨论意见迭代更新这位用户画像。`, `Discussion complete! Click below to iterate this persona.`),
-          });
+          const upInput = document.createElement('input');
+          upInput.type = 'file';
+          upInput.accept = 'image/png,image/jpeg,image/webp';
+          upInput.style.display = 'none';
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'ghost';
+          upBtn.style.cssText = 'font-size:11px;padding:3px 7px';
+          upBtn.disabled = busy || step3PortraitBusy;
+          upBtn.textContent = t('📷 上传', '📷 Upload');
+          upBtn.onclick = () => upInput.click();
+          upInput.onchange = async () => {
+            const f = upInput.files?.[0];
+            upInput.value = '';
+            if (!f) return;
+            try {
+              const dataUrl = await compressImageToDataUrl(f, 1024);
+              await runStepAction(2, { action: 'upload_persona_photo', personaId: p.id, dataUrl }, [3]);
+              showToast(t(`✓ 已更新「${p.name}」肖像并同步右侧`, `✓ Updated photo for "${p.name}"`), 'ok');
+            } catch (err) {
+              showToast((err as Error).message || t('上传照片失败', 'Failed to upload photo'), 'error');
+            }
+          };
+
+          photoBtns.append(aiImgBtn, upBtn, upInput);
+          if (cardPhoto) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'ghost';
+            delBtn.style.cssText = 'font-size:11px;padding:3px 6px;color:#b91c1c;border-color:#fca5a5';
+            delBtn.disabled = busy || step3PortraitBusy;
+            delBtn.title = t('删除照片', 'Delete photo');
+            delBtn.textContent = '🗑';
+            delBtn.onclick = async () => {
+              autoPersonaPhotoAttempted.add(pKey);
+              await runStepAction(2, { action: 'delete_persona_photo', personaId: p.id }, [3]);
+              showToast(t('✓ 已清空照片', '✓ Photo cleared'), 'ok');
+            };
+            photoBtns.append(delBtn);
+          }
+
+          headMeta.append(photoBtns);
+          headRow.append(avatarBox, headMeta);
+          card.append(headRow);
+
+          // Persona summary & key attributes
+          const bodyDiv = document.createElement('div');
+          bodyDiv.style.cssText = 'font-size:12px;line-height:1.5;color:var(--ink);display:flex;flex-direction:column;gap:4px;flex:1';
+          bodyDiv.innerHTML = `
+            <p style="margin:0;color:#2c2a27">${escapeHtml(p.summary || '')}</p>
+            <div style="font-size:11.5px;color:#3f3c38"><b>${t('核心需求：', 'Need: ')}</b>${escapeHtml(p.coreNeed || '—')}</div>
+            <div style="font-size:11.5px;color:#3f3c38"><b>${t('典型场景：', 'Context: ')}</b>${escapeHtml(p.scene || '—')}</div>
+            <div style="font-size:11.5px;color:#3f3c38"><b>${t('核心阻碍：', 'Barrier: ')}</b>${escapeHtml(p.barrier || '—')}</div>
+          `;
+          card.append(bodyDiv);
+
+          // SINGLE action button per persona card: "✨ 迭代此画像"
+          const iterToggleBtn = document.createElement('button');
+          iterToggleBtn.type = 'button';
+          iterToggleBtn.className = isIterOpen ? 'accent' : 'ghost';
+          iterToggleBtn.style.cssText = 'width:100%;font-size:12.5px;padding:6px 10px;font-weight:600';
+          iterToggleBtn.disabled = busy;
+          iterToggleBtn.textContent = isIterOpen ? t('收起迭代面板', 'Close Iteration') : t('✨ 迭代此画像', '✨ Iterate Persona');
+          iterToggleBtn.onclick = () => {
+            step3IteratingPersonaId = isIterOpen ? null : p.id;
+            render();
+          };
+          card.append(iterToggleBtn);
+
+          if (isIterOpen) {
+            const iterWrap = document.createElement('div');
+            iterWrap.style.cssText = 'margin-top:2px;padding-top:8px;border-top:1px dashed var(--border)';
+            iterWrap.append(
+              createOptionIterationPanel({
+                draftKey: `step2-persona-${workshop?.id || ''}-${p.id}`,
+                title: t(`针对「${p.name}」补充语音或文字修改意见`, `Feedback for "${p.name}"`),
+                placeholder: t('语音或输入想修改的年龄、职业、痛点、场景或需求…', 'Speak or type adjustments to this persona…'),
+                buttonLabel: t('✓ 确认迭代更新', '✓ Apply Iteration'),
+                disabled: busy,
+                onSubmit: async (feedback) => {
+                  await runStepAction(2, { action: 'iterate_single_persona', personaId: p.id, feedback }, [3]);
+                  step3IteratingPersonaId = null;
+                  render();
+                },
+              })
+            );
+            card.append(iterWrap);
+          }
+
+          grid.append(card);
         });
-        discussBox.append(
-          createOptionIterationPanel({
-            draftKey: `step2-persona-${workshop?.id || ''}-${activePersona.id}`,
-            title: t(`💡 语音或文字输入对「${activePersona.name}」的修改意见`, `💡 Speak or Type Iteration Feedback for "${activePersona.name}"`),
-            placeholder: t('点击「语音输入想法」直接说出小组讨论结论，或手动输入希望修改的年龄、场景、核心痛点与需求…', 'Speak or type discussion notes to refine this single persona…'),
-            buttonLabel: t(`✨ 仅迭代更新「${activePersona.name}」`, `✨ Iterate "${activePersona.name}" Only`),
-            disabled: busy,
-            onSubmit: (feedback) => runStepAction(2, { action: 'iterate_single_persona', personaId: activePersona.id, feedback }, [3]),
-          })
-        );
-        multiBox.append(discussBox);
+        multiBox.append(grid);
+
+        // Single clear progression CTA at the bottom: Confirm Personas -> Unlock HMW
+        const confirmRow = document.createElement('div');
+        confirmRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border)';
+        const confirmHint = document.createElement('span');
+        confirmHint.style.cssText = 'font-size:12px;color:var(--muted)';
+        confirmHint.textContent = t('右侧已同步展示全部用户画像卡（3-1）。完善满意后，点击确认进入 HMW 问题定义。', 'All persona cards are synced on the right. Confirm when ready to define HMW.');
+        const confirmPersonasBtn = document.createElement('button');
+        confirmPersonasBtn.id = 'btn-s3-confirm-personas';
+        confirmPersonasBtn.type = 'button';
+        confirmPersonasBtn.className = 'primary';
+        confirmPersonasBtn.disabled = busy;
+        confirmPersonasBtn.textContent = t('✓ 确认用户画像，进入 HMW 问题定义 →', '✓ Confirm Personas & Proceed to HMW →');
+        confirmPersonasBtn.onclick = () => void runStepAction(2, { action: 'confirm_personas_stage' }, [3]);
+        confirmRow.append(confirmHint, confirmPersonasBtn);
+        multiBox.append(confirmRow);
       }
+      container.append(multiBox);
+    } else {
+      // Stage 3B: Personas confirmed! Show compact confirmed summary + HMW Problem Definition UI
+      const doneBar = document.createElement('div');
+      doneBar.className = 'card-box';
+      doneBar.style.cssText = 'background:#f7faf8;border-color:#c6e6d5;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap';
+      const namesList = candidates.length > 0 ? candidates.map((c) => c.name).join('、') : (st.personaChosen || t('已确认用户画像', 'Confirmed Personas'));
+      doneBar.innerHTML = `
+        <div style="font-size:12.5px">
+          <strong style="color:var(--ok)">✓ ${t('第 1 步 · 用户画像已确认', 'Step 1 · User Personas Confirmed')}</strong>
+          <div style="color:var(--muted);margin-top:2px">${escapeHtml(namesList)}</div>
+        </div>
+      `;
+      if (!st.confirmed) {
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'ghost';
+        backBtn.style.cssText = 'font-size:12px;padding:4px 10px';
+        backBtn.disabled = busy;
+        backBtn.textContent = t('← 返回修改用户画像', '← Edit Personas');
+        backBtn.onclick = () => void runStepAction(2, { action: 'reopen_personas_stage' }, []);
+        doneBar.append(backBtn);
+      }
+      container.append(doneBar);
     }
-    container.append(multiBox);
   }
 
-  // Step 03: Persona focus & HMW rewrites
-  if (idx === 2 && !st.confirmed) {
-    if (st.fields['画像名称'] && st.fields['核心需求'] && !st.personaChosen) {
-      const box = document.createElement('div');
-      box.className = 'card-box';
-      box.innerHTML = `<strong>${t('选择用户画像侧重点', 'Choose Persona Focus')}</strong><p>${t('参考上一步人物发现卡，选一个最符合证据的侧重点，本地模型将自动生成 A1 横版画像卡（3-1）。', 'Pick the focus best supported by your Discovery Card; local AI will generate the A1 Landscape User Persona Card (3-1).')}</p>`;
-      const act = document.createElement('div');
-      act.className = 'actions';
-      const focusOptions: Array<{ key: string; label: string }> = [
-        { key: '角色与任务', label: t('角色与任务', 'Role & Tasks') },
-        { key: '核心需求', label: t('核心需求', 'Core Needs') },
-        { key: '场景与阻碍', label: t('场景与阻碍', 'Context & Obstacles') },
-      ];
-      const rawPersonaName = String(st.fields['画像名称'] || '').trim();
-      const shortPersonaName = rawPersonaName.length > 16 ? `${rawPersonaName.slice(0, 15)}…` : rawPersonaName;
-      for (const opt of focusOptions) {
-        const b = document.createElement('button');
-        b.dataset.personaFocus = opt.key;
-        b.title = `${rawPersonaName} · ${opt.label}`;
-        b.textContent = `${shortPersonaName} · ${opt.label}`;
-        b.disabled = busy;
-        b.onclick = () => runStepAction(2, { action: 'choose_persona_focus', focus: opt.key }, [3]);
-        act.append(b);
-      }
-      box.append(act);
-      container.append(box);
-    }
-    if (st.personaChosen && STEP_META[2].required.every((k) => st.fields[k])) {
+  // Step 03 Stage 3B ONLY: HMW Problem Definition (never shown before user confirms personas!)
+  if (idx === 2 && !st.confirmed && (st.personaConfirmed || st.hmwChoice)) {
+    if (st.personaChosen || st.personaConfirmed) {
       const box = document.createElement('div');
       box.className = 'card-box';
       const hmwPreview = isEn()
         ? `How might we help [${escapeHtml(st.fields['目标用户'] || '…')}] in [${escapeHtml(st.fields['具体场景'] || '…')}] overcome [${escapeHtml(st.fields['核心阻碍'] || '…')}] to achieve [${escapeHtml(st.fields['期望结果'] || '…')}]?`
         : `我们如何帮助【${escapeHtml(st.fields['目标用户'] || '…')}】在【${escapeHtml(st.fields['具体场景'] || '…')}】克服【${escapeHtml(st.fields['核心阻碍'] || '…')}】，从而【${escapeHtml(st.fields['期望结果'] || '…')}】？`;
-      box.innerHTML = `<strong>${t('核对 HMW 问题定义', 'Refine HMW Statement')}</strong><p>${t('请先发送「HMW 原稿：……」，本地模型会提供三个开放式改写版本，同时保留你的学生原稿可选。', 'Share your HMW draft below. Local AI will propose 3 open-ended rewrites while keeping your original draft selectable.')}</p><div style="margin:8px 0 10px;padding:9px 12px;background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;font-size:13.5px;line-height:1.6"><small style="display:block;color:var(--muted);margin-bottom:2px">${t('HMW 实时公式预览', 'Live HMW Formula Preview')}</small>${hmwPreview}</div>`;
+      box.innerHTML = `<strong>${t('第 2 步 · 定义 HMW（我们如何能够……）问题', 'Step 2 · Define HMW Statement')}</strong><p>${t('请围绕已确认的用户画像，在下方输入框发送一条「我们如何能够……」原稿，本地模型会提供 3 个开放式改写版本供小组选定。', 'Share your "How might we..." draft below. Local AI will propose 3 open-ended rewrites while keeping your draft selectable.')}</p><div style="margin:8px 0 10px;padding:9px 12px;background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;font-size:13.5px;line-height:1.6"><small style="display:block;color:var(--muted);margin-bottom:2px">${t('HMW 实时公式参考', 'HMW Formula Reference')}</small>${hmwPreview}</div>`;
       if (st.hmwOriginal) {
         const list = [st.hmwOriginal, ...(st.hmwRewrites || [])];
         list.forEach((text, i) => {
