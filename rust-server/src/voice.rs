@@ -161,8 +161,8 @@ pub async fn transcribe_local_audio_with_lang(
     audio_b64: &str,
     lang: &str,
 ) -> Result<String, String> {
-    if audio_b64.len() > 20 * 1024 * 1024 {
-        return Err("音频 Base64 体积过大（上限 15 MB），请缩短单次录音时长。".to_string());
+    if audio_b64.len() > 64 * 1024 * 1024 {
+        return Err("音频体积过大（上限 45 MB），请分段上传。".to_string());
     }
     let (bin_path, model_path, tokens_path) = find_sensevoice_runtime(root_dir)
         .ok_or_else(|| "未检测到内置 SenseVoice 离线语音运行时".to_string())?;
@@ -199,13 +199,62 @@ pub async fn transcribe_local_audio_with_lang(
         "flac"
     } else if wav_bytes.len() >= 4 && &wav_bytes[0..4] == b"\x1A\x45\xDF\xA3" {
         "webm"
+    } else if wav_bytes.len() >= 6 && &wav_bytes[0..6] == b"#!AMR\n" {
+        "amr"
     } else {
         "m4a"
     };
     let tmp_raw = std::env::temp_dir().join(format!("aidt-stt-raw-{tmp_id}.{raw_ext}"));
     let tmp_wav = std::env::temp_dir().join(format!("aidt-stt-{tmp_id}.wav"));
-    if is_16k_mono_pcm {
-        fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
+
+    fn wrap_pcm16_16k_mono(pcm: &[u8]) -> Vec<u8> {
+        let mut std_wav = Vec::with_capacity(44 + pcm.len());
+        std_wav.extend_from_slice(b"RIFF");
+        std_wav.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+        std_wav.extend_from_slice(b"WAVE");
+        std_wav.extend_from_slice(b"fmt ");
+        std_wav.extend_from_slice(&16u32.to_le_bytes());
+        std_wav.extend_from_slice(&1u16.to_le_bytes());
+        std_wav.extend_from_slice(&1u16.to_le_bytes());
+        std_wav.extend_from_slice(&16000u32.to_le_bytes());
+        std_wav.extend_from_slice(&32000u32.to_le_bytes());
+        std_wav.extend_from_slice(&2u16.to_le_bytes());
+        std_wav.extend_from_slice(&16u16.to_le_bytes());
+        std_wav.extend_from_slice(b"data");
+        std_wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        std_wav.extend_from_slice(pcm);
+        std_wav
+    }
+
+    fn extract_wav_data_pcm(raw_wav: &[u8]) -> Option<Vec<u8>> {
+        if raw_wav.len() <= 44 || &raw_wav[0..4] != b"RIFF" {
+            return None;
+        }
+        let mut pos = 12usize;
+        while pos + 8 <= raw_wav.len() {
+            let chunk_id = &raw_wav[pos..pos + 4];
+            let chunk_sz = u32::from_le_bytes([
+                raw_wav[pos + 4],
+                raw_wav[pos + 5],
+                raw_wav[pos + 6],
+                raw_wav[pos + 7],
+            ]) as usize;
+            if chunk_id == b"data" {
+                let end = (pos + 8 + chunk_sz).min(raw_wav.len());
+                if end > pos + 8 {
+                    return Some(raw_wav[pos + 8..end].to_vec());
+                }
+            }
+            if chunk_sz == 0 {
+                break;
+            }
+            pos += 8 + chunk_sz + (chunk_sz % 2);
+        }
+        None
+    }
+
+    let pcm_all: Vec<u8> = if is_16k_mono_pcm {
+        extract_wav_data_pcm(&wav_bytes).unwrap_or_else(|| wav_bytes[44..].to_vec())
     } else {
         fs::write(&tmp_raw, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
         let mut converted = false;
@@ -243,56 +292,41 @@ pub async fn transcribe_local_audio_with_lang(
                 }
             }
         }
-        if converted {
-            // sherpa-onnx strictly requires a 16-byte PCM fmt chunk; macOS afconvert emits 40-byte WAVE_FORMAT_EXTENSIBLE.
-            // Extract the `data` chunk payload and re-wrap with a standard 44-byte 16kHz mono PCM16 header.
-            if let Ok(raw_wav) = fs::read(&tmp_wav) {
-                if raw_wav.len() > 44 && &raw_wav[0..4] == b"RIFF" {
-                    let mut pos = 12usize;
-                    while pos + 8 <= raw_wav.len() {
-                        let chunk_id = &raw_wav[pos..pos + 4];
-                        let chunk_sz = u32::from_le_bytes([
-                            raw_wav[pos + 4],
-                            raw_wav[pos + 5],
-                            raw_wav[pos + 6],
-                            raw_wav[pos + 7],
-                        ]) as usize;
-                        if chunk_id == b"data" && pos + 8 + chunk_sz <= raw_wav.len() {
-                            let pcm = &raw_wav[pos + 8..pos + 8 + chunk_sz];
-                            let mut std_wav = Vec::with_capacity(44 + pcm.len());
-                            std_wav.extend_from_slice(b"RIFF");
-                            std_wav.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
-                            std_wav.extend_from_slice(b"WAVE");
-                            std_wav.extend_from_slice(b"fmt ");
-                            std_wav.extend_from_slice(&16u32.to_le_bytes());
-                            std_wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-                            std_wav.extend_from_slice(&1u16.to_le_bytes()); // mono
-                            std_wav.extend_from_slice(&16000u32.to_le_bytes());
-                            std_wav.extend_from_slice(&32000u32.to_le_bytes());
-                            std_wav.extend_from_slice(&2u16.to_le_bytes());
-                            std_wav.extend_from_slice(&16u16.to_le_bytes());
-                            std_wav.extend_from_slice(b"data");
-                            std_wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-                            std_wav.extend_from_slice(pcm);
-                            let _ = fs::write(&tmp_wav, &std_wav);
-                            break;
-                        }
-                        pos += 8 + chunk_sz + (chunk_sz % 2);
-                    }
-                }
-            }
-        }
         let _ = fs::remove_file(&tmp_raw);
-        if !converted {
-            if is_wav {
-                fs::write(&tmp_wav, &wav_bytes).map_err(|e| format!("写入临时音频文件失败：{e}"))?;
-            } else {
-                return Err("当前音频格式无法直接解码，请上传 WAV / M4A / MP3 文件。".to_string());
-            }
+        if converted {
+            let raw_wav = fs::read(&tmp_wav).map_err(|e| format!("读取转码音频失败：{e}"))?;
+            let _ = fs::remove_file(&tmp_wav);
+            extract_wav_data_pcm(&raw_wav).unwrap_or_default()
+        } else if is_wav {
+            extract_wav_data_pcm(&wav_bytes).unwrap_or_else(|| wav_bytes[44..].to_vec())
+        } else {
+            return Err("当前音频格式无法直接解码，请上传 WAV / M4A / MP3 / AAC / OGG / WebM 文件。".to_string());
         }
+    };
+
+    if pcm_all.len() < 3200 {
+        return Ok(String::new());
     }
 
-    let wav_for_task = tmp_wav.clone();
+    // Split long recordings into 25-second PCM16 chunks (25 * 16000 * 2 = 800,000 bytes)
+    // so SenseVoice-Small INT8 transcribes multi-minute interviews completely without truncation!
+    const CHUNK_BYTES: usize = 25 * 16000 * 2;
+    let mut chunk_files: Vec<PathBuf> = Vec::new();
+    let mut offset = 0usize;
+    let mut part_idx = 0usize;
+    while offset < pcm_all.len() {
+        let end = (offset + CHUNK_BYTES).min(pcm_all.len());
+        let slice = &pcm_all[offset..end];
+        if slice.len() >= 1600 {
+            let p = std::env::temp_dir().join(format!("aidt-stt-{tmp_id}-p{part_idx}.wav"));
+            fs::write(&p, wrap_pcm16_16k_mono(slice)).map_err(|e| format!("写入分片音频失败：{e}"))?;
+            chunk_files.push(p);
+            part_idx += 1;
+        }
+        offset = end;
+    }
+
+    let chunks_for_task = chunk_files.clone();
     let sv_lang = match lang.trim().to_lowercase().as_str() {
         "zh" | "zh-cn" | "zh-tw" => "zh",
         "en" | "en-us" | "en-gb" => "en",
@@ -305,76 +339,85 @@ pub async fn transcribe_local_audio_with_lang(
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
 
-        let mut cmd = Command::new(&bin_path);
-        cmd.arg(format!("--sense-voice-model={}", model_path.display()))
-            .arg(format!("--tokens={}", tokens_path.display()))
-            .arg("--sense-voice-use-itn=true")
-            .arg(format!("--sense-voice-language={sv_lang}"))
-            .arg("--num-threads=4")
-            .arg(&wav_for_task)
-            .current_dir(&bin_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut parts_text: Vec<String> = Vec::new();
+        for wav_for_task in &chunks_for_task {
+            let mut cmd = Command::new(&bin_path);
+            cmd.arg(format!("--sense-voice-model={}", model_path.display()))
+                .arg(format!("--tokens={}", tokens_path.display()))
+                .arg("--sense-voice-use-itn=true")
+                .arg(format!("--sense-voice-language={sv_lang}"))
+                .arg("--num-threads=4")
+                .arg(wav_for_task)
+                .current_dir(&bin_dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
 
-        #[cfg(target_os = "macos")]
-        {
-            let lib_dir = bin_dir.join("lib");
-            let dyld = if lib_dir.is_dir() {
-                format!("{}:{}", bin_dir.display(), lib_dir.display())
-            } else {
-                bin_dir.display().to_string()
-            };
-            cmd.env("DYLD_LIBRARY_PATH", dyld);
+            #[cfg(target_os = "macos")]
+            {
+                let lib_dir = bin_dir.join("lib");
+                let dyld = if lib_dir.is_dir() {
+                    format!("{}:{}", bin_dir.display(), lib_dir.display())
+                } else {
+                    bin_dir.display().to_string()
+                };
+                cmd.env("DYLD_LIBRARY_PATH", dyld);
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                let lib_dir = bin_dir.join("lib");
+                let ld = if lib_dir.is_dir() {
+                    format!("{}:{}", bin_dir.display(), lib_dir.display())
+                } else {
+                    bin_dir.display().to_string()
+                };
+                cmd.env("LD_LIBRARY_PATH", ld);
+            }
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            let output = cmd
+                .output()
+                .map_err(|e| format!("启动 SenseVoice 离线识别失败：{e}"))?;
+
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() {
+                let err_tail = stderr
+                    .lines()
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                return Err(format!(
+                    "SenseVoice 离线识别返回错误 ({}): {}",
+                    output.status, err_tail
+                ));
+            }
+
+            let combined = format!("{stdout}\n{stderr}");
+            let seg = parse_sherpa_output(&combined, wav_for_task);
+            if !seg.trim().is_empty() {
+                parts_text.push(seg.trim().to_string());
+            }
         }
-
-        #[cfg(target_os = "linux")]
-        {
-            let lib_dir = bin_dir.join("lib");
-            let ld = if lib_dir.is_dir() {
-                format!("{}:{}", bin_dir.display(), lib_dir.display())
-            } else {
-                bin_dir.display().to_string()
-            };
-            cmd.env("LD_LIBRARY_PATH", ld);
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let output = cmd
-            .output()
-            .map_err(|e| format!("启动 SenseVoice 离线识别失败：{e}"))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
-            let err_tail = stderr
-                .lines()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join(" | ");
-            return Err(format!(
-                "SenseVoice 离线识别返回错误 ({}): {}",
-                output.status, err_tail
-            ));
-        }
-
-        let combined = format!("{stdout}\n{stderr}");
-        Ok(parse_sherpa_output(&combined, &wav_for_task))
+        Ok(parts_text.join("\n"))
     })
     .await
     .map_err(|e| format!("SenseVoice 识别任务异常：{e}"))?;
 
-    let _ = fs::remove_file(&tmp_wav);
+    for p in chunk_files {
+        let _ = fs::remove_file(&p);
+    }
     res
 }
 

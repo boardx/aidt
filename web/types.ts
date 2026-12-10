@@ -107,6 +107,7 @@ export interface PersonaCandidate {
   outcome: string;
   details?: Record<string, string | string[]>;
   discussionNotes?: string;
+  photoDataUrl?: string;
   version?: number;
 }
 
@@ -151,6 +152,7 @@ export interface StepState {
   interviewQuotes?: string[];
   personaChosen: string | null;
   personaDetails: Record<string, string | string[]> | null;
+  personaPhoto?: string | null;
   personaCandidates?: PersonaCandidate[];
   activePersonaId?: string;
   hmwOriginal: string | null;

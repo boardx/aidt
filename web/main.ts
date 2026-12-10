@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.33';
+let appVersion = '2.2.34';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -730,6 +730,60 @@ let step2LiveRecorder: LiveRecorderHandle | null = null;
 const step2QuoteHintById = new Map<string, { quote: string; reason: string; aiPowered: boolean }>();
 let step2MagicBusy = false;
 let step2AudioUploadBusy = false;
+let step2DocUploadBusy = false;
+let step3PortraitBusy = false;
+const autoPersonaPhotoAttempted = new Set<string>();
+
+function getSavedRightPanePct(): number {
+  try {
+    const raw = Number(localStorage.getItem('aidt_right_pane_pct'));
+    if (Number.isFinite(raw) && raw >= 26 && raw <= 74) return raw;
+  } catch {}
+  return 44;
+}
+
+function bindStageResizer() {
+  const work = appEl.querySelector('.stage-work') as HTMLElement | null;
+  const handle = appEl.querySelector('#stage-resizer') as HTMLElement | null;
+  if (!work || !handle) return;
+  const savedPct = getSavedRightPanePct();
+  work.style.setProperty('--right-pane-pct', `${savedPct}%`);
+  if (handle.dataset.bound === '1') return;
+  handle.dataset.bound = '1';
+
+  handle.addEventListener('dblclick', () => {
+    work.style.setProperty('--right-pane-pct', '44%');
+    try {
+      localStorage.setItem('aidt_right_pane_pct', '44');
+    } catch {}
+  });
+
+  handle.addEventListener('pointerdown', (ev: PointerEvent) => {
+    ev.preventDefault();
+    document.body.classList.add('is-resizing-split');
+    let latestPct = getSavedRightPanePct();
+
+    const onMove = (e: PointerEvent) => {
+      const rect = work.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rightPx = rect.right - e.clientX;
+      latestPct = Math.round(Math.max(26, Math.min(74, (rightPx / rect.width) * 100)) * 10) / 10;
+      work.style.setProperty('--right-pane-pct', `${latestPct}%`);
+    };
+
+    const onUp = () => {
+      document.body.classList.remove('is-resizing-split');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        localStorage.setItem('aidt_right_pane_pct', String(latestPct));
+      } catch {}
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
 
 function formatDuration(totalSeconds: number): string {
   const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -2219,9 +2273,11 @@ function mountArtifactIframes() {
       frame.onload = () => {
         const doc = frame.contentDocument;
         if (!doc) return;
-        const article = doc.querySelector('article');
-        if (article) {
-          frame.style.height = Math.max(420, Math.ceil(article.getBoundingClientRect().bottom + 24)) + 'px';
+        const articles = Array.from(doc.querySelectorAll('article'));
+        if (articles.length > 0) {
+          const lastBottom = Math.ceil(articles[articles.length - 1].getBoundingClientRect().bottom + 24);
+          const bodyH = Math.ceil((doc.body?.scrollHeight || 0) + 16);
+          frame.style.height = Math.max(420, lastBottom, bodyH) + 'px';
         }
         doc.addEventListener('input', () => {
           dirtyCard = true;
@@ -3262,10 +3318,12 @@ function renderStage() {
       <section class="panel chat-panel">
         ${chatPanelInnerHtml}
       </section>
+      <div class="stage-resizer" id="stage-resizer" role="separator" aria-orientation="vertical" title="${t('拖动调整左右面板宽度（双击恢复默认）', 'Drag to resize panels (double-click to reset)')}"></div>
       ${renderArtifactPanelHtml(savedIndexes, idx)}
     </div>
   `;
   }
+  bindStageResizer();
 
   // Bind Step 04 right-panel "Generate 3 Idea Prototypes" & "Pick 1 Prototype -> Step 05" actions
   if (idx === 3) {
@@ -3496,6 +3554,7 @@ function renderStage() {
   appEl.querySelector('#btn-mic-diagnostics')?.addEventListener('click', () => {
     openMicDiagnosticsModal();
   });
+  bindStageResizer();
   appEl.querySelector('#btn-facilitator-compact')?.addEventListener('click', () => {
     facilitatorCompact = !facilitatorCompact;
     render();
@@ -4171,26 +4230,28 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
       const audioFileInput = document.createElement('input');
       audioFileInput.type = 'file';
-      audioFileInput.accept = 'audio/*,.mp3,.m4a,.wav,.webm,.ogg,.aac,.flac';
+      audioFileInput.accept = 'audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.webm,.flac,.wma,.amr,.mp4,.mov';
       audioFileInput.style.display = 'none';
       const uploadAudioBtn = document.createElement('button');
       uploadAudioBtn.type = 'button';
       uploadAudioBtn.className = 'ghost';
-      uploadAudioBtn.disabled = busy || step2AudioUploadBusy || interviewRecording;
+      uploadAudioBtn.disabled = busy || step2AudioUploadBusy || step2DocUploadBusy || interviewRecording;
       uploadAudioBtn.textContent = step2AudioUploadBusy
-        ? t('⏳ 正在离线转写录音文件…', '⏳ Transcribing audio…')
+        ? t('⏳ 正在离线分段转写录音…', '⏳ Transcribing audio…')
         : t('🎵 上传录音文件', '🎵 Upload Audio');
       uploadAudioBtn.onclick = () => audioFileInput.click();
 
       const textFileInput = document.createElement('input');
       textFileInput.type = 'file';
-      textFileInput.accept = '.txt,.md,.text,text/plain';
+      textFileInput.accept = '.docx,.doc,.rtf,.txt,.md,.markdown,.csv,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,text/plain';
       textFileInput.style.display = 'none';
       const uploadTextBtn = document.createElement('button');
       uploadTextBtn.type = 'button';
       uploadTextBtn.className = 'ghost';
-      uploadTextBtn.disabled = busy || interviewRecording;
-      uploadTextBtn.textContent = t('📄 上传文本文件', '📄 Upload Text');
+      uploadTextBtn.disabled = busy || step2AudioUploadBusy || step2DocUploadBusy || interviewRecording;
+      uploadTextBtn.textContent = step2DocUploadBusy
+        ? t('⏳ 正在解析文档…', '⏳ Extracting text…')
+        : t('📄 上传文档 (Word/TXT/PDF)', '📄 Upload Doc (Word/TXT/PDF)');
       uploadTextBtn.onclick = () => textFileInput.click();
 
       const timerSpan = document.createElement('span');
@@ -4258,13 +4319,13 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       });
       dataBox.append(transcriptTa);
 
-      // Upload audio file -> /api/voice/stt (supports WAV/M4A/MP3/OGG/WebM)
+      // Upload audio file -> /api/voice/stt (supports MP3/M4A/WAV/AAC/OGG/WebM/FLAC/AMR/MP4, auto-chunked for long recordings!)
       audioFileInput.onchange = async () => {
         const file = audioFileInput.files?.[0];
         audioFileInput.value = '';
         if (!file) return;
-        if (file.size > 15 * 1024 * 1024) {
-          showToast(t('单个音频文件请控制在 15 MB 以内', 'Audio file must be under 15 MB'), 'warn');
+        if (file.size > 45 * 1024 * 1024) {
+          showToast(t('单个音频文件请控制在 45 MB 以内', 'Audio file must be under 45 MB'), 'warn');
           return;
         }
         step2AudioUploadBusy = true;
@@ -4288,51 +4349,82 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           const sttData = (await res.json()) as { text?: string };
           const text = String(sttData?.text || '').trim();
           if (!text) {
-            showToast(t('音频已处理，但未识别到清晰人声，请检查音频或直接输入文本', 'No clear speech detected in audio'), 'warn');
+            showToast(t('音频已处理，但未识别到清晰人声，请检查音频内容或尝试转为 WAV/MP3 后重试', 'No clear speech detected in audio'), 'warn', 4500);
           } else {
-            const prev = (fieldDrafts['interview-transcript'] ?? activeRec.transcript ?? '').trim();
+            const prev = (transcriptTa.value || fieldDrafts['interview-transcript'] || activeRec.transcript || '').trim();
             const merged = prev ? `${prev}\n${text}` : text;
             interviewTranscriptDraft = merged;
             fieldDrafts['interview-transcript'] = merged;
+            const liveTa = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+            if (liveTa) liveTa.value = merged;
             await runStepAction(
               1,
               { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
               []
             );
-            showToast(t(`✓ 已完成「${file.name}」离线转写`, `✓ Transcribed "${file.name}"`), 'ok');
+            showToast(t(`✓ 已完成「${file.name}」转写（共 ${text.length} 字）并填入文本框`, `✓ Transcribed "${file.name}" (${text.length} chars)`), 'ok', 4000);
           }
         } catch (err) {
-          showToast((err as Error).message || t('录音文件转写失败', 'Failed to transcribe audio file'), 'error');
+          showToast((err as Error).message || t('录音文件转写失败', 'Failed to transcribe audio file'), 'error', 5000);
         } finally {
           step2AudioUploadBusy = false;
           render();
         }
       };
 
-      // Upload text file (.txt / .md)
+      // Upload document file (.docx / .doc / .rtf / .pdf / .txt / .md / .csv)
       textFileInput.onchange = async () => {
         const file = textFileInput.files?.[0];
         textFileInput.value = '';
         if (!file) return;
+        const lowerName = file.name.toLowerCase();
+        const isPlainText = /\.(txt|md|markdown|csv|log|json)$/i.test(lowerName);
+        step2DocUploadBusy = true;
+        render();
         try {
-          const text = (await file.text()).trim();
+          let text = '';
+          if (isPlainText) {
+            text = (await file.text()).trim();
+          } else {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error(t('读取文档文件失败', 'Failed to read document')));
+              reader.readAsDataURL(file);
+            });
+            const res = await fetch('/api/voice/extract-doc', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ fileBase64: dataUrl, filename: file.name }),
+            });
+            if (!res.ok) {
+              const errJson = await res.json().catch(() => ({} as any));
+              throw new Error(errJson?.error || `HTTP ${res.status}`);
+            }
+            const docData = (await res.json()) as { text?: string };
+            text = String(docData?.text || '').trim();
+          }
           if (!text) {
-            showToast(t('文本文件为空', 'Text file is empty'), 'warn');
+            showToast(t('未能从文档中提取到有效文字，请确认文档非纯图片扫描件', 'No readable text found in document'), 'warn', 4000);
             return;
           }
-          const prev = (transcriptTa.value || '').trim();
+          const prev = (transcriptTa.value || fieldDrafts['interview-transcript'] || activeRec.transcript || '').trim();
           const merged = prev ? `${prev}\n${text}` : text;
-          transcriptTa.value = merged;
           interviewTranscriptDraft = merged;
           fieldDrafts['interview-transcript'] = merged;
+          const liveTa = document.getElementById('interview-transcript') as HTMLTextAreaElement | null;
+          if (liveTa) liveTa.value = merged;
           await runStepAction(
             1,
             { action: 'save_interview_transcript', transcript: merged, interviewee: nameInput.value.trim() || undefined },
             []
           );
-          showToast(t(`✓ 已导入访谈文本「${file.name}」`, `✓ Imported "${file.name}"`), 'ok');
+          showToast(t(`✓ 已导入文档「${file.name}」（共 ${text.length} 字）`, `✓ Imported "${file.name}" (${text.length} chars)`), 'ok', 4000);
         } catch (err) {
-          showToast((err as Error).message || t('读取文本文件失败', 'Failed to read text file'), 'error');
+          showToast((err as Error).message || t('文档解析失败，请另存为 Word(.docx) 或 TXT 重试', 'Failed to parse document'), 'error', 5000);
+        } finally {
+          step2DocUploadBusy = false;
+          render();
         }
       };
 
@@ -4725,6 +4817,116 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       multiBox.append(grid);
 
       if (activePersona) {
+        // Portrait section: AI auto-generates a realistic user photo + user can manually upload to replace!
+        const currentPortrait = st.personaPhoto || activePersona.photoDataUrl || '';
+        const portraitKey = `${workshop?.id || ''}:${activePersona.id}`;
+        if (!currentPortrait && !step3PortraitBusy && !busy && !autoPersonaPhotoAttempted.has(portraitKey)) {
+          autoPersonaPhotoAttempted.add(portraitKey);
+          step3PortraitBusy = true;
+          void (async () => {
+            try {
+              const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop!.id}/steps/2/action`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  action: 'generate_persona_photo',
+                  personaId: activePersona.id,
+                  engine: currentEnginePayload(),
+                }),
+              });
+              workshop = res.workshop;
+              await syncMaterializedArtifacts(2, [3]);
+            } catch {
+              // Silent fallback if local image engine is offline; user can click Generate or Upload anytime
+            } finally {
+              step3PortraitBusy = false;
+              render();
+            }
+          })();
+        }
+
+        const portraitCard = document.createElement('div');
+        portraitCard.style.cssText = 'padding:10px 12px;background:#fff;border:1px solid var(--border);border-radius:10px;margin:4px 0 10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap';
+
+        const thumbBox = document.createElement('div');
+        thumbBox.style.cssText = 'width:84px;height:84px;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:#faf8f4;display:flex;align-items:center;justify-content:center;flex-shrink:0';
+        if (currentPortrait) {
+          thumbBox.innerHTML = `<img src="${currentPortrait}" alt="${escapeHtml(activePersona.name)}" style="width:100%;height:100%;object-fit:cover;display:block" />`;
+        } else {
+          thumbBox.innerHTML = `<span style="font-size:11px;color:var(--muted);text-align:center;padding:6px">${step3PortraitBusy ? t('🎨 生成中…', 'Generating…') : t('👤 待生成肖像', 'No portrait')}</span>`;
+        }
+
+        const portraitInfo = document.createElement('div');
+        portraitInfo.style.cssText = 'flex:1;min-width:200px';
+        portraitInfo.innerHTML = `
+          <strong style="font-size:12.5px;display:block;margin-bottom:3px">🖼 ${t(`用户画像图片 · ${escapeHtml(activePersona.name)}`, `Persona Portrait · ${escapeHtml(activePersona.name)}`)}</strong>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${t('AI 会根据用户画像描述自动生成肖像并同步到右侧画像卡（3-1），你也可以随时手工上传照片替换。', 'AI automatically generates a portrait for Card 3-1, or upload your own image to replace it.')}</div>
+        `;
+        const pActions = document.createElement('div');
+        pActions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+
+        const genImgBtn = document.createElement('button');
+        genImgBtn.type = 'button';
+        genImgBtn.className = 'ghost';
+        genImgBtn.style.cssText = 'font-size:12px;padding:5px 10px';
+        genImgBtn.disabled = busy || step3PortraitBusy;
+        genImgBtn.textContent = step3PortraitBusy
+          ? t('🎨 AI 正在生成肖像…', '🎨 Generating…')
+          : currentPortrait
+            ? t('🎨 AI 重新生成图片', '🎨 Regenerate AI Portrait')
+            : t('🎨 AI 自动生成图片', '🎨 Generate AI Portrait');
+        genImgBtn.onclick = async () => {
+          if (!workshop) return;
+          step3PortraitBusy = true;
+          render();
+          try {
+            const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/2/action`, {
+              method: 'POST',
+              body: JSON.stringify({
+                action: 'generate_persona_photo',
+                personaId: activePersona.id,
+                engine: currentEnginePayload(),
+              }),
+            });
+            workshop = res.workshop;
+            await syncMaterializedArtifacts(2, [3]);
+            showToast(t('✓ 已生成用户画像肖像并同步右侧画像卡（3-1）', '✓ Persona portrait generated & synced to Card 3-1'), 'ok');
+          } catch (err) {
+            showToast((err as Error).message || t('AI 生成肖像失败，请手工上传照片', 'Portrait generation failed; you can upload a photo'), 'warn', 4500);
+          } finally {
+            step3PortraitBusy = false;
+            render();
+          }
+        };
+
+        const uploadImgInput = document.createElement('input');
+        uploadImgInput.type = 'file';
+        uploadImgInput.accept = 'image/png,image/jpeg,image/webp';
+        uploadImgInput.style.display = 'none';
+        const uploadImgBtn = document.createElement('button');
+        uploadImgBtn.type = 'button';
+        uploadImgBtn.className = 'primary';
+        uploadImgBtn.style.cssText = 'font-size:12px;padding:5px 10px';
+        uploadImgBtn.disabled = busy || step3PortraitBusy;
+        uploadImgBtn.textContent = t('📷 手工上传替换照片', '📷 Upload Custom Photo');
+        uploadImgBtn.onclick = () => uploadImgInput.click();
+        uploadImgInput.onchange = async () => {
+          const f = uploadImgInput.files?.[0];
+          uploadImgInput.value = '';
+          if (!f) return;
+          try {
+            const dataUrl = await compressImageToDataUrl(f, 1024);
+            await runStepAction(2, { action: 'upload_persona_photo', personaId: activePersona.id, dataUrl }, [3]);
+            showToast(t('✓ 已替换用户画像照片并同步右侧画像卡（3-1）', '✓ Custom persona photo uploaded to Card 3-1'), 'ok');
+          } catch (err) {
+            showToast((err as Error).message || t('上传照片失败', 'Failed to upload photo'), 'error');
+          }
+        };
+
+        pActions.append(genImgBtn, uploadImgBtn, uploadImgInput);
+        portraitInfo.append(pActions);
+        portraitCard.append(thumbBox, portraitInfo);
+        multiBox.append(portraitCard);
+
         const discussBox = document.createElement('div');
         discussBox.style.cssText = 'padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px;margin-top:4px';
         discussBox.innerHTML = `
@@ -6934,6 +7136,7 @@ function renderReportPage() {
           ${busy && !pendingUserMessage ? `<div class="ai-thinking-bar">✦ ${t('本地模型正在思考与生成结构化结果，请稍候…', 'Local AI is generating structured results…')}</div>` : ''}
         </div>
       </section>
+      <div class="stage-resizer" id="stage-resizer" role="separator" aria-orientation="vertical" title="${t('拖动调整左右面板宽度（双击恢复默认）', 'Drag to resize panels (double-click to reset)')}"></div>
       <section class="panel artifact-panel">
         <div class="artifactbar">
           <span>${t('◇ 项目图文总结报告（默认 PDF 格式）', '◇ Illustrated Project Report (PDF Default)')}</span>
@@ -6951,6 +7154,7 @@ function renderReportPage() {
     </div>
   `;
 
+  bindStageResizer();
   appEl.querySelector('#btn-facilitator-compact')?.addEventListener('click', () => {
     facilitatorCompact = !facilitatorCompact;
     render();

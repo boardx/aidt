@@ -14,12 +14,14 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
+use base64::Engine;
 use models::ModelManager;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use store::Store;
 
@@ -140,6 +142,145 @@ async fn api_voice_stt(
         Ok(text) => Json(json!({ "ok": true, "text": text })).into_response(),
         Err(e) if e.contains("Base64") || e.contains("解码失败") => json_err(StatusCode::BAD_REQUEST, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn api_voice_extract_doc(Json(body): Json<Value>) -> Response {
+    let file_b64 = body.get("fileBase64").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let filename = body.get("filename").and_then(|v| v.as_str()).unwrap_or("document.txt").trim();
+    if file_b64.is_empty() {
+        return json_err(StatusCode::BAD_REQUEST, "缺少文档内容");
+    }
+    let payload = file_b64
+        .split_once(";base64,")
+        .map(|(_, b)| b)
+        .unwrap_or(file_b64);
+    let raw_bytes = match base64::engine::general_purpose::STANDARD.decode(payload) {
+        Ok(b) => b,
+        Err(e) => return json_err(StatusCode::BAD_REQUEST, format!("文档 Base64 解码失败：{e}")),
+    };
+    if raw_bytes.len() > 25 * 1024 * 1024 {
+        return json_err(StatusCode::BAD_REQUEST, "单个文档请控制在 25 MB 以内");
+    }
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt")
+        .to_lowercase();
+
+    // Fast path for plain UTF-8 text files
+    if matches!(ext.as_str(), "txt" | "md" | "markdown" | "csv" | "json" | "log") {
+        let text = String::from_utf8_lossy(&raw_bytes).trim().to_string();
+        return Json(json!({ "ok": true, "text": text })).into_response();
+    }
+
+    let tmp_path = std::env::temp_dir().join(format!("aidt-doc-{}.{}", uuid::Uuid::new_v4().simple(), ext));
+    if let Err(e) = fs::write(&tmp_path, &raw_bytes) {
+        return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("写入临时文档失败：{e}"));
+    }
+
+    let path_for_task = tmp_path.clone();
+    let ext_for_task = ext.clone();
+    let extracted = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        // 1) macOS native `textutil` handles .docx, .doc, .rtf, .rtfd, .odt, .html, .webarchive cleanly!
+        #[cfg(target_os = "macos")]
+        {
+            if matches!(ext_for_task.as_str(), "docx" | "doc" | "rtf" | "odt" | "html" | "htm")
+                && Path::new("/usr/bin/textutil").is_file()
+            {
+                if let Ok(out) = std::process::Command::new("/usr/bin/textutil")
+                    .args(["-convert", "txt", "-stdout"])
+                    .arg(&path_for_task)
+                    .output()
+                {
+                    if out.status.success() {
+                        let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        if !txt.is_empty() {
+                            return Ok(txt);
+                        }
+                    }
+                }
+            }
+        }
+        // 2) Cross-platform Python zipfile XML extractor for .docx
+        if ext_for_task == "docx" {
+            let py_code = r#"
+import sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(sys.argv[1]) as z:
+    xml_bytes = z.read('word/document.xml')
+root = ET.fromstring(xml_bytes)
+ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+lines = []
+for p in root.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p'):
+    txt = ''.join(t.text or '' for t in p.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t')).strip()
+    if txt:
+        lines.append(txt)
+print('\n'.join(lines))
+"#;
+            if let Ok(out) = std::process::Command::new("python3")
+                .args(["-c", py_code])
+                .arg(&path_for_task)
+                .output()
+            {
+                if out.status.success() {
+                    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !txt.is_empty() {
+                        return Ok(txt);
+                    }
+                }
+            }
+        }
+        // 3) PDF text extraction (pdftotext or macOS Python Quartz/PDFKit)
+        if ext_for_task == "pdf" {
+            if let Ok(out) = std::process::Command::new("pdftotext")
+                .arg(&path_for_task)
+                .arg("-")
+                .output()
+            {
+                if out.status.success() {
+                    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !txt.is_empty() {
+                        return Ok(txt);
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let swift_code = r#"
+import Foundation
+import PDFKit
+let path = CommandLine.arguments[1]
+if let doc = PDFDocument(url: URL(fileURLWithPath: path)) {
+    var out = ""
+    for i in 0..<doc.pageCount {
+        if let s = doc.page(at: i)?.string { out += s + "\n" }
+    }
+    print(out)
+}
+"#;
+                if let Ok(out) = std::process::Command::new("swift")
+                    .args(["-e", swift_code])
+                    .arg(&path_for_task)
+                    .output()
+                {
+                    if out.status.success() {
+                        let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        if !txt.is_empty() {
+                            return Ok(txt);
+                        }
+                    }
+                }
+            }
+        }
+        Err(format!("暂无法自动解析 .{ext_for_task} 文档，请另存为 Word (.docx) / TXT / MD 后上传。"))
+    })
+    .await
+    .map_err(|e| format!("文档解析异常：{e}"));
+
+    let _ = fs::remove_file(&tmp_path);
+    match extracted {
+        Ok(Ok(text)) => Json(json!({ "ok": true, "text": text })).into_response(),
+        Ok(Err(e)) | Err(e) => json_err(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
 }
 
@@ -2899,6 +3040,7 @@ async fn api_step_action(
                 ws["steps"][2]["fields"]["具体场景"] = json!(scene);
                 ws["steps"][2]["fields"]["核心阻碍"] = json!(barrier);
                 ws["steps"][2]["fields"]["期望结果"] = json!(outcome);
+                ws["steps"][2]["personaPhoto"] = p.get("photoDataUrl").cloned().unwrap_or_else(|| json!(""));
                 let has_details = p.get("details").and_then(|v| v.as_object()).map(|o| !o.is_empty()).unwrap_or(false);
                 if has_details {
                     ws["steps"][2]["personaDetails"] = p.get("details").cloned().unwrap_or(Value::Null);
@@ -2914,6 +3056,122 @@ async fn api_step_action(
                             }
                         }
                     }
+                }
+            }
+        }
+        ("upload_persona_photo", 2) => {
+            let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let pid = body
+                .get("personaId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws["steps"][2].get("activePersonaId").and_then(|v| v.as_str()).unwrap_or("").to_string());
+            ws["steps"][2]["personaPhoto"] = json!(data_url);
+            if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
+                for item in arr.iter_mut() {
+                    if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                        item["photoDataUrl"] = json!(data_url);
+                        break;
+                    }
+                }
+            }
+        }
+        ("generate_persona_photo", 2) => {
+            let pid = body
+                .get("personaId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws["steps"][2].get("activePersonaId").and_then(|v| v.as_str()).unwrap_or("").to_string());
+            let name = ws.pointer("/steps/2/fields/画像名称").and_then(|v| v.as_str()).unwrap_or("典型用户");
+            let role = ws.pointer("/steps/2/fields/目标用户").and_then(|v| v.as_str()).unwrap_or(name);
+            let scene = ws.pointer("/steps/2/fields/具体场景").and_then(|v| v.as_str()).unwrap_or("");
+            let gender = ws.pointer("/steps/2/personaDetails/性别").and_then(|v| v.as_str()).unwrap_or("");
+            let age = ws.pointer("/steps/2/personaDetails/年龄").and_then(|v| v.as_str()).unwrap_or("");
+            let job = ws.pointer("/steps/2/personaDetails/职位").and_then(|v| v.as_str()).unwrap_or(role);
+
+            let zh_desc = format!("姓名/画像：{name}，性别：{gender}，年龄：{age}，职业/角色：{job}，典型场景：{scene}");
+            let mut en_prompt = String::new();
+            if let Ok(raw) = ollama::generate_text(
+                &model,
+                port,
+                "Translate the Chinese user persona profile into a concise 1-sentence English portrait photography prompt for Stable Diffusion 1.5. Output ONLY the English prompt, no markdown.",
+                &format!("Create a warm, realistic editorial portrait photo prompt of an East Asian person matching: {zh_desc}. Include natural lighting, realistic clothing, friendly authentic expression, shallow depth of field."),
+                None,
+                0.35,
+                120,
+            )
+            .await
+            {
+                let cleaned = raw.trim().trim_matches('"').to_string();
+                if cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20 {
+                    en_prompt = cleaned;
+                }
+            }
+            if en_prompt.is_empty() {
+                let g_en = if gender.contains('女') { "Chinese woman" } else if gender.contains('男') { "Chinese man" } else { "Chinese person" };
+                en_prompt = format!(
+                    "warm natural editorial portrait photograph of a friendly {g_en}, {age}, everyday casual clothing, authentic expression, soft daylight, realistic skin texture, shallow depth of field, high quality photography"
+                );
+            }
+
+            let img_port: u16 = 8090;
+            let status = image::check_image_engine(img_port).await;
+            if !status.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
+            }
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            let seed = (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as u64;
+            let payload = json!({
+                "prompt": en_prompt,
+                "negative_prompt": "cartoon, anime, blurry, deformed, distorted face, extra fingers, watermark, text, logo, dark, ugly",
+                "width": 512,
+                "height": 512,
+                "steps": 6,
+                "guidance_scale": 1.8,
+                "seed": seed
+            });
+            match client.post(format!("http://127.0.0.1:{img_port}/api/generate")).json(&payload).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        let b64_opt = val
+                            .get("image_base64")
+                            .or_else(|| val.get("imageBase64"))
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty());
+                        let mime = val.get("mime_type").and_then(|v| v.as_str()).unwrap_or("image/png");
+                        if let Some(b64) = b64_opt {
+                            let data_url = if b64.starts_with("data:") {
+                                b64.to_string()
+                            } else {
+                                format!("data:{mime};base64,{b64}")
+                            };
+                            ws["steps"][2]["personaPhoto"] = json!(data_url);
+                            if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
+                                for item in arr.iter_mut() {
+                                    if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                                        item["photoDataUrl"] = json!(data_url);
+                                        break;
+                                    }
+                                }
+                            }
+                        } else {
+                            return json_err(StatusCode::BAD_GATEWAY, "本地图片引擎未返回有效图像数据");
+                        }
+                    } else {
+                        return json_err(StatusCode::BAD_GATEWAY, "解析本地图片引擎响应失败");
+                    }
+                }
+                Ok(resp) => {
+                    return json_err(StatusCode::BAD_GATEWAY, format!("本地图片引擎返回 HTTP {}", resp.status()));
+                }
+                Err(e) => {
+                    return json_err(StatusCode::BAD_GATEWAY, format!("本地图片引擎暂未就绪（可先手工上传用户照片）：{e}"));
                 }
             }
         }
@@ -4679,7 +4937,11 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
-async fn static_handler(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
+async fn static_handler(
+    State(state): State<Arc<AppState>>,
+    req_headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     let raw_path = uri.path();
     let rel = if raw_path == "/" { "index.html" } else { raw_path.trim_start_matches('/') };
     if rel.contains("..") {
@@ -4692,8 +4954,8 @@ async fn static_handler(State(state): State<Arc<AppState>>, uri: Uri) -> Respons
     for p in candidates {
         if p.is_file() {
             if let Ok(bytes) = fs::read(&p) {
-                let mut headers = HeaderMap::new();
-                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime_for(&p)));
+                let total = bytes.len();
+                let mime = mime_for(&p);
                 let cache_val = if rel.starts_with("assets/index-") {
                     "public, max-age=31536000, immutable"
                 } else if rel.starts_with("academy-audio/") || rel.starts_with("assets/") {
@@ -4701,6 +4963,39 @@ async fn static_handler(State(state): State<Arc<AppState>>, uri: Uri) -> Respons
                 } else {
                     "no-cache"
                 };
+
+                // Full HTTP 206 Partial Content Range support (REQUIRED by Safari/WKWebView AVFoundation for .m4a audio!)
+                if let Some(range_hdr) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+                    if let Some(spec) = range_hdr.strip_prefix("bytes=") {
+                        if let Some((start_s, end_s)) = spec.split_once('-') {
+                            let start: usize = start_s.trim().parse().unwrap_or(0);
+                            let end: usize = if end_s.trim().is_empty() {
+                                total.saturating_sub(1)
+                            } else {
+                                end_s.trim().parse().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1))
+                            };
+                            if start <= end && start < total {
+                                let slice = bytes[start..=end].to_vec();
+                                let mut headers = HeaderMap::new();
+                                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+                                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_val));
+                                headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+                                if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+                                    headers.insert(header::CONTENT_RANGE, cr);
+                                }
+                                if let Ok(cl) = HeaderValue::from_str(&slice.len().to_string()) {
+                                    headers.insert(header::CONTENT_LENGTH, cl);
+                                }
+                                return (StatusCode::PARTIAL_CONTENT, headers, slice).into_response();
+                            }
+                        }
+                    }
+                }
+
+                let mut headers = HeaderMap::new();
+                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
                 headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_val));
                 headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
                 return (StatusCode::OK, headers, bytes).into_response();
@@ -4798,6 +5093,7 @@ async fn main() {
         .route("/api/voice/start", post(api_voice_start))
         .route("/api/voice/tts", post(api_voice_tts))
         .route("/api/voice/stt", post(api_voice_stt))
+        .route("/api/voice/extract-doc", post(api_voice_extract_doc))
         .route("/api/forma/status", get(api_forma_status))
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))

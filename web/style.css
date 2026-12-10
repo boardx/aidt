@@ -556,11 +556,58 @@ button.ghost:hover:not(:disabled) {
 
 .stage-work {
   display: grid;
-  grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  grid-template-columns: minmax(280px, 1fr) 8px minmax(300px, var(--right-pane-pct, 44%));
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+.stage-resizer {
+  width: 8px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  user-select: none;
+  touch-action: none;
+  z-index: 6;
+  transition: background .15s;
+}
+
+.stage-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--border);
+  transition: background .15s, width .15s, left .15s;
+}
+
+.stage-resizer:hover::after,
+body.is-resizing-split .stage-resizer::after {
+  background: var(--accent);
+  width: 3px;
+  left: 2.5px;
+}
+
+body.is-resizing-split {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-split iframe {
+  pointer-events: none !important;
+}
+
+@media (max-width: 900px) {
+  .stage-work {
+    grid-template-columns: 1fr !important;
+  }
+  .stage-resizer {
+    display: none !important;
+  }
 }
 
 .panel {
