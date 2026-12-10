@@ -1,10 +1,11 @@
 use crate::ollama;
+use base64::Engine as _;
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static MANAGED_IMAGE: Mutex<Option<(u16, Child)>> = Mutex::new(None);
 
@@ -108,6 +109,390 @@ async fn probe_image_health(port: u16) -> Option<Value> {
         }
     }
     None
+}
+
+pub fn find_sdcpp_binary(root_dir: &Path) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(env_dir) = std::env::var("AIDT_SDCPP_RUNTIME") {
+        if !env_dir.trim().is_empty() {
+            dirs.push(PathBuf::from(env_dir));
+        }
+    }
+    dirs.push(root_dir.join("sdcpp-runtime"));
+    if let Some(p) = root_dir.parent() {
+        dirs.push(p.join("sdcpp-runtime"));
+    }
+    dirs.push(root_dir.join("third_party").join("sdcpp-macos"));
+    dirs.push(root_dir.join("third_party").join("sdcpp-win"));
+    dirs.push(root_dir.join("runtime"));
+
+    let bin_names: &[&str] = if cfg!(windows) {
+        &["sd-cli.exe", "sd.exe"]
+    } else {
+        &["sd-cli", "sd"]
+    };
+    for d in dirs {
+        for name in bin_names {
+            let p = d.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+            let sub = d.join("bin").join(name);
+            if sub.is_file() {
+                return Some(sub);
+            }
+        }
+    }
+    if let Some(path_os) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_os) {
+            for name in bin_names {
+                let p = dir.join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn find_z_image_weights(root_dir: &Path, models_dir: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let mut dirs: Vec<PathBuf> = vec![
+        models_dir.join("z-image-turbo"),
+        root_dir.join("data").join("models").join("z-image-turbo"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(
+            PathBuf::from(&home)
+                .join("Library")
+                .join("Application Support")
+                .join("AIDT")
+                .join("models")
+                .join("z-image-turbo"),
+        );
+    }
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut diffusion: Option<PathBuf> = None;
+        let mut llm: Option<PathBuf> = None;
+        let mut vae: Option<PathBuf> = None;
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if name.ends_with(".part") {
+                    continue;
+                }
+                if name.starts_with("z_image_turbo") && name.ends_with(".gguf") {
+                    diffusion = Some(p);
+                } else if name.contains("qwen3-4b") && name.ends_with(".gguf") {
+                    llm = Some(p);
+                } else if name == "ae.safetensors" || name == "ae.sft" {
+                    vae = Some(p);
+                }
+            }
+        }
+        if let (Some(d), Some(l), Some(v)) = (diffusion, llm, vae) {
+            return Some((d, l, v));
+        }
+    }
+    None
+}
+
+pub fn is_z_image_ready(root_dir: &Path, models_dir: &Path) -> bool {
+    find_sdcpp_binary(root_dir).is_some() && find_z_image_weights(root_dir, models_dir).is_some()
+}
+
+pub fn find_flux2_klein_weights(root_dir: &Path, models_dir: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let mut dirs: Vec<PathBuf> = vec![
+        models_dir.join("flux2-klein-4b"),
+        root_dir.join("data").join("models").join("flux2-klein-4b"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(
+            PathBuf::from(&home)
+                .join("Library")
+                .join("Application Support")
+                .join("AIDT")
+                .join("models")
+                .join("flux2-klein-4b"),
+        );
+    }
+    let shared_llm = find_z_image_weights(root_dir, models_dir).map(|(_, l, _)| l);
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut diffusion: Option<PathBuf> = None;
+        let mut llm: Option<PathBuf> = None;
+        let mut vae: Option<PathBuf> = None;
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if name.ends_with(".part") {
+                    continue;
+                }
+                if name.contains("flux-2-klein") && (name.ends_with(".gguf") || name.ends_with(".safetensors")) {
+                    diffusion = Some(p);
+                } else if name.contains("qwen3-4b") && name.ends_with(".gguf") {
+                    llm = Some(p);
+                } else if name.contains("flux2") && name.contains("vae") && name.ends_with(".safetensors") {
+                    vae = Some(p);
+                }
+            }
+        }
+        if llm.is_none() {
+            llm = shared_llm.clone();
+        }
+        if let (Some(d), Some(l), Some(v)) = (diffusion, llm, vae) {
+            return Some((d, l, v));
+        }
+    }
+    None
+}
+
+pub fn is_flux2_klein_ready(root_dir: &Path, models_dir: &Path) -> bool {
+    find_sdcpp_binary(root_dir).is_some() && find_flux2_klein_weights(root_dir, models_dir).is_some()
+}
+
+pub async fn generate_with_sdcpp_model(
+    root_dir: &Path,
+    diffusion: PathBuf,
+    llm: PathBuf,
+    vae: PathBuf,
+    model_label: &str,
+    prompt: &str,
+    negative_prompt: &str,
+    width: i64,
+    height: i64,
+    steps: i64,
+    cfg_scale: f64,
+    seed: Option<i64>,
+    init_image_data_url: Option<&str>,
+    strength: f64,
+) -> Result<Value, String> {
+    let bin = find_sdcpp_binary(root_dir).ok_or_else(|| {
+        "未检测到 stable-diffusion.cpp (sd-cli) 运行时，请更新至最新安装包或检查 sdcpp-runtime 目录。".to_string()
+    })?;
+    let eff_w = ((width.clamp(512, 1024) + 32) / 64) * 64;
+    let eff_h = ((height.clamp(384, 1024) + 32) / 64) * 64;
+    let eff_steps = steps.clamp(4, 16);
+    let eff_cfg = cfg_scale.clamp(1.0, 3.0);
+    let eff_seed = seed.filter(|&s| s >= 0).unwrap_or_else(|| {
+        (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as i64
+    });
+
+    let out_png = std::env::temp_dir().join(format!("aidt-sdcpp-{}.png", uuid::Uuid::new_v4()));
+    let mut init_png_path: Option<PathBuf> = None;
+    if let Some(raw_url) = init_image_data_url.map(str::trim).filter(|s| !s.is_empty()) {
+        let b64_part = raw_url.split_once(',').map(|(_, b)| b).unwrap_or(raw_url);
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64_part) {
+            let p = std::env::temp_dir().join(format!("aidt-sdcpp-init-{}.png", uuid::Uuid::new_v4()));
+            if std::fs::write(&p, bytes).is_ok() {
+                init_png_path = Some(p);
+            }
+        }
+    }
+
+    let prompt_owned = prompt.trim().to_string();
+    let neg_owned = negative_prompt.trim().to_string();
+    let out_clone = out_png.clone();
+    let init_clone = init_png_path.clone();
+    let label_owned = model_label.to_string();
+    let started = Instant::now();
+
+    let run_res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let mut cmd = Command::new(&bin);
+        configure_hidden_cmd(&mut cmd);
+        if let Some(parent) = bin.parent() {
+            cmd.current_dir(parent);
+        }
+        cmd.arg("--diffusion-model")
+            .arg(&diffusion)
+            .arg("--llm")
+            .arg(&llm)
+            .arg("--vae")
+            .arg(&vae)
+            .arg("-p")
+            .arg(&prompt_owned)
+            .arg("--cfg-scale")
+            .arg(format!("{eff_cfg:.2}"))
+            .arg("--steps")
+            .arg(eff_steps.to_string())
+            .arg("-W")
+            .arg(eff_w.to_string())
+            .arg("-H")
+            .arg(eff_h.to_string())
+            .arg("--seed")
+            .arg(eff_seed.to_string())
+            .arg("--diffusion-fa")
+            .arg("-o")
+            .arg(&out_clone);
+        if !neg_owned.is_empty() && eff_cfg > 1.05 {
+            cmd.arg("-n").arg(&neg_owned);
+        }
+        if let Some(ref ip) = init_clone {
+            cmd.arg("-i")
+                .arg(ip)
+                .arg("--strength")
+                .arg(format!("{:.2}", strength.clamp(0.4, 0.9)));
+        }
+        let output = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("启动 stable-diffusion.cpp 失败：{e}"))?;
+        if !output.status.success() || !out_clone.is_file() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let tail: String = stderr.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+            return Err(format!("{label_owned} 生图失败 ({}): {tail}", output.status));
+        }
+        std::fs::read(&out_clone).map_err(|e| format!("读取 {label_owned} 输出图失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("{model_label} 任务异常：{e}"))?;
+
+    let _ = std::fs::remove_file(&out_png);
+    if let Some(ip) = init_png_path {
+        let _ = std::fs::remove_file(&ip);
+    }
+
+    let png_bytes = run_res?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+    Ok(json!({
+        "dataUrl": format!("data:image/png;base64,{b64}"),
+        "englishPrompt": prompt,
+        "elapsedMs": started.elapsed().as_millis() as u64,
+        "model": model_label,
+        "device": if cfg!(target_os = "macos") { "Metal GPU" } else { "CPU/Vulkan" },
+        "params": {
+            "width": eff_w,
+            "height": eff_h,
+            "steps": eff_steps,
+            "guidanceScale": eff_cfg,
+            "seed": eff_seed
+        }
+    }))
+}
+
+pub async fn generate_with_flux2_klein(
+    root_dir: &Path,
+    models_dir: &Path,
+    prompt: &str,
+    negative_prompt: &str,
+    width: i64,
+    height: i64,
+    steps: i64,
+    cfg_scale: f64,
+    seed: Option<i64>,
+    init_image_data_url: Option<&str>,
+    strength: f64,
+) -> Result<Value, String> {
+    let (diffusion, llm, vae) = find_flux2_klein_weights(root_dir, models_dir).ok_or_else(|| {
+        "尚未下载 FLUX.2 Klein 4B Q4 模型权重，请先在右上角「模型管理」中按需下载（约 5.06 GB）。".to_string()
+    })?;
+    generate_with_sdcpp_model(
+        root_dir,
+        diffusion,
+        llm,
+        vae,
+        "FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)",
+        prompt,
+        negative_prompt,
+        width,
+        height,
+        steps.clamp(4, 8),
+        cfg_scale,
+        seed,
+        init_image_data_url,
+        strength,
+    )
+    .await
+}
+
+pub async fn generate_with_z_image_turbo(
+    root_dir: &Path,
+    models_dir: &Path,
+    prompt: &str,
+    negative_prompt: &str,
+    width: i64,
+    height: i64,
+    steps: i64,
+    cfg_scale: f64,
+    seed: Option<i64>,
+    init_image_data_url: Option<&str>,
+    strength: f64,
+) -> Result<Value, String> {
+    let (diffusion, llm, vae) = find_z_image_weights(root_dir, models_dir).ok_or_else(|| {
+        "尚未下载 Z-Image-Turbo Q4 模型权重，请先在右上角「模型管理」中按需下载（约 6.25 GB）。".to_string()
+    })?;
+    generate_with_sdcpp_model(
+        root_dir,
+        diffusion,
+        llm,
+        vae,
+        "Z-Image-Turbo Q4 (stable-diffusion.cpp)",
+        prompt,
+        negative_prompt,
+        width,
+        height,
+        steps,
+        cfg_scale,
+        seed,
+        init_image_data_url,
+        strength,
+    )
+    .await
+}
+
+pub async fn check_image_engine_full(root_dir: &Path, models_dir: &Path, port: u16) -> Value {
+    let sdcpp_ready = find_sdcpp_binary(root_dir).is_some();
+    let zimg_weights_ready = find_z_image_weights(root_dir, models_dir).is_some();
+    let zimg_ready = sdcpp_ready && zimg_weights_ready;
+    let flux2_weights_ready = find_flux2_klein_weights(root_dir, models_dir).is_some();
+    let flux2_ready = sdcpp_ready && flux2_weights_ready;
+    let mut sd15 = check_image_engine(port).await;
+    let sd15_ok = sd15.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    sd15["sdcppReady"] = json!(sdcpp_ready);
+    sd15["zImageWeightsReady"] = json!(zimg_weights_ready);
+    sd15["zImageReady"] = json!(zimg_ready);
+    sd15["flux2WeightsReady"] = json!(flux2_weights_ready);
+    sd15["flux2Ready"] = json!(flux2_ready);
+    sd15["sd15Ready"] = json!(sd15_ok);
+
+    if zimg_ready {
+        sd15["ok"] = json!(true);
+        sd15["activeBackend"] = json!("z-image-turbo");
+        sd15["model"] = json!("Z-Image-Turbo Q4 (stable-diffusion.cpp · 原生中英文)");
+        sd15["device"] = json!(if cfg!(target_os = "macos") { "Apple Silicon Metal" } else { "Local GPU/CPU" });
+        sd15["message"] = json!("Z-Image-Turbo Q4 (stable-diffusion.cpp Metal) 已就绪 · 原生中文高清生图");
+    } else if flux2_ready {
+        sd15["ok"] = json!(true);
+        sd15["activeBackend"] = json!("flux2-klein-4b");
+        sd15["model"] = json!("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4 步极速)");
+        sd15["device"] = json!(if cfg!(target_os = "macos") { "Apple Silicon Metal" } else { "Local GPU/CPU" });
+        sd15["message"] = json!("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp Metal) 已就绪 · 4 步极速生图");
+    } else {
+        sd15["activeBackend"] = json!(if sd15_ok { "sd15-lcm" } else { "none" });
+    }
+    sd15
 }
 
 pub async fn check_image_engine(port: u16) -> Value {
@@ -946,18 +1331,20 @@ pub struct SdParams {
     pub seed: Option<i64>,
     pub prompt_prefix: String,
     pub negative_prompt: String,
+    pub backend: String, // "auto" | "z-image-turbo" | "sd15-lcm"
 }
 
 impl Default for SdParams {
     fn default() -> Self {
         Self {
-            steps: 6,
+            steps: 8,
             guidance_scale: 2.0,
             width: None,
             height: None,
             seed: None,
             prompt_prefix: String::new(),
             negative_prompt: String::new(),
+            backend: "auto".to_string(),
         }
     }
 }
@@ -967,6 +1354,8 @@ fn clamp_dim(v: i64) -> i64 {
 }
 
 pub async fn generate_prototype_image(
+    root_dir: &Path,
+    models_dir: &Path,
     port: u16,
     prototype_type: i64,
     purpose: &str,
@@ -980,6 +1369,57 @@ pub async fn generate_prototype_image(
     ollama_port: u16,
 ) -> Result<Value, String> {
     let _ = prototype_type;
+    let want_zimg = sd_params.backend == "z-image-turbo"
+        || (sd_params.backend == "auto" && is_z_image_ready(root_dir, models_dir));
+    let want_flux2 = sd_params.backend == "flux2-klein-4b"
+        || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
+    if want_zimg || want_flux2 {
+        let style_zh = match style {
+            "wireframe" => "手绘黑白线框草图原型，清晰墨线与网格布局，纸面质感",
+            "photorealistic" => "电影感真实生活广角摄影，24mm自然光，丰富真实场景细节",
+            "illustration" => "全画幅温暖手绘水彩插画分镜，吉卜力风格完整场景构图，柔和自然光",
+            _ => "现代极简产品界面设计稿，高对比清爽卡片布局，干净留白与柔和阴影",
+        };
+        let zh_prompt = format!(
+            "{}；核心方案：{}；原型用途：{}；补充说明：{}；修改要求：{}；{}",
+            if sd_params.prompt_prefix.trim().is_empty() { "高清产品设计原型展示" } else { sd_params.prompt_prefix.trim() },
+            idea.trim(),
+            purpose.trim(),
+            description.trim(),
+            iteration_note.trim(),
+            style_zh
+        );
+        if want_flux2 {
+            return generate_with_flux2_klein(
+                root_dir,
+                models_dir,
+                &zh_prompt,
+                &sd_params.negative_prompt,
+                sd_params.width.unwrap_or(768),
+                sd_params.height.unwrap_or(512),
+                4,
+                1.0,
+                sd_params.seed,
+                None,
+                0.75,
+            )
+            .await;
+        }
+        return generate_with_z_image_turbo(
+            root_dir,
+            models_dir,
+            &zh_prompt,
+            &sd_params.negative_prompt,
+            sd_params.width.unwrap_or(768),
+            sd_params.height.unwrap_or(512),
+            sd_params.steps.clamp(6, 12),
+            1.0,
+            sd_params.seed,
+            None,
+            0.75,
+        )
+        .await;
+    }
     let scenario_subject = match scenario {
         "storyboard" => "single continuous widescreen user journey storyboard scene, friendly character experiencing a key moment with the solution in bright natural daylight, clear expressive posture and environment",
         "app" => "mobile app screens showing cards, map pin, profile avatars, action buttons",
@@ -1266,6 +1706,8 @@ pub async fn translate_storyboard_prompts(
 
 #[allow(dead_code)]
 pub async fn generate_storyboard_frame_image(
+    root_dir: &Path,
+    models_dir: &Path,
     port: u16,
     frame_index: usize,
     total_frames: usize,
@@ -1285,6 +1727,78 @@ pub async fn generate_storyboard_frame_image(
 ) -> Result<Value, String> {
     let total = total_frames.max(1);
     let step_num = frame_index + 1;
+
+    // Z-Image-Turbo Q4 / FLUX.2 Klein 4B Q4 (stable-diffusion.cpp + Qwen3-4B) natively understand full Chinese scene prompts!
+    let want_zimg = sd_params.backend == "z-image-turbo"
+        || (sd_params.backend == "auto" && is_z_image_ready(root_dir, models_dir));
+    let want_flux2 = sd_params.backend == "flux2-klein-4b"
+        || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
+    if want_zimg || want_flux2 {
+        let style_zh = match style {
+            "photorealistic" => "电影感真实生活广角实拍镜头，24mm电影镜头景深，真实建筑环境与自然光线，完整交代空间与人物动作，绝非大头照",
+            _ => "全画幅温暖手绘水彩水粉场景插画（吉卜力动画电影背景质感），丰富真实室内外建筑与道具细节，暖色调自然光影，人物全身或半身融入环境，无白边，绝非大头照",
+        };
+        let scene_body = if !explicit_image_prompt.trim().is_empty() {
+            explicit_image_prompt.trim().to_string()
+        } else {
+            format!("{frame_title}，{frame_desc}")
+        };
+        let mut zh_parts: Vec<String> = Vec::new();
+        if !sd_params.prompt_prefix.trim().is_empty() {
+            zh_parts.push(sd_params.prompt_prefix.trim().to_string());
+        }
+        zh_parts.push(format!("单格宽屏电影故事板画面（第{step_num}幕/共{total}幕），广角或中全景环境镜头，画面中完整展现真实场景与道具：{scene_body}"));
+        if !story_anchor.trim().is_empty() {
+            zh_parts.push(format!("固定主角与场景设定：{}", story_anchor.trim()));
+        }
+        if !iteration_note.trim().is_empty() {
+            zh_parts.push(format!("微调要求：{}", iteration_note.trim()));
+        }
+        zh_parts.push(style_zh.to_string());
+        let zh_prompt = zh_parts.join("。");
+        let base_seed = sd_params.seed.filter(|&s| s >= 0).unwrap_or(424242);
+        let frame_seed = base_seed + (frame_index as i64) * 137;
+        let mut res = if want_flux2 {
+            generate_with_flux2_klein(
+                root_dir,
+                models_dir,
+                &zh_prompt,
+                &sd_params.negative_prompt,
+                sd_params.width.unwrap_or(832),
+                sd_params.height.unwrap_or(512),
+                4,
+                1.0,
+                Some(frame_seed),
+                prev_frame_data_url,
+                img2img_strength,
+            )
+            .await?
+        } else {
+            generate_with_z_image_turbo(
+                root_dir,
+                models_dir,
+                &zh_prompt,
+                &sd_params.negative_prompt,
+                sd_params.width.unwrap_or(832),
+                sd_params.height.unwrap_or(512),
+                sd_params.steps.clamp(6, 12),
+                1.0,
+                Some(frame_seed),
+                prev_frame_data_url,
+                img2img_strength,
+            )
+            .await?
+        };
+        res["index"] = json!(frame_index);
+        res["title"] = json!(frame_title);
+        res["desc"] = json!(frame_desc);
+        res["imagePrompt"] = json!(if !explicit_image_prompt.trim().is_empty() {
+            explicit_image_prompt.trim()
+        } else {
+            zh_prompt.as_str()
+        });
+        return Ok(res);
+    }
 
     let (style_prefix, _style_name_en) = match style {
         "photorealistic" => (

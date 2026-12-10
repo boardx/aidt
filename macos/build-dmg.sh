@@ -137,6 +137,15 @@ codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
 if [ -d "$app/Contents/Resources/speech-output" ]; then
   find "$app/Contents/Resources/speech-output" -type f \( -name "*.dylib" -o -name "speech" -o -name "aidt-kokoro" \) -exec codesign --force --sign - {} \;
 fi
+
+sdcpp_src="${AIDT_SDCPP_RUNTIME:-$root/third_party/sdcpp-macos}"
+if [ -f "$sdcpp_src/sd-cli" ] || [ -f "$sdcpp_src/sd" ]; then
+  echo "    内置 stable-diffusion.cpp (Apple Silicon Metal · Z-Image-Turbo 引擎)..."
+  mkdir -p "$app/Contents/Resources/sdcpp-runtime"
+  cp -R "$sdcpp_src"/. "$app/Contents/Resources/sdcpp-runtime/"
+  chmod +x "$app/Contents/Resources/sdcpp-runtime/sd-cli" "$app/Contents/Resources/sdcpp-runtime/sd-server" "$app/Contents/Resources/sdcpp-runtime/sd" 2>/dev/null || true
+  find "$app/Contents/Resources/sdcpp-runtime" -type f \( -name "*.dylib" -o -name "sd-cli" -o -name "sd-server" -o -name "sd" \) -exec codesign --force --sign - {} \;
+fi
 if [ -d "$app/Contents/Resources/ollama-runtime" ]; then
   find "$app/Contents/Resources/ollama-runtime" -type f \( -name "*.dylib" -o -name "*.so" -o -name "ollama" \) -exec codesign --force --sign - {} \;
 fi

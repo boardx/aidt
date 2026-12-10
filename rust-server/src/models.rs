@@ -173,18 +173,46 @@ pub const CATALOG: &[CatalogItem] = &[
         recommended: true,
     },
     CatalogItem {
+        id: "z-image-turbo",
+        name: "Z-Image-Turbo Q4 (stable-diffusion.cpp · 原生中英文旗舰生图)",
+        category: "image",
+        category_label: "本地原型图片引擎 (可选下载)",
+        provider: "z-image-pack",
+        ollama_model: "",
+        repo: "leejet/Z-Image-Turbo-GGUF",
+        local_subdir: "z-image-turbo",
+        description: "按需可选下载（不默认安装）· 阿里通义 Z-Image-Turbo Q4_K + Qwen3-4B 原生中文编码器 + AE VAE · 由 stable-diffusion.cpp (Metal GPU) 8 步直出高清宽屏故事板与人物肖像 · 无需 Python · 约 6.25 GB",
+        size_label: "约 6.25 GB",
+        estimated_bytes: 6_696_835_812,
+        recommended: true,
+    },
+    CatalogItem {
+        id: "flux2-klein-4b",
+        name: "FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4 步极速高清生图)",
+        category: "image",
+        category_label: "本地原型图片引擎 (可选下载)",
+        provider: "flux2-klein-pack",
+        ollama_model: "",
+        repo: "unsloth/FLUX.2-klein-4B-GGUF",
+        local_subdir: "flux2-klein-4b",
+        description: "按需可选下载（不默认安装）· Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B 编码器 + FLUX.2 VAE · 由 stable-diffusion.cpp 4 步极速出图（与 Z-Image-Turbo 自动复用 Qwen3-4B 权重）· 约 5.06 GB",
+        size_label: "约 5.06 GB",
+        estimated_bytes: 5_437_805_780,
+        recommended: true,
+    },
+    CatalogItem {
         id: "sd15-lcm",
         name: "SD 1.5 + LCM 加速 (LCM Dreamshaper v7)",
         category: "image",
-        category_label: "本地原型图片引擎",
+        category_label: "本地原型图片引擎 (轻量兼容)",
         provider: "hf-repo",
         ollama_model: "",
         repo: "SimianLuo/LCM_Dreamshaper_v7",
         local_subdir: "sd15-lcm",
-        description: "第 05 步原型极速出图 · 4～6 步 LCM 加速 · 约 3.4 GB",
+        description: "第 05 步原型极速出图 · 4～8 步 LCM 加速 · 约 3.4 GB",
         size_label: "约 3.4 GB",
         estimated_bytes: 3_650_722_201,
-        recommended: true,
+        recommended: false,
     },
 ];
 
@@ -415,7 +443,7 @@ impl ModelManager {
             .into_iter()
             .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
-        let qwen_bundled = voice::find_qwen_runtime(root_dir).is_some();
+        let qwen_bundled = voice::find_kokoro_runtime(root_dir).is_some() || voice::find_qwen_runtime(root_dir).is_some();
         let sensevoice_bundled = voice::find_sensevoice_runtime(root_dir).is_some();
         let forma_bundled = crate::forma::find_forma_binary(root_dir).is_some();
         let hw = detect_hardware_recommendation();
@@ -581,6 +609,8 @@ impl ModelManager {
             let res = if item_clone.provider == "ollama" {
                 let _ = ollama::start_local_engine(ollama_port).await;
                 pull_ollama_model(item_clone.ollama_model, ollama_port, &id_str, tasks_arc.clone()).await
+            } else if item_clone.provider == "z-image-pack" || item_clone.provider == "flux2-klein-pack" {
+                download_sdcpp_pack_resumable(&item_clone, &models_dir, &clean_mirror, tasks_arc.clone()).await
             } else {
                 download_hf_repo_resumable(&item_clone, &models_dir, &clean_mirror, tasks_arc.clone()).await
             };
@@ -631,7 +661,7 @@ impl ModelManager {
                 .json(&json!({ "name": item.ollama_model }))
                 .send()
                 .await;
-        } else if item.provider == "hf-repo" {
+        } else if item.provider == "hf-repo" || item.provider == "z-image-pack" || item.provider == "flux2-klein-pack" {
             let dir = models_dir.join(item.local_subdir);
             if dir.exists() {
                 let _ = fs::remove_dir_all(&dir);
@@ -1226,6 +1256,199 @@ async fn download_hf_repo_resumable(
         target_dir.join(".complete.json"),
         serde_json::to_string_pretty(&json!({ "id": item.id, "repo": item.repo, "completed": true }))
             .unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Resumably download the 3 open components for stable-diffusion.cpp packs:
+/// - z-image-pack: Z-Image-Turbo Q4_K + Qwen3-4B-Instruct-2507-Q4_K_M + ae.safetensors
+/// - flux2-klein-pack: FLUX.2-klein-4B-Q4_K_M + Qwen3-4B-Instruct-2507-Q4_K_M + flux2-vae.safetensors
+/// Automatically reuses already-downloaded shared Qwen3-4B GGUF between both packs so users never download 2.33 GB twice!
+async fn download_sdcpp_pack_resumable(
+    item: &CatalogItem,
+    models_dir: &Path,
+    mirror: &str,
+    tasks: Arc<Mutex<HashMap<String, TaskState>>>,
+) -> Result<(), String> {
+    let target_dir = models_dir.join(item.local_subdir);
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .user_agent("AIDT-ModelManager/2.2.37")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let pack_files: &[(&str, &str, &str, u64)] = if item.provider == "flux2-klein-pack" {
+        &[
+            (
+                "unsloth/FLUX.2-klein-4B-GGUF",
+                "flux-2-klein-4b-Q4_K_M.gguf",
+                "flux-2-klein-4b-Q4_K_M.gguf",
+                2_604_311_104,
+            ),
+            (
+                "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                2_497_281_120,
+            ),
+            (
+                "Comfy-Org/flux2-dev",
+                "split_files/vae/flux2-vae.safetensors",
+                "flux2-vae.safetensors",
+                336_213_556,
+            ),
+        ]
+    } else {
+        &[
+            (
+                "leejet/Z-Image-Turbo-GGUF",
+                "z_image_turbo-Q4_K.gguf",
+                "z_image_turbo-Q4_K.gguf",
+                3_864_250_304,
+            ),
+            (
+                "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                2_497_281_120,
+            ),
+            (
+                "Comfy-Org/z_image_turbo",
+                "split_files/vae/ae.safetensors",
+                "ae.safetensors",
+                335_304_388,
+            ),
+        ]
+    };
+
+    let sibling_dir = if item.provider == "flux2-klein-pack" {
+        models_dir.join("z-image-turbo")
+    } else {
+        models_dir.join("flux2-klein-4b")
+    };
+
+    let total_all: u64 = pack_files.iter().map(|(_, _, _, sz)| *sz).sum();
+    let mut completed_prefix: u64 = 0;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(item.id) {
+            st.total_bytes = total_all;
+        }
+    }
+
+    for (repo, remote_rel, local_name, expected_size) in pack_files {
+        let final_path = target_dir.join(local_name);
+        if final_path.is_file() {
+            let sz = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+            if sz >= *expected_size {
+                completed_prefix += sz;
+                continue;
+            }
+        }
+        // Reuse shared Qwen3-4B GGUF if already downloaded in sibling pack (hardlink or copy)
+        if local_name.contains("Qwen3-4B") {
+            let sibling_file = sibling_dir.join(local_name);
+            if sibling_file.is_file() {
+                let sz = fs::metadata(&sibling_file).map(|m| m.len()).unwrap_or(0);
+                if sz >= *expected_size {
+                    let linked = fs::hard_link(&sibling_file, &final_path).is_ok()
+                        || fs::copy(&sibling_file, &final_path).is_ok();
+                    if linked {
+                        completed_prefix += sz;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let part_path = PathBuf::from(format!("{}.part", final_path.display()));
+        let existing_part = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+
+        let dl_url = format!("{mirror}/{repo}/resolve/main/{remote_rel}");
+        let mut req = client.get(&dl_url);
+        if existing_part > 0 {
+            req = req.header("Range", format!("bytes={existing_part}-"));
+        }
+
+        let res = req
+            .send()
+            .await
+            .map_err(|e| format!("下载 {local_name} 失败：{e}"))?;
+        let status = res.status();
+        let append_mode = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_part > 0;
+        if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(format!("下载 {local_name} 返回 HTTP {status}"));
+        }
+
+        let mut file = if append_mode {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&part_path)
+                .await
+                .map_err(|e| e.to_string())?
+        } else {
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&part_path)
+                .await
+                .map_err(|e| e.to_string())?
+        };
+
+        let mut file_bytes = if append_mode { existing_part } else { 0 };
+        let mut stream = res.bytes_stream();
+        let mut last_tick = Instant::now();
+        let mut tick_bytes = 0u64;
+
+        {
+            let mut map = tasks.lock().await;
+            if let Some(st) = map.get_mut(item.id) {
+                st.current_file = (*local_name).to_string();
+                st.downloaded_bytes = completed_prefix + file_bytes;
+            }
+        }
+
+        while let Some(chunk) = stream.next().await {
+            let data = chunk.map_err(|e| format!("读取 {local_name} 中断：{e}"))?;
+            file.write_all(&data).await.map_err(|e| e.to_string())?;
+            file_bytes += data.len() as u64;
+            tick_bytes += data.len() as u64;
+
+            let elapsed = last_tick.elapsed().as_secs_f64();
+            if elapsed >= 0.4 {
+                let speed = (tick_bytes as f64 / elapsed) as u64;
+                last_tick = Instant::now();
+                tick_bytes = 0;
+                let mut map = tasks.lock().await;
+                if let Some(st) = map.get_mut(item.id) {
+                    st.current_file = (*local_name).to_string();
+                    st.downloaded_bytes = completed_prefix + file_bytes;
+                    st.speed_bps = speed;
+                }
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+
+        fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
+        completed_prefix += file_bytes;
+    }
+
+    fs::write(
+        target_dir.join(".complete.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": item.id,
+            "engine": "stable-diffusion.cpp",
+            "model": "Z-Image-Turbo-Q4_K",
+            "completed": true
+        }))
+        .unwrap_or_default(),
     )
     .map_err(|e| e.to_string())?;
     Ok(())

@@ -364,14 +364,36 @@ let selectedSand3dRef: Sand3dSearchItem | null = null;
 let step4Stage: 'crazy8' | 'brainstorm' | 'scamper' | 'converge' = 'crazy8';
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
-let imageStatus: ImageEngineStatus = {
+let imageStatus: ImageEngineStatus & {
+  sdcppReady?: boolean;
+  zImageWeightsReady?: boolean;
+  zImageReady?: boolean;
+  flux2WeightsReady?: boolean;
+  flux2Ready?: boolean;
+  sd15Ready?: boolean;
+  activeBackend?: string;
+} = {
   ok: false,
   port: 8090,
-  model: 'SD 1.5 + LCM-LoRA',
+  model: 'Z-Image-Turbo / FLUX.2 Klein / SD 1.5',
   device: '',
-  message: t('正在检查本地 SD 1.5 + LCM 图片引擎…', 'Checking local SD 1.5 + LCM image engine…'),
+  message: t('正在检查本地生图引擎…', 'Checking local image engines…'),
 };
 let imagePort = 8090;
+const IMAGE_BACKEND_STORAGE_KEY = 'aidt_image_backend_v1';
+let imageBackend: 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm' = (() => {
+  try {
+    const v = localStorage.getItem(IMAGE_BACKEND_STORAGE_KEY);
+    if (v === 'z-image-turbo' || v === 'flux2-klein-4b' || v === 'sd15-lcm' || v === 'auto') return v;
+  } catch {}
+  return 'auto';
+})();
+function saveImageBackend(v: 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm') {
+  imageBackend = v;
+  try {
+    localStorage.setItem(IMAGE_BACKEND_STORAGE_KEY, v);
+  } catch {}
+}
 
 // Persisted SD Generation Parameters
 const SD_PARAMS_STORAGE_KEY = 'aidt_sd_params_v1';
@@ -435,6 +457,7 @@ function buildSdParamsPayload(): Record<string, unknown> {
     seed: sdParams.seed,
     promptPrefix: sdParams.promptPrefix.trim(),
     negativePrompt: sdParams.negativePrompt.trim(),
+    backend: imageBackend,
   };
   if (sdParams.sizePreset === '768x512') {
     payload.width = 768;
@@ -2033,7 +2056,7 @@ function renderDrawer() {
     try {
       const res = await api<{ ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string }>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port }),
+        body: JSON.stringify({ port, imageBackend }),
       });
       imageTestState = {
         testing: false,
@@ -5807,17 +5830,53 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     box.className = 'card-box proto-studio-box';
     const sizeSummary = sdParams.sizePreset === 'auto' ? t('自动尺寸', 'Auto Size') : sdParams.sizePreset;
     const formaVerLabel = (formaStatus.version || '0.4.4').replace(/^forma\s+/i, '');
+    const zReady = Boolean(imageStatus.zImageReady);
+    const flux2Ready = Boolean(imageStatus.flux2Ready);
+    const sd15Ready = Boolean(imageStatus.sd15Ready ?? imageStatus.ok);
+    const activeEngLabel =
+      imageBackend === 'z-image-turbo'
+        ? zReady
+          ? t('● Z-Image-Turbo Q4 已就绪', '● Z-Image-Turbo Q4 Ready')
+          : t('○ Z-Image-Turbo Q4 未下载（模型管理按需下载）', '○ Z-Image-Turbo Q4 not downloaded')
+        : imageBackend === 'flux2-klein-4b'
+          ? flux2Ready
+            ? t('● FLUX.2 Klein 4B Q4 已就绪', '● FLUX.2 Klein 4B Q4 Ready')
+            : t('○ FLUX.2 Klein 4B Q4 未下载（模型管理按需下载）', '○ FLUX.2 Klein 4B Q4 not downloaded')
+          : imageBackend === 'sd15-lcm'
+            ? sd15Ready
+              ? t('● SD 1.5 + LCM 已就绪', '● SD 1.5 + LCM Ready')
+              : t('○ SD 1.5 + LCM 生成时将自动启动', '○ SD 1.5 + LCM auto-starts')
+            : zReady
+              ? t('● Z-Image-Turbo Q4 优先就绪', '● Z-Image-Turbo Q4 Active')
+              : flux2Ready
+                ? t('● FLUX.2 Klein 4B Q4 优先就绪', '● FLUX.2 Klein 4B Q4 Active')
+                : sd15Ready
+                  ? t('● SD 1.5 + LCM 已就绪（可选下载 Z-Image / FLUX.2）', '● SD 1.5 + LCM Ready')
+                  : t('○ 本地生图引擎生成时自动启动', '○ Local image engine auto-starts');
+    const selectedEngOk =
+      imageBackend === 'z-image-turbo'
+        ? zReady
+        : imageBackend === 'flux2-klein-4b'
+          ? flux2Ready
+          : imageStatus.ok;
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma）', '🧊 3D Prototype Studio (AI + Forma)') : t('🎨 SD 原型共创工作台（四步引导 + 对话迭代）', '🎨 SD Prototype Studio (4-Step Guided + Chat Iteration)')}</strong>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma + Sand3D）', '🧊 3D Prototype Studio (AI + Forma + Sand3D)') : t('🎨 AI 原型生图工作台（Z-Image-Turbo / FLUX.2 Klein / SD 1.5）', '🎨 AI Prototype Image Studio (Z-Image / FLUX.2 / SD 1.5)')}</strong>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${
             curScenario === '3d-forma'
-              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · ${t('零 GPU 纯 Rust', 'CPU Pure Rust')}</span>`
-              : `<span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · CFG ${sdParams.guidanceScale} · ${escapeHtml(sizeSummary)}${sdParams.seed !== null ? ` · Seed ${sdParams.seed}` : ''}</span>
-          <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune SD')}</button>
-          <span style="font-size:12px;font-weight:600;color:${imageStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
-            ${imageStatus.ok ? `● SD 1.5 + LCM ${t('已就绪', 'Ready')}` : `○ SD 1.5 + LCM ${t('生成时将自动启动', 'Auto-starts on generate')}`}
+              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · Sand3D 11万+ 模型</span>`
+              : `<select id="step5-image-backend" style="font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:7px;background:#fff;color:var(--ink)" title="${t('选择本地生图模型引擎', 'Select local image generation backend')}">
+                  <option value="auto" ${imageBackend === 'auto' ? 'selected' : ''}>${t('⚡ 自动优先（Z-Image / FLUX.2 / SD1.5）', '⚡ Auto (Z-Image / FLUX.2 / SD1.5)')}</option>
+                  <option value="z-image-turbo" ${imageBackend === 'z-image-turbo' ? 'selected' : ''}>${t('🚀 Z-Image-Turbo Q4（sd.cpp 原生中文）', '🚀 Z-Image-Turbo Q4 (sd.cpp)')}</option>
+                  <option value="flux2-klein-4b" ${imageBackend === 'flux2-klein-4b' ? 'selected' : ''}>${t('⚡ FLUX.2 Klein 4B Q4（sd.cpp 4步极速）', '⚡ FLUX.2 Klein 4B Q4 (sd.cpp)')}</option>
+                  <option value="sd15-lcm" ${imageBackend === 'sd15-lcm' ? 'selected' : ''}>${t('🎨 SD 1.5 + LCM（轻量兼容）', '🎨 SD 1.5 + LCM')}</option>
+                </select>
+          <span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · ${escapeHtml(sizeSummary)}</span>
+          <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune')}</button>
+          ${!zReady || !flux2Ready ? `<button type="button" class="ghost" id="btn-step5-dl-zimg" style="font-size:11.5px;padding:3px 8px;color:#0284c7;border-color:#bae6fd" title="${t('前往模型管理按需下载 Z-Image-Turbo Q4 或 FLUX.2 Klein 4B Q4', 'Download Z-Image-Turbo Q4 or FLUX.2 Klein 4B Q4 in Model Manager')}">⬇ ${t('下载高清生图模型', 'Get HD Models')}</button>` : ''}
+          <span style="font-size:12px;font-weight:600;color:${selectedEngOk ? 'var(--ok)' : 'var(--warn)'}">
+            ${activeEngLabel}
           </span>`
           }
         </div>
@@ -5825,12 +5884,31 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       <p style="margin:6px 0 10px;font-size:13px;color:var(--muted)">
         ${
           curScenario === '3d-forma'
-            ? t('自动读取本工作坊第 04 步胜出方案与第 05 步原型说明，由本地大模型生成专属 3D 参数化模型并毫秒级渲染四视图、导出 .GLB / 3D 打印 .STL 与工程蓝图；可在下方继续用自然语言对话改装细节。', 'Reads your Step 04/05 solution to generate a custom 3D prototype with local LLM + Forma (4-view render, GLB, 3D-print STL & SVG blueprint). Iterate freely via chat below.')
-            : t('依次选择原型场景与视觉风格，直接调用本机 SD 1.5 + LCM 模型生成原型图；生成后可在下方聊天框继续描述修改意见（如“改成浅绿色”“加上地图卡片”）多轮迭代，最后挑选最满意的一版输出到右侧原型卡（5-1）。', 'Choose a scenario and visual style to generate prototypes with local SD 1.5 + LCM. Iterate freely via chat below, then pick the best version for Card 5-1.')
+            ? t('支持通过提示词实时检索 HuggingFace Sand3D 11 万+ 参数化模型库并 3D 预览，选中任意模型后 AI 读取其源码推理改造成符合你设计场景的 3D 实体原型，导出 .GLB / 3D 打印 .STL 与四视图蓝图。', 'Search 113k+ live Sand3D models on HuggingFace, preview in 3D, and let AI adapt the real parametric model into your custom GLB / 3D-printable STL prototype.')
+            : t('支持 stable-diffusion.cpp（按需下载 Z-Image-Turbo Q4 或 FLUX.2 Klein 4B Q4，原生中文、无需 Python）与 SD 1.5 + LCM；选择场景与风格即可生成并多轮对话迭代，挑选最满意版本输出至右侧原型卡（5-1）。', 'Supports stable-diffusion.cpp (optional Z-Image-Turbo Q4 & FLUX.2 Klein 4B Q4, native bilingual) plus SD 1.5 + LCM. Generate, iterate via chat, and publish to Card 5-1.')
         }
       </p>
     `;
     box.querySelector('#btn-step5-tune-sd')?.addEventListener('click', () => void go(8));
+    box.querySelector('#btn-step5-dl-zimg')?.addEventListener('click', () => void go(8));
+    box.querySelector('#step5-image-backend')?.addEventListener('change', (ev) => {
+      const val = (ev.target as HTMLSelectElement).value as 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm';
+      saveImageBackend(val);
+      if (val === 'z-image-turbo' && !imageStatus.zImageReady) {
+        showToast(
+          t('已选择 Z-Image-Turbo Q4：请先在右上角「模型管理」按需下载该模型（约 6.25 GB）。', 'Selected Z-Image-Turbo Q4 — download weights (~6.25 GB) in Model Manager first.'),
+          'warn',
+          5000
+        );
+      } else if (val === 'flux2-klein-4b' && !imageStatus.flux2Ready) {
+        showToast(
+          t('已选择 FLUX.2 Klein 4B Q4：请先在右上角「模型管理」按需下载该模型（约 5.06 GB）。', 'Selected FLUX.2 Klein 4B Q4 — download weights (~5.06 GB) in Model Manager first.'),
+          'warn',
+          5000
+        );
+      }
+      render();
+    });
 
     // ① Scenario picker
     const secSc = document.createElement('div');
