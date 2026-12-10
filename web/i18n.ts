@@ -38,8 +38,8 @@ export function setLang(lang: Lang) {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
     document.title =
       lang === 'en'
-        ? 'AIDT 7-Step Design Thinking Workshop · Powered by WorkspaceX'
-        : 'AIDT 七步工作坊 · 中国传媒大学设计思维学院';
+        ? 'AIDT Design Thinking Workshop · Powered by WorkspaceX'
+        : 'AIDT 设计思维工作坊 · 中国传媒大学设计思维学院';
   }
 }
 

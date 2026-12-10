@@ -1,29 +1,38 @@
 import { getSpeechLocale, t } from './i18n';
 
 const speakers = [
-  ['Vivian', '明亮的年轻女声 · 中文', 'Bright young female · Chinese'],
-  ['Serena', '温柔的年轻女声 · 中文', 'Warm, gentle young female · Chinese'],
-  ['Uncle_Fu', '成熟醇厚的男声 · 中文', 'Mellow, mature male · Chinese'],
-  ['Dylan', '年轻男声 · 北京口音', 'Youthful male · Beijing Chinese'],
-  ['Eric', '活泼男声 · 成都口音', 'Lively male · Chengdu Chinese'],
-  ['Ryan', '富有节奏感的男声 · 英语', 'Rhythmic, dynamic male · English'],
-  ['Aiden', '阳光男声 · 美式英语', 'Sunny male · American English'],
-  ['Ono_Anna', '俏皮女声 · 日语', 'Playful female · Japanese'],
-  ['Sohee', '温暖女声 · 韩语', 'Warm female · Korean'],
+  ['Uncle_Fu', 'Uncle Fu · 成熟醇厚男声（中文）', 'Uncle Fu · Mellow Male (ZH)'],
+  ['Eric', 'Eric · 四川成都话男声', 'Eric · Sichuan Dialect Male'],
+  ['Dylan', 'Dylan · 北京话男声', 'Dylan · Beijing Dialect Male'],
+  ['Vivian', 'Vivian · 明亮年轻女声（中文）', 'Vivian · Bright Female (ZH)'],
+  ['Serena', 'Serena · 温柔女声（中文）', 'Serena · Warm Female (ZH)'],
+  ['Ryan', 'Ryan · 节奏感男声（英语）', 'Ryan · Rhythmic Male (EN)'],
+  ['Aiden', 'Aiden · 美式阳光男声（英语）', 'Aiden · American Male (EN)'],
+  ['Ono_Anna', 'Ono Anna · 俏皮女声（日语）', 'Ono Anna · Playful Female (JA)'],
+  ['Sohee', 'Sohee · 温暖女声（韩语）', 'Sohee · Warm Female (KO)'],
 ];
 
 export function narratorVoice() {
   const saved = localStorage.getItem('aidt_narrator');
-  return saved && speakers.some(([name]) => name.toLowerCase() === saved) ? saved : 'dylan';
+  return saved && speakers.some(([name]) => name.toLowerCase() === saved) ? saved : 'uncle_fu';
 }
 
 export function narratorPicker() {
   const selected = narratorVoice();
   const options = speakers.map(([name, zh, en]) => {
     const id = name.toLowerCase();
-    return `<option value="${id}" ${id === selected ? 'selected' : ''}>${name} · ${t(zh, en)}</option>`;
+    return `<option value="${id}" ${id === selected ? 'selected' : ''}>${t(zh, en)}</option>`;
   });
   return `<label>${t('播报音色', 'Narrator')} <select data-narrator>${options.join('')}</select></label>`;
+}
+
+export function narratorSelectHtml(): string {
+  const selected = narratorVoice();
+  const options = speakers.map(([name, zh, en]) => {
+    const id = name.toLowerCase();
+    return `<option value="${id}" ${id === selected ? 'selected' : ''}>🎙 ${t(zh, en)}</option>`;
+  });
+  return `<select data-narrator title="${t('切换语音播报员（支持普通话/四川话/北京话/英/日/韩）', 'Switch Narrator Voice')}" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;max-width:210px">${options.join('')}</select>`;
 }
 
 export interface VoiceStatus {

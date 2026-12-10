@@ -1296,7 +1296,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
           en: 'Local AI handles the friction so humans can focus on listening, judgment, and bold leaps.',
         },
         narration: {
-          zh: '今天，故事写到你眼前。AIDT 把本地大模型、实时转写与概念生图融入七步工作坊——当 AI 接管繁琐记录，人类便拥有了最奢侈的礼物：去倾听一声叹气，去构想一个更温柔的未来。',
+          zh: '今天，故事写到你眼前。AIDT 把本地大模型、实时转写与概念生图融入设计思维工作坊——当 AI 接管繁琐记录，人类便拥有了最奢侈的礼物：去倾听一声叹气，去构想一个更温柔的未来。',
           en: 'Today, the next chapter opens with you. AIDT weaves local AI, live transcription, and instant visual renders into a seven-step studio—freeing humans from clerical noise to listen deeper, judge wisely, and imagine a kinder future.',
         },
         bg: 'linear-gradient(135deg, #312e81 0%, #6d28d9 100%)',

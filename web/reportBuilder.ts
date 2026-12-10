@@ -552,7 +552,7 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
               <img class="wsx" src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
               <span style="font-size:8.5pt;color:#64615b">Powered by WorkspaceX</span>
             </div>
-            <span class="rep-brand-tag">${t('AIDT 七步工作坊 · 项目总结报告', 'AIDT 7-Step Workshop · Project Summary')}</span>
+            <span class="rep-brand-tag">${t('AIDT 设计思维工作坊 · 项目总结报告', 'AIDT Design Thinking Workshop · Project Summary')}</span>
           </div>
 
           <h1 class="rep-cover-title">${esc(ws.title)}</h1>
@@ -870,7 +870,7 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
       }
 
       <footer class="rep-footer">
-        <span>${t('中国传媒大学 · 设计思维学院 · AIDT 七步工作坊', 'CUC School of Design Thinking · AIDT 7-Step Workshop')} · ${esc(teamLabel)}</span>
+        <span>${t('中国传媒大学 · 设计思维学院 · AIDT 设计思维工作坊', 'CUC School of Design Thinking · AIDT Design Thinking Workshop')} · ${esc(teamLabel)}</span>
         <span>Powered by WorkspaceX · ${dateStr}</span>
       </footer>
     </div>

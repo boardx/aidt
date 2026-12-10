@@ -4,7 +4,7 @@ import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, Wo
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage } from './academy';
-import { narratorVoice, FacilitatorVoiceController, type VoiceStatus } from './voice';
+import { narratorVoice, narratorSelectHtml, FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
   compressImageFileToDataUrl,
@@ -88,7 +88,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.31';
+let appVersion = '2.2.32';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1053,7 +1053,16 @@ function formatVoiceState(): string {
 function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
-  void voiceController.playAudioUrl(`/assets/audio/q5-${narratorVoice()}-${stepNum}.wav`, facilitatorSpeechSpeed);
+  const v = narratorVoice();
+  if (v === 'dylan' || v === 'vivian') {
+    void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.wav`, facilitatorSpeechSpeed);
+  } else {
+    const intro =
+      stepNum === 7
+        ? t('欢迎来到最后一步，成果复盘与项目报告！请小组回顾白板上的全部成果，生成并导出完整的项目总结报告。', 'Welcome to the final step: Project Summary Report!')
+        : STEP_META[stepNum - 1]?.spokenIntro || '';
+    if (intro) void voiceController.speakText(intro);
+  }
 }
 
 async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
@@ -1645,7 +1654,7 @@ function renderTopbar() {
         <span class="brand-divider"></span>
         <div class="brand-subtitle">
           <div style="display:flex;align-items:center;gap:6px">
-            <strong>${t('AIDT 七步工作坊', 'AIDT 7-Step Workshop')}</strong>
+            <strong>${t('AIDT 设计思维工作坊', 'AIDT Design Thinking Workshop')}</strong>
             <span class="app-version-badge" id="btn-check-update" title="${t('点击检查新版本', 'Click to check for updates')}" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(184,58,58,0.28);letter-spacing:0.02em;line-height:1.4">v${escapeHtml(appVersion)}</span>
           </div>
           <small>${escapeHtml(subtitleText)}</small>
@@ -2411,7 +2420,7 @@ function renderLobby() {
       <div class="lobby-hero-main">
         <span class="hero-tag">${t('中国传媒大学 · 设计思维学院 · Powered by WorkspaceX', 'CUC School of Design Thinking · Powered by WorkspaceX')}</span>
         <h1>${t('小组与项目工作台', 'Teams & Workshop Lobby')}</h1>
-        <p>${t('每个小组拥有独立的七步设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。', 'Each team gets a dedicated 7-step Design Thinking workspace with conversation logs, printable artifact cards, and a 6-chapter project report.')}</p>
+        <p>${t('每个小组拥有独立的设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。', 'Each team gets a dedicated Design Thinking workspace with conversation logs, printable artifact cards, and a 6-chapter project report.')}</p>
       </div>
       <div class="lobby-stats-strip">
         <div class="lobby-stat"><strong class="tabular-nums">${workshops.length}</strong><span>${t('全部小组', 'Total Teams')}</span></div>
@@ -2431,7 +2440,7 @@ function renderLobby() {
     <section class="lobby-create-card">
       <div class="lobby-section-head">
         <h2>${t('创建新小组 / 项目', 'Create New Team / Project')}</h2>
-        <small>${t('创建后将自动为该小组初始化全新的七步工作坊进度', 'Automatically initializes a fresh 7-step workshop for this team')}</small>
+        <small>${t('创建后将自动为该小组初始化全新的设计思维工作坊进度', 'Automatically initializes a fresh Design Thinking workshop for this team')}</small>
       </div>
       <form id="lobby-create-form">
         <div class="lobby-form-grid">
@@ -2739,7 +2748,7 @@ function renderOverview() {
     <div class="hero overview-hero-card">
       <div style="flex:1;min-width:280px">
         <span class="hero-tag">${t('中国传媒大学 · 设计思维学院 · AIDT 本地工作坊', 'CUC School of Design Thinking · AIDT Local Workshop')}</span>
-        <h1>${t('设计思维七步工作坊', '7-Step Design Thinking Workshop')}</h1>
+        <h1>${t('设计思维工作坊', 'Design Thinking Workshop')}</h1>
         <div class="overview-team-bar">
           <strong>${t('当前小组：', 'Current Team: ')}${escapeHtml(teamLabel)}</strong>
           ${showProjectSub ? `<span class="overview-team-sep">·</span><span>${t('项目主题：', 'Topic: ')}${escapeHtml(workshop.title)}</span>` : ''}
@@ -3020,7 +3029,7 @@ function renderStage() {
               </div>
             </div>
             <div class="facilitator-controls">
-              <button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
+              ${narratorSelectHtml()}
               <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
                 ${
                   voiceLive
@@ -4030,7 +4039,100 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         <p>${t('请先通过下方对话（或点击顶部「⏱ 5 分钟小组讨论 · 制定访谈问题」）与小组成员讨论并明确<strong>访谈对象</strong>和<strong>想了解什么</strong>，也可发送「学生拟题：……」补充你们最想问的问题。确认访谈提纲（2-1）后，再开始执行录音访谈。', 'Discuss and share your <strong>Interviewee</strong> and <strong>Interview Goal</strong> below (or start the 5-min team brainstorm above). Once you confirm the Interview Guide (2-1), you can start recording your interview.')}</p>
       `;
       container.append(tip);
-    } else if (activeSubStage === 'interview') {
+    }
+    const renderMultiInterviewBar = () => {
+      const list = st.interviews && st.interviews.length > 0
+        ? st.interviews
+        : [
+            {
+              id: st.activeInterviewId || 'int-1',
+              index: 1,
+              interviewee: st.fields['访谈对象'] || t('受访者 1', 'Participant 1'),
+              transcript: st.interviewTranscript || '',
+              quoteOptions: st.interviewQuotes || [],
+              selectedQuote: st.fields['一句原话'] || '',
+              context: st.fields['当时情境'] || '',
+              behavior: st.fields['观察到的行为'] || '',
+              photoDataUrl: st.discoveryPhoto || '',
+            },
+          ];
+      const activeId = st.activeInterviewId || list[0]?.id || 'int-1';
+      const activeRec = list.find((r) => r.id === activeId) || list[0];
+
+      const bar = document.createElement('div');
+      bar.style.cssText = 'margin:0 0 12px;padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px';
+      const topRow = document.createElement('div');
+      topRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+      const lbl = document.createElement('strong');
+      lbl.style.cssText = 'font-size:12px;color:var(--muted);margin-right:4px';
+      lbl.textContent = t(`多场访谈管理（共 ${list.length} 场 · 每场对应 1 张人物发现卡）：`, `Interviews (${list.length} · 1 Discovery Card each):`);
+      topRow.append(lbl);
+
+      list.forEach((rec, i) => {
+        const isAct = rec.id === activeId;
+        const done = Boolean(rec.selectedQuote && rec.context);
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = isAct ? 'primary' : 'ghost';
+        pill.style.cssText = 'font-size:12px;padding:4px 10px;border-radius:999px';
+        pill.disabled = busy;
+        pill.textContent = `👤 ${rec.interviewee || t(`受访者 ${i + 1}`, `Participant ${i + 1}`)}${done ? ' ✓' : ''}`;
+        pill.onclick = () => {
+          if (isAct) return;
+          void runStepAction(1, { action: 'select_interview', interviewId: rec.id }, [2]);
+        };
+        topRow.append(pill);
+      });
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'accent';
+      addBtn.style.cssText = 'font-size:12px;padding:4px 10px;border-radius:999px';
+      addBtn.disabled = busy;
+      addBtn.textContent = t('+ 新增一场访谈', '+ Add Interview');
+      addBtn.onclick = async () => {
+        step2SubStage = 'interview';
+        interviewTranscriptDraft = '';
+        await runStepAction(1, { action: 'add_interview' }, [2]);
+      };
+      topRow.append(addBtn);
+      bar.append(topRow);
+
+      const metaRow = document.createElement('div');
+      metaRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.value = activeRec?.interviewee || '';
+      nameInput.placeholder = t('当前受访者称呼（如：王阿姨 · 68岁独居老人）', 'Current interviewee name/role…');
+      nameInput.style.cssText = 'flex:1;min-width:180px;padding:5px 9px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;background:#fff';
+      const saveNameBtn = document.createElement('button');
+      saveNameBtn.type = 'button';
+      saveNameBtn.className = 'ghost';
+      saveNameBtn.style.cssText = 'font-size:12px;padding:4px 9px';
+      saveNameBtn.textContent = t('保存称呼', 'Save Name');
+      saveNameBtn.onclick = () => {
+        const v = nameInput.value.trim();
+        if (v) void runStepAction(1, { action: 'update_interview_meta', interviewId: activeId, interviewee: v }, [2]);
+      };
+      metaRow.append(nameInput, saveNameBtn);
+      if (list.length > 1) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'ghost';
+        delBtn.style.cssText = 'font-size:11.5px;padding:4px 8px;color:#b91c1c';
+        delBtn.textContent = t('删除本场', 'Delete');
+        delBtn.onclick = () => void runStepAction(1, { action: 'delete_interview', interviewId: activeId }, [2]);
+        metaRow.append(delBtn);
+      }
+      bar.append(metaRow);
+      return bar;
+    };
+
+    if (st.ready && (activeSubStage === 'interview' || activeSubStage === 'card')) {
+      container.append(renderMultiInterviewBar());
+    }
+
+    if (activeSubStage === 'interview') {
       const box = document.createElement('div');
       box.className = 'card-box';
       box.innerHTML = `<strong>${t('阶段 2/3 · 执行录音访谈（实时转录 · 实时保存）', 'Stage 2/3 · Record Interview (Live Transcript · Auto-Saved)')}</strong><p>${t('请带着右侧已确认的访谈提纲（2-1）采访真实用户，点击下方按钮全程持续录音并实时逐字转录；访谈结束后提交记录，AI 将自动提炼受访者关键原话并进入阶段 3 制作人物发现卡。', 'Interview real users using your confirmed guide (2-1). Click below to record and transcribe in real time; submit when done to extract key user quotes for Stage 3.')}</p>`;
@@ -4427,6 +4529,122 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       box.append(sec4);
       container.append(box);
     }
+  }
+
+  // Step 03: Multi-Persona Synthesis (3+ personas) + Per-Persona Voice Discussion & Single-Persona Iteration + HMW
+  if (idx === 2) {
+    const candidates = st.personaCandidates || [];
+    const activePid = st.activePersonaId || candidates[0]?.id || '';
+    const activePersona = candidates.find((p) => p.id === activePid) || null;
+    const step2InterviewCount = (workshop?.steps?.[1]?.interviews || []).length;
+
+    const multiBox = document.createElement('div');
+    multiBox.className = 'card-box';
+    multiBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <strong>${t(`① 基于访谈综合多个候选用户画像（当前 ${candidates.length} 个）`, `① Synthesize Candidate User Personas (${candidates.length})`)}</strong>
+        <span style="font-size:12px;color:var(--muted)">${step2InterviewCount > 0 ? t(`已关联第 02 步 ${step2InterviewCount} 场访谈`, `Linked to ${step2InterviewCount} interview(s)`) : t('结合前序调研证据自动综合', 'Synthesized from research evidence')}</span>
+      </div>
+      <p style="margin-bottom:10px">${t('先基于前序访谈综合出 3 个或更多差异化候选用户画像，点击选中单个画像后，可通过语音录音讨论并定向迭代该画像，右侧 A1 画像卡（3-1）实时同步更新。', 'Synthesize 3 or more distinct user personas from your interviews, select one, discuss via voice recording, and iterate that single persona directly.')}</p>
+    `;
+
+    const genRow = document.createElement('div');
+    genRow.className = 'actions';
+    genRow.style.margin = '0 0 10px';
+    if (candidates.length === 0) {
+      for (const cnt of [3, 4, 5]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = cnt === 3 ? 'accent' : 'ghost';
+        b.disabled = busy;
+        b.textContent = cnt === 3 ? t('✨ 综合生成 3 个候选用户画像', '✨ Generate 3 Personas') : t(`生成 ${cnt} 个画像`, `Generate ${cnt}`);
+        b.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: cnt, append: false }, [3]);
+        genRow.append(b);
+      }
+    } else {
+      const addOneBtn = document.createElement('button');
+      addOneBtn.type = 'button';
+      addOneBtn.className = 'ghost';
+      addOneBtn.disabled = busy;
+      addOneBtn.textContent = t('+ 追加 1 个细分用户画像', '+ Add 1 More Persona');
+      addOneBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 1, append: true }, [3]);
+
+      const regenBtn = document.createElement('button');
+      regenBtn.type = 'button';
+      regenBtn.className = 'ghost';
+      regenBtn.disabled = busy;
+      regenBtn.textContent = t('🔄 重新综合 3 个画像', '🔄 Regenerate 3 Personas');
+      regenBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 3, append: false }, [3]);
+
+      genRow.append(addOneBtn, regenBtn);
+    }
+    multiBox.append(genRow);
+
+    if (candidates.length > 0) {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-bottom:12px';
+      candidates.forEach((p, i) => {
+        const isSel = p.id === activePid;
+        const card = document.createElement('div');
+        card.style.cssText = `border:1.5px solid ${isSel ? 'var(--accent)' : 'var(--border)'};background:${isSel ? '#fff8f8' : '#fff'};border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:5px`;
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <strong style="font-size:13px;color:var(--ink)">${escapeHtml(p.name || t(`用户画像 ${i + 1}`, `Persona ${i + 1}`))}</strong>
+            <span style="font-size:10.5px;padding:2px 6px;border-radius:999px;background:${isSel ? 'var(--accent)' : '#f3f1ec'};color:${isSel ? '#fff' : 'var(--muted)'}">V${p.version || 1}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted)">👤 ${escapeHtml(p.role || '—')}</div>
+          <p style="margin:2px 0;font-size:12px;line-height:1.45;color:var(--ink)">${escapeHtml(p.summary || '')}</p>
+          <div style="font-size:11.5px;line-height:1.45;color:#333">
+            <div><b>${t('核心需求：', 'Need: ')}</b>${escapeHtml(p.coreNeed || '—')}</div>
+            <div><b>${t('核心阻碍：', 'Barrier: ')}</b>${escapeHtml(p.barrier || '—')}</div>
+          </div>
+        `;
+        const selBtn = document.createElement('button');
+        selBtn.type = 'button';
+        selBtn.className = isSel ? 'primary' : 'ghost';
+        selBtn.style.cssText = 'margin-top:6px;width:100%;font-size:12px;padding:6px 8px';
+        selBtn.disabled = busy;
+        selBtn.textContent = isSel ? t('✓ 当前已选定（已同步至右侧 3-1）', '✓ Selected (Synced to Card 3-1)') : t('选用此用户画像 →', 'Select This Persona →');
+        selBtn.onclick = () => void runStepAction(2, { action: 'select_persona_candidate', personaId: p.id }, [3]);
+        card.append(selBtn);
+        grid.append(card);
+      });
+      multiBox.append(grid);
+
+      if (activePersona) {
+        const discussBox = document.createElement('div');
+        discussBox.style.cssText = 'padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px;margin-top:4px';
+        discussBox.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <strong style="font-size:12.5px">🎙 ${t(`② 针对「${activePersona.name}」进行语音讨论与单画像迭代`, `② Voice Discussion & Iteration for "${activePersona.name}"`)}</strong>
+            <button type="button" class="accent" id="btn-persona-voice-discuss" style="font-size:12px;padding:4px 10px" ${busy ? 'disabled' : ''}>🎙 ${t('开启 3 分钟专属讨论录音', 'Start 3m Voice Discussion')}</button>
+          </div>
+        `;
+        discussBox.querySelector('#btn-persona-voice-discuss')?.addEventListener('click', () => {
+          launchStepActivityTimer(2, 180, false, {
+            title: t(`单画像讨论 · ${activePersona.name}`, `Persona Discussion · ${activePersona.name}`),
+            guideTip: t(`目标：针对「${activePersona.name}」讨论痛点是否真实、场景是否具体、需要补充哪些细节。结束后自动总结并可用于下方单画像迭代。`, `Discuss "${activePersona.name}" — refine pain points, context, and details.`),
+            startVoicePrompt: t(
+              `现在开始针对用户画像「${activePersona.name}」的 3 分钟小组讨论！请大家围绕这位典型用户的核心痛点、使用场景和真实需求展开讨论，看看哪些地方需要补充或修正。3 分钟倒计时和录音已自动开启！`,
+              `Starting a 3-minute discussion for persona "${activePersona.name}". Timer and recording have started.`
+            ),
+            endVoicePrompt: t(`针对「${activePersona.name}」的讨论结束！请点击下方按钮按讨论意见迭代更新这位用户画像。`, `Discussion complete! Click below to iterate this persona.`),
+          });
+        });
+        discussBox.append(
+          createOptionIterationPanel({
+            draftKey: `step2-persona-${workshop?.id || ''}-${activePersona.id}`,
+            title: t(`💡 语音或文字输入对「${activePersona.name}」的修改意见`, `💡 Speak or Type Iteration Feedback for "${activePersona.name}"`),
+            placeholder: t('点击「语音输入想法」直接说出小组讨论结论，或手动输入希望修改的年龄、场景、核心痛点与需求…', 'Speak or type discussion notes to refine this single persona…'),
+            buttonLabel: t(`✨ 仅迭代更新「${activePersona.name}」`, `✨ Iterate "${activePersona.name}" Only`),
+            disabled: busy,
+            onSubmit: (feedback) => runStepAction(2, { action: 'iterate_single_persona', personaId: activePersona.id, feedback }, [3]),
+          })
+        );
+        multiBox.append(discussBox);
+      }
+    }
+    container.append(multiBox);
   }
 
   // Step 03: Persona focus & HMW rewrites
@@ -6552,12 +6770,11 @@ function renderReportPage() {
               </div>
             </div>
             <div class="facilitator-controls">
+              ${narratorSelectHtml()}
               ${
                 facilitatorCompact
-                  ? `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
-              <button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
-                  : `<button data-narrator type="button">${t('播报', 'Voice')} · ${narratorVoice() === 'vivian' ? t('女声 Vivian', 'Vivian') : t('男声 Dylan', 'Dylan')}</button>
-              <button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
+                  ? `<button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
+                  : `<button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
               <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
               }
@@ -7580,9 +7797,10 @@ async function init() {
 
 init();
 
-document.addEventListener('click', event => {
-  if (!(event.target instanceof Element) || !event.target.closest('[data-narrator]')) return;
-  localStorage.setItem('aidt_narrator', narratorVoice() === 'dylan' ? 'vivian' : 'dylan');
+document.addEventListener('change', event => {
+  const sel = event.target instanceof HTMLSelectElement ? event.target.closest('select[data-narrator]') as HTMLSelectElement | null : null;
+  if (!sel) return;
+  localStorage.setItem('aidt_narrator', sel.value);
   voiceController.stopSpeaking();
   render();
 });

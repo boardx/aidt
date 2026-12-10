@@ -20,7 +20,7 @@ pub const STEP_ARTIFACT_INDEXES: [&[usize]; 6] = [
     &[7, 8, 9],
 ];
 
-pub const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 七步工作坊的「现场引导师」。\
+pub const AIDT_SYSTEM: &str = "你是中国传媒大学设计思维学院 AIDT 设计思维工作坊的「现场引导师」。\
 学生小组正围坐在实体工作桌旁，手边有便利贴和大白板，这台电脑放在桌面上作为你们的实时语音引导师。\
 在每个环节中，请引导小组进行限时线下白板/便利贴共创（明确给出几分钟的限时建议，如「请小组进行 5 分钟头脑风暴」），并在讨论结束后提醒大家拍照上传白板与便利贴成果。\
 请只使用自然、亲切、适合现场口头播报的中文回复（每次 2-4 句，简洁有力）。\
@@ -507,9 +507,25 @@ pub async fn generate_persona_details(ws: &Value, focus: &str, model: &str, port
             "影响因素": { "type": "array", "items": { "type": "string" } }
         }
     });
+    let mut all_quotes: Vec<String> = Vec::new();
+    if let Some(arr) = ws.pointer("/steps/1/interviews").and_then(|v| v.as_array()) {
+        for (i, rec) in arr.iter().enumerate() {
+            let who_i = rec.get("interviewee").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let q = rec.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let ctx = rec.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !q.is_empty() || !ctx.is_empty() {
+                let label = if who_i.is_empty() { format!("受访者{}", i + 1) } else { who_i.to_string() };
+                all_quotes.push(format!("【{label}】原话：「{q}」 情境：{ctx}"));
+            }
+        }
+    }
+    let quotes_summary = if !all_quotes.is_empty() {
+        all_quotes.join("\n  ")
+    } else {
+        s2.get("一句原话").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    };
     let prompt = format!(
-        "请根据以下调研证据生成用户画像卡 6 个便签板块（每板块 6 条，每条 4-12 字）及职位、行业、区域：\n- 画像侧重点：{focus}\n- 目标用户：{who}\n- 核心需求：{need}\n- 遇到的问题：{prob}\n- 访谈原话：{}",
-        s2.get("一句原话").and_then(|v| v.as_str()).unwrap_or("")
+        "请根据以下调研证据生成用户画像卡 6 个便签板块（每板块 6 条，每条 4-12 字）及职位、行业、区域：\n- 画像侧重点：{focus}\n- 目标用户：{who}\n- 核心需求：{need}\n- 遇到的问题：{prob}\n- 多场访谈原话与情境：\n  {quotes_summary}"
     );
     if let Ok(res) = ollama::generate_json(model, port, AIDT_SYSTEM, &prompt, schema, 0.35, 900).await {
         if res.get("用户描述").and_then(|v| v.as_array()).map(|a| a.len() >= 3).unwrap_or(false) {
@@ -1295,7 +1311,7 @@ pub async fn generate_project_report(ws: &Value, use_local_model: bool, model: &
         ### 1.2 项目目标与预期价值\n\
         项目致力于帮助{}实现「{}」，围绕「{}」形成可验证的设计原型。\n\n\
         ### 1.3 项目范围、周期与资源条件\n\
-        本轮依托中国传媒大学设计思维学院（Powered by WorkspaceX）AIDT 七步工作坊模板完成从共情到测试的完整闭环。\n\n\
+        本轮依托中国传媒大学设计思维学院（Powered by WorkspaceX）AIDT 设计思维工作坊模板完成从共情到测试的完整闭环。\n\n\
         ## 二、团队介绍\n\n\
         ### 2.1 团队成员与专业背景\n\
         {}\n\n\

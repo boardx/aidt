@@ -83,6 +83,33 @@ export interface PrototypeVersion {
   createdAt?: string;
 }
 
+export interface InterviewRecord {
+  id: string;
+  index: number;
+  interviewee: string;
+  transcript: string;
+  quoteOptions: string[];
+  selectedQuote: string;
+  context: string;
+  behavior?: string;
+  photoDataUrl?: string;
+  createdAt?: string;
+}
+
+export interface PersonaCandidate {
+  id: string;
+  name: string;
+  role: string;
+  summary: string;
+  coreNeed: string;
+  scene: string;
+  barrier: string;
+  outcome: string;
+  details?: Record<string, string | string[]>;
+  discussionNotes?: string;
+  version?: number;
+}
+
 export interface Crazy8Sheet {
   id: string;
   name: string;
@@ -118,10 +145,14 @@ export interface StepState {
   guideDraft: { 主要问题: string; 扩展问题: string } | null;
   guideVersion: number;
   discoveryPhoto: string | null;
+  interviews?: InterviewRecord[];
+  activeInterviewId?: string;
   interviewTranscript?: string;
   interviewQuotes?: string[];
   personaChosen: string | null;
   personaDetails: Record<string, string | string[]> | null;
+  personaCandidates?: PersonaCandidate[];
+  activePersonaId?: string;
   hmwOriginal: string | null;
   hmwRewrites: string[];
   hmwChoice: string | null;

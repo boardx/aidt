@@ -1184,7 +1184,7 @@ export function renderAcademyPage(
               </div>
             </div>
             <div class="dt-diagram-card" style="margin-top:14px">
-              <h4>${t('2. Stanford d.school 五步模型 → AIDT 七步工作坊完整映射', '2. Stanford d.school 5 Stages → AIDT 7-Step Workshop Mapping')}</h4>
+              <h4>${t('2. Stanford d.school 五步模型 → AIDT 设计思维工作坊完整映射', '2. Stanford d.school 5 Stages → AIDT Design Thinking Workshop Mapping')}</h4>
               <div class="dt-svg-box">${FRAMEWORK_MAP_SVG(en)}</div>
             </div>
           </section>`

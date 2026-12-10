@@ -407,20 +407,73 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     doc.querySelector('.rule')?.after(p);
   }
 
-  // Card 2-2: Discovery photo or sample
+  // Card 2-2: Discovery photo or sample — supports MULTIPLE interviews (1 full Discovery Card per interviewee!)
   if (cardIndex === 2) {
-    const slot = doc.querySelector('.photo [role=textbox]');
-    if (slot) {
+    const interviews = (st.interviews || []).filter(
+      (r) => r && (r.selectedQuote || r.context || r.photoDataUrl || r.transcript || r.interviewee)
+    );
+    const activeInterview =
+      interviews.find((r) => r.id === st.activeInterviewId) || interviews[0] || null;
+    const renderOnePhotoSlot = (slotEl: Element, photoSrc: string | null | undefined, whoLabel: string) => {
       const img = doc.createElement('img');
-      img.src = st.discoveryPhoto || '/assets/samples/discovery.jpg';
-      img.alt = st.discoveryPhoto
+      img.src = photoSrc || '/assets/samples/discovery.jpg';
+      img.alt = photoSrc
         ? t('访谈现场照片', 'Interview Field Photo')
         : t('访谈情境示意图', 'Interview Context Illustration');
       img.style.cssText = 'display:block;width:100%;height:auto;max-height:240px;object-fit:contain;border-radius:6px;margin-bottom:6px';
       const cap = doc.createElement('small');
       cap.style.cssText = 'display:block;color:#555;font-size:12px';
-      cap.textContent = `${t('受访者角色', 'Interviewee')} · ${st.fields['访谈对象'] || t('受访用户', 'Participant')}${st.discoveryPhoto ? t('（现场照片）', ' (Field Photo)') : t('（情境示意）', ' (Illustration)')}`;
-      slot.replaceChildren(img, cap);
+      cap.textContent = `${t('受访者', 'Interviewee')} · ${whoLabel || t('受访用户', 'Participant')}${photoSrc ? t('（现场照片）', ' (Field Photo)') : t('（情境示意）', ' (Illustration)')}`;
+      slotEl.replaceChildren(img, cap);
+    };
+
+    const slot = doc.querySelector('.photo [role=textbox]');
+    if (slot) {
+      const firstRec = interviews[0];
+      const who0 = firstRec?.interviewee || activeInterview?.interviewee || st.fields['访谈对象'] || t('受访用户', 'Participant');
+      const photo0 = firstRec ? firstRec.photoDataUrl : st.discoveryPhoto;
+      renderOnePhotoSlot(slot, photo0, who0);
+      if (firstRec) {
+        const qEl = getFieldEl('学生选出的一句原话');
+        if (qEl && firstRec.selectedQuote) qEl.textContent = firstRec.selectedQuote;
+        const sEl = getFieldEl('当时发生了什么');
+        if (sEl && firstRec.context) sEl.textContent = firstRec.context;
+        const bEl = getFieldEl('观察到的行为');
+        if (bEl && firstRec.behavior) bEl.textContent = firstRec.behavior;
+        const h1 = doc.querySelector('header h1');
+        if (h1 && interviews.length > 1) {
+          h1.textContent = `${t('人物发现卡', 'Participant Discovery Card')} #1 · ${who0}`;
+        }
+      }
+    }
+
+    // If there are 2+ interviews, append an independent full Discovery Card for EVERY additional interviewee!
+    if (interviews.length > 1) {
+      const baseArticle = doc.querySelector('article');
+      if (baseArticle) {
+        interviews.slice(1).forEach((rec, extraIdx) => {
+          const cardNum = extraIdx + 2;
+          const clone = baseArticle.cloneNode(true) as HTMLElement;
+          clone.id = `card3-${cardNum}`;
+          clone.style.marginTop = '18px';
+          clone.style.pageBreakBefore = 'always';
+          clone.style.breakBefore = 'page';
+          const who = rec.interviewee || `${t('受访者', 'Participant')} ${cardNum}`;
+          const h1 = clone.querySelector('header h1');
+          if (h1) h1.textContent = `${t('人物发现卡', 'Participant Discovery Card')} #${cardNum} · ${who}`;
+          const pSlot = clone.querySelector('.photo [role=textbox]');
+          if (pSlot) renderOnePhotoSlot(pSlot, rec.photoDataUrl, who);
+          const qEl = clone.querySelector('[data-field="学生选出的一句原话"]');
+          if (qEl) qEl.textContent = rec.selectedQuote || t('（待选定该受访者原话）', '(Quote pending)');
+          const sEl = clone.querySelector('[data-field="当时发生了什么"]');
+          if (sEl) sEl.textContent = rec.context || t('（待补充当时情境）', '(Context pending)');
+          const bEl = clone.querySelector('[data-field="观察到的行为"]');
+          if (bEl) bEl.textContent = rec.behavior || t('结合现场访谈补充受访者的关键行为与情绪细节。', 'Add key observed behaviors and emotional cues.');
+          const foot = clone.querySelector('footer span:last-child');
+          if (foot) foot.textContent = `2-2 · #${cardNum}`;
+          baseArticle.parentElement?.append(clone);
+        });
+      }
     }
   }
 

@@ -2206,6 +2206,126 @@ async fn api_step4_get_3d_asset(
     (StatusCode::OK, headers, bytes).into_response()
 }
 
+fn sync_active_interview_from_step2(ws: &mut Value, override_interviewee: Option<&str>) {
+    if ws["steps"][1].get("interviews").and_then(|v| v.as_array()).is_none() {
+        ws["steps"][1]["interviews"] = json!([]);
+    }
+    let mut active_id = ws["steps"][1]
+        .get("activeInterviewId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let default_who = ws
+        .pointer("/steps/1/fields/访谈对象")
+        .and_then(|v| v.as_str())
+        .unwrap_or("受访者 1")
+        .trim()
+        .to_string();
+    let transcript = ws["steps"][1]
+        .get("interviewTranscript")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let quotes = ws["steps"][1]
+        .get("interviewQuotes")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let selected_quote = ws
+        .pointer("/steps/1/fields/一句原话")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let context = ws
+        .pointer("/steps/1/fields/当时情境")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let behavior = ws
+        .pointer("/steps/1/fields/观察到的行为")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let photo = ws["steps"][1]
+        .get("discoveryPhoto")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
+        if active_id.is_empty() || !arr.iter().any(|r| r.get("id").and_then(|v| v.as_str()) == Some(active_id.as_str())) {
+            if let Some(first_id) = arr.first().and_then(|r| r.get("id")).and_then(|v| v.as_str()) {
+                active_id = first_id.to_string();
+            } else {
+                active_id = format!("int-{}", uuid::Uuid::new_v4());
+                let who = override_interviewee
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| if default_who.is_empty() { "受访者 1".to_string() } else { default_who.clone() });
+                arr.push(json!({
+                    "id": active_id,
+                    "index": 1,
+                    "interviewee": who,
+                    "transcript": transcript,
+                    "quoteOptions": quotes,
+                    "selectedQuote": selected_quote,
+                    "context": context,
+                    "behavior": behavior,
+                    "photoDataUrl": photo,
+                    "createdAt": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        for rec in arr.iter_mut() {
+            if rec.get("id").and_then(|v| v.as_str()) == Some(active_id.as_str()) {
+                if let Some(who) = override_interviewee {
+                    if !who.trim().is_empty() {
+                        rec["interviewee"] = json!(who.trim());
+                    }
+                }
+                rec["transcript"] = json!(transcript);
+                rec["quoteOptions"] = quotes.clone();
+                rec["selectedQuote"] = json!(selected_quote);
+                rec["context"] = json!(context);
+                rec["behavior"] = json!(behavior);
+                rec["photoDataUrl"] = json!(photo);
+                break;
+            }
+        }
+    }
+    ws["steps"][1]["activeInterviewId"] = json!(active_id);
+}
+
+fn load_interview_into_step2(ws: &mut Value, interview_id: &str) {
+    let found = ws["steps"][1]
+        .get("interviews")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.iter().find(|r| r.get("id").and_then(|v| v.as_str()) == Some(interview_id)))
+        .cloned();
+    if let Some(rec) = found {
+        ws["steps"][1]["activeInterviewId"] = json!(interview_id);
+        ws["steps"][1]["interviewTranscript"] = rec.get("transcript").cloned().unwrap_or_else(|| json!(""));
+        ws["steps"][1]["interviewQuotes"] = rec.get("quoteOptions").cloned().unwrap_or_else(|| json!([]));
+        ws["steps"][1]["fields"]["一句原话"] = rec.get("selectedQuote").cloned().unwrap_or_else(|| json!(""));
+        ws["steps"][1]["fields"]["当时情境"] = rec.get("context").cloned().unwrap_or_else(|| json!(""));
+        ws["steps"][1]["fields"]["观察到的行为"] = rec.get("behavior").cloned().unwrap_or_else(|| json!(""));
+        ws["steps"][1]["discoveryPhoto"] = rec.get("photoDataUrl").cloned().unwrap_or_else(|| json!(""));
+    }
+}
+
+fn has_any_complete_interview(ws: &Value) -> bool {
+    ws["steps"][1]
+        .get("interviews")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|r| {
+                let q = r.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let c = r.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
+                !q.is_empty() && !c.is_empty()
+            })
+        })
+        .unwrap_or(false)
+}
+
 async fn api_step_action(
     State(state): State<Arc<AppState>>,
     AxumPath((id, idx)): AxumPath<(String, usize)>,
@@ -2280,14 +2400,20 @@ async fn api_step_action(
                 return json_err(StatusCode::BAD_REQUEST, "访谈录音记录不能为空");
             }
             let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let interviewee = ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let interviewee = body
+                .get("interviewee")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("").to_string());
             let (quotes, ai) = workflow::extract_interview_quotes(&transcript, &topic, &interviewee, &model, port).await;
             let quote_count = quotes.len();
             ws["steps"][1]["interviewTranscript"] = json!(transcript);
             ws["steps"][1]["interviewQuotes"] = json!(quotes);
+            sync_active_interview_from_step2(&mut ws, Some(&interviewee));
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
-                    "value": "提交访谈录音记录",
+                    "value": format!("提交访谈录音记录（{}）", if interviewee.is_empty() { "当前受访者".to_string() } else { interviewee }),
                     "reply": format!("已从访谈记录中提炼出 {} 条代表性受访者原话。请在下方点选最打动你的一句引言，再补充当时情境描述。", quote_count),
                     "aiPowered": ai,
                     "timestamp": chrono::Utc::now().to_rfc3339()
@@ -2300,8 +2426,10 @@ async fn api_step_action(
                 return json_err(StatusCode::BAD_REQUEST, "请选择一句有效的受访者引言");
             }
             ws["steps"][1]["fields"]["一句原话"] = json!(quote);
+            sync_active_interview_from_step2(&mut ws, None);
             let has_scene = !ws.pointer("/steps/1/fields/当时情境").and_then(|v| v.as_str()).unwrap_or("").is_empty();
-            ws["steps"][1]["canConfirm"] = json!(has_scene);
+            let any_complete = has_any_complete_interview(&ws);
+            ws["steps"][1]["canConfirm"] = json!(has_scene || any_complete);
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": format!("选用受访者引言：「{quote}」"),
@@ -2314,19 +2442,21 @@ async fn api_step_action(
         ("submit_discovery_description", 1) => {
             let scene = body.get("scene").and_then(|v| v.as_str()).unwrap_or("").trim();
             let behavior = body.get("behavior").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let interviewee = body.get("interviewee").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
             if !scene.is_empty() {
                 ws["steps"][1]["fields"]["当时情境"] = json!(scene);
             }
             if !behavior.is_empty() {
                 ws["steps"][1]["fields"]["观察到的行为"] = json!(behavior);
             }
+            sync_active_interview_from_step2(&mut ws, interviewee);
             let has_q = !ws.pointer("/steps/1/fields/一句原话").and_then(|v| v.as_str()).unwrap_or("").is_empty();
             let has_s = !ws.pointer("/steps/1/fields/当时情境").and_then(|v| v.as_str()).unwrap_or("").is_empty();
-            ws["steps"][1]["canConfirm"] = json!(has_q && has_s);
+            ws["steps"][1]["canConfirm"] = json!((has_q && has_s) || has_any_complete_interview(&ws));
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": "更新当时情境与行为描述",
-                    "reply": "右侧人物发现卡（2-2）已实时更新！核对无误后可点击「确认本步成果」。",
+                    "reply": "右侧人物发现卡（2-2）已实时更新！你可以继续点击「+ 新增一场访谈」采访下一位受访者，或点击「确认本步成果」。",
                     "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -2335,6 +2465,376 @@ async fn api_step_action(
         ("upload_discovery_photo", 1) => {
             let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
             ws["steps"][1]["discoveryPhoto"] = json!(data_url);
+            sync_active_interview_from_step2(&mut ws, None);
+        }
+        ("add_interview", 1) => {
+            // Save current active interview first, then append a brand-new blank interview!
+            sync_active_interview_from_step2(&mut ws, None);
+            let next_num = ws["steps"][1]
+                .get("interviews")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len() + 1)
+                .unwrap_or(1);
+            let custom_name = body
+                .get("interviewee")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("受访者 {next_num}"));
+            let new_id = format!("int-{}", uuid::Uuid::new_v4());
+            let new_rec = json!({
+                "id": new_id,
+                "index": next_num,
+                "interviewee": custom_name,
+                "transcript": "",
+                "quoteOptions": [],
+                "selectedQuote": "",
+                "context": "",
+                "behavior": "",
+                "photoDataUrl": "",
+                "createdAt": chrono::Utc::now().to_rfc3339()
+            });
+            if ws["steps"][1].get("interviews").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][1]["interviews"] = json!([]);
+            }
+            if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
+                arr.push(new_rec);
+            }
+            load_interview_into_step2(&mut ws, &new_id);
+            ws["steps"][1]["liveTranscript"] = json!("");
+            if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("新增第 {next_num} 场访谈（{custom_name}）"),
+                    "reply": format!("已开启第 {next_num} 场访谈（{custom_name}），录音区与发现卡已重置为空白，原有访谈与发现卡已完整保留。"),
+                    "aiPowered": false,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("select_interview", 1) => {
+            let target_id = body.get("interviewId").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if target_id.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "缺少访谈 ID");
+            }
+            sync_active_interview_from_step2(&mut ws, None);
+            load_interview_into_step2(&mut ws, target_id);
+        }
+        ("update_interview_meta", 1) => {
+            sync_active_interview_from_step2(&mut ws, None);
+            let target_id = body
+                .get("interviewId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| ws["steps"][1].get("activeInterviewId").and_then(|v| v.as_str()).unwrap_or("").to_string());
+            let name = body.get("interviewee").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !name.is_empty() {
+                if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
+                    for rec in arr.iter_mut() {
+                        if rec.get("id").and_then(|v| v.as_str()) == Some(target_id.as_str()) {
+                            rec["interviewee"] = json!(name);
+                        }
+                    }
+                }
+            }
+        }
+        ("delete_interview", 1) => {
+            let target_id = body.get("interviewId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if let Some(arr) = ws["steps"][1].get_mut("interviews").and_then(|v| v.as_array_mut()) {
+                if arr.len() > 1 {
+                    arr.retain(|r| r.get("id").and_then(|v| v.as_str()) != Some(target_id.as_str()));
+                    for (idx_i, r) in arr.iter_mut().enumerate() {
+                        r["index"] = json!(idx_i + 1);
+                    }
+                }
+            }
+            let first_id = ws["steps"][1]
+                .pointer("/interviews/0/id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !first_id.is_empty() {
+                load_interview_into_step2(&mut ws, &first_id);
+            }
+        }
+        ("synthesize_personas", 2) => {
+            let count = body.get("count").and_then(|v| v.as_u64()).unwrap_or(3).clamp(1, 6) as usize;
+            let append = body.get("append").and_then(|v| v.as_bool()).unwrap_or(false);
+            let topic = ws.pointer("/steps/0/chosen").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let who_base = ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()).unwrap_or("核心用户").to_string();
+            let prob_base = ws.pointer("/steps/0/fields/遇到的问题").and_then(|v| v.as_str()).unwrap_or("日常痛点").to_string();
+
+            let mut interview_evidence: Vec<String> = Vec::new();
+            if let Some(arr) = ws.pointer("/steps/1/interviews").and_then(|v| v.as_array()) {
+                for (i, rec) in arr.iter().enumerate() {
+                    let who_i = rec.get("interviewee").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let q = rec.get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let ctx = rec.get("context").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let beh = rec.get("behavior").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if !q.is_empty() || !ctx.is_empty() || !who_i.is_empty() {
+                        interview_evidence.push(format!(
+                            "受访者{}（{}）：原话「{}」；情境：{}；行为：{}",
+                            i + 1,
+                            if who_i.is_empty() { "匿名" } else { who_i },
+                            q,
+                            ctx,
+                            beh
+                        ));
+                    }
+                }
+            }
+            if interview_evidence.is_empty() {
+                let q = ws.pointer("/steps/1/fields/一句原话").and_then(|v| v.as_str()).unwrap_or("");
+                let ctx = ws.pointer("/steps/1/fields/当时情境").and_then(|v| v.as_str()).unwrap_or("");
+                if !q.is_empty() || !ctx.is_empty() {
+                    interview_evidence.push(format!("受访者1：原话「{q}」；情境：{ctx}"));
+                }
+            }
+            let evidence_block = if interview_evidence.is_empty() {
+                format!("项目主题：{topic}；目标用户：{who_base}；问题：{prob_base}")
+            } else {
+                interview_evidence.join("\n")
+            };
+
+            let existing_names: Vec<String> = ws["steps"][2]
+                .get("personaCandidates")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.get("name").and_then(|s| s.as_str()).map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+
+            let req_count = if append { 1 } else { count };
+            let schema = json!({
+                "type": "object",
+                "required": ["personas"],
+                "properties": {
+                    "personas": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
+                            "properties": {
+                                "name": { "type": "string" },
+                                "role": { "type": "string" },
+                                "summary": { "type": "string" },
+                                "coreNeed": { "type": "string" },
+                                "scene": { "type": "string" },
+                                "barrier": { "type": "string" },
+                                "outcome": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            });
+            let avoid_str = if append && !existing_names.is_empty() {
+                format!("\n注意：请生成 1 个与已有画像（{}）完全不同角度的细分典型用户画像。", existing_names.join("、"))
+            } else {
+                String::new()
+            };
+            let prompt = format!(
+                "请基于以下设计思维访谈证据，综合提炼 {req_count} 个差异明显、真实可信的典型候选用户画像（中文，每个画像有不同痛点侧重点）：\n\
+                【项目主题】{topic}\n\
+                【访谈证据】\n{evidence_block}{avoid_str}\n\
+                请返回 JSON 对象 {{\"personas\": [...]}}，每项包含 name（如：李阿姨 · 独居陪伴型）、role（年龄与身份）、summary（40字以内一句话定位）、coreNeed、scene、barrier、outcome。"
+            );
+
+            let mut generated: Vec<Value> = Vec::new();
+            let mut ai_powered = false;
+            if !model.trim().is_empty() {
+                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.45, 1100).await {
+                    if let Some(arr) = res.get("personas").and_then(|v| v.as_array()) {
+                        for item in arr.iter().take(req_count) {
+                            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            if !name.is_empty() {
+                                generated.push(json!({
+                                    "id": format!("per-{}", uuid::Uuid::new_v4()),
+                                    "name": name,
+                                    "role": item.get("role").and_then(|v| v.as_str()).unwrap_or(&who_base).trim(),
+                                    "summary": item.get("summary").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                                    "coreNeed": item.get("coreNeed").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                                    "scene": item.get("scene").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                                    "barrier": item.get("barrier").and_then(|v| v.as_str()).unwrap_or(&prob_base).trim(),
+                                    "outcome": item.get("outcome").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                                    "version": 1,
+                                    "discussionNotes": ""
+                                }));
+                            }
+                        }
+                        if !generated.is_empty() {
+                            ai_powered = true;
+                        }
+                    }
+                }
+            }
+            if generated.is_empty() {
+                let archetypes = [
+                    ("高频刚需核心型", "每天都会遇到该痛点，最渴望省心直接的解决方式", "降低操作门槛并快速完成核心任务", "日常高频使用场景", "现有工具步骤繁琐且缺少即时反馈", "3步内轻松完成目标并获得安心感"),
+                    ("谨慎观望痛点型", "曾多次尝试现有方案但受挫，对信任感和容错率要求高", "获得清晰引导与可信赖的同伴/家人支持", "遇到突发困扰或不确定情境时", "信息不透明导致犹豫不敢下手", "每一步都有明确反馈与兜底保障"),
+                    ("深度协同拓展型", "不仅自己使用，还希望带动身边人共同参与或长期坚持", "建立持续激励机制与社区/团队协同体验", "多人互动或长期养成习惯场景", "缺乏持续动力与协同工具", "形成正向循环并乐于分享推荐"),
+                    ("边缘特殊情境型", "在时间紧、光线差或行动不便等极限条件下需要无障碍支持", "单手/语音极简操作与零学习成本体验", "外出、夜间或紧急突发场景", "传统交互在特殊场景下完全失效", "任何环境下都能 1 秒触发有效帮助"),
+                ];
+                let start_idx = if append { existing_names.len() } else { 0 };
+                for k in 0..req_count {
+                    let (tag, sum, need, sc, bar, out) = archetypes[(start_idx + k) % archetypes.len()];
+                    generated.push(json!({
+                        "id": format!("per-{}", uuid::Uuid::new_v4()),
+                        "name": format!("画像 {} · {}", start_idx + k + 1, tag),
+                        "role": who_base,
+                        "summary": format!("围绕「{}」的{}典型用户：{}", if topic.is_empty() { &who_base } else { &topic }, tag, sum),
+                        "coreNeed": need,
+                        "scene": sc,
+                        "barrier": if prob_base.is_empty() { bar } else { &prob_base },
+                        "outcome": out,
+                        "version": 1,
+                        "discussionNotes": ""
+                    }));
+                }
+            }
+
+            if append {
+                if ws["steps"][2].get("personaCandidates").and_then(|v| v.as_array()).is_none() {
+                    ws["steps"][2]["personaCandidates"] = json!([]);
+                }
+                if let Some(arr) = ws["steps"][2]["personaCandidates"].as_array_mut() {
+                    arr.extend(generated);
+                }
+            } else {
+                ws["steps"][2]["personaCandidates"] = json!(generated);
+            }
+            let total_now = ws["steps"][2].get("personaCandidates").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": if append { "追加 1 个细分候选用户画像".to_string() } else { format!("基于访谈综合生成 {total_now} 个候选用户画像") },
+                    "reply": format!("已综合前序访谈证据生成共 {total_now} 个候选用户画像！请在下方点击选择最核心的画像，并可用语音录音讨论对单个画像进行定向迭代。"),
+                    "aiPowered": ai_powered,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
+        }
+        ("select_persona_candidate", 2) => {
+            let pid = body.get("personaId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let found = ws["steps"][2]
+                .get("personaCandidates")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|x| x.as_str()) == Some(pid.as_str())))
+                .cloned();
+            if let Some(mut p) = found {
+                let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户").to_string();
+                let role = p.get("role").and_then(|v| v.as_str()).unwrap_or(&name).to_string();
+                let need = p.get("coreNeed").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let scene = p.get("scene").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let barrier = p.get("barrier").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let outcome = p.get("outcome").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                ws["steps"][2]["activePersonaId"] = json!(pid);
+                ws["steps"][2]["personaChosen"] = json!(name);
+                ws["steps"][2]["fields"]["画像名称"] = json!(name);
+                ws["steps"][2]["fields"]["目标用户"] = json!(role);
+                ws["steps"][2]["fields"]["核心需求"] = json!(need);
+                ws["steps"][2]["fields"]["具体场景"] = json!(scene);
+                ws["steps"][2]["fields"]["核心阻碍"] = json!(barrier);
+                ws["steps"][2]["fields"]["期望结果"] = json!(outcome);
+                let has_details = p.get("details").and_then(|v| v.as_object()).map(|o| !o.is_empty()).unwrap_or(false);
+                if has_details {
+                    ws["steps"][2]["personaDetails"] = p.get("details").cloned().unwrap_or(Value::Null);
+                } else {
+                    let (details, _) = workflow::generate_persona_details(&ws, &name, &model, port).await;
+                    ws["steps"][2]["personaDetails"] = details.clone();
+                    p["details"] = details;
+                    if let Some(arr) = ws["steps"][2]["personaCandidates"].as_array_mut() {
+                        for item in arr.iter_mut() {
+                            if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                                *item = p.clone();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ("iterate_single_persona", 2) => {
+            let pid = body.get("personaId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if pid.is_empty() || feedback.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "请先选择要迭代的用户画像并输入或录音讨论意见");
+            }
+            let found = ws["steps"][2]
+                .get("personaCandidates")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|x| x.as_str()) == Some(pid.as_str())))
+                .cloned();
+            let Some(mut p) = found else {
+                return json_err(StatusCode::NOT_FOUND, "未找到该候选用户画像");
+            };
+            let prev_ver = p.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+            let old_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("典型用户").to_string();
+            let schema = json!({
+                "type": "object",
+                "required": ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "role": { "type": "string" },
+                    "summary": { "type": "string" },
+                    "coreNeed": { "type": "string" },
+                    "scene": { "type": "string" },
+                    "barrier": { "type": "string" },
+                    "outcome": { "type": "string" }
+                }
+            });
+            let prompt = format!(
+                "请根据小组针对单个用户画像的语音讨论意见，定向迭代优化以下用户画像（保留合理部分，吸收新反馈，中文输出）：\n\
+                【原画像】{}\n\
+                【小组讨论与迭代意见】\n{}\n\
+                请输出更新后的 JSON（包含 name, role, summary, coreNeed, scene, barrier, outcome）。",
+                p, feedback
+            );
+            let mut ai_powered = false;
+            if !model.trim().is_empty() {
+                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.35, 700).await {
+                    for k in ["name", "role", "summary", "coreNeed", "scene", "barrier", "outcome"] {
+                        if let Some(val) = res.get(k).and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            p[k] = json!(val);
+                        }
+                    }
+                    ai_powered = true;
+                }
+            }
+            if !ai_powered {
+                let prev_sum = p.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+                p["summary"] = json!(format!("{prev_sum}（迭代补充：{}）", feedback.chars().take(60).collect::<String>()));
+            }
+            p["version"] = json!(prev_ver + 1);
+            p["discussionNotes"] = json!(feedback);
+
+            let new_name = p.get("name").and_then(|v| v.as_str()).unwrap_or(&old_name).to_string();
+            ws["steps"][2]["activePersonaId"] = json!(pid);
+            ws["steps"][2]["personaChosen"] = json!(new_name);
+            ws["steps"][2]["fields"]["画像名称"] = json!(new_name);
+            ws["steps"][2]["fields"]["目标用户"] = p.get("role").cloned().unwrap_or_else(|| json!(""));
+            ws["steps"][2]["fields"]["核心需求"] = p.get("coreNeed").cloned().unwrap_or_else(|| json!(""));
+            ws["steps"][2]["fields"]["具体场景"] = p.get("scene").cloned().unwrap_or_else(|| json!(""));
+            ws["steps"][2]["fields"]["核心阻碍"] = p.get("barrier").cloned().unwrap_or_else(|| json!(""));
+            ws["steps"][2]["fields"]["期望结果"] = p.get("outcome").cloned().unwrap_or_else(|| json!(""));
+
+            let focus_with_fb = format!("{new_name}（结合讨论：{feedback}）");
+            let (details, _) = workflow::generate_persona_details(&ws, &focus_with_fb, &model, port).await;
+            p["details"] = details.clone();
+            ws["steps"][2]["personaDetails"] = details;
+
+            if let Some(arr) = ws["steps"][2]["personaCandidates"].as_array_mut() {
+                for item in arr.iter_mut() {
+                    if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                        *item = p.clone();
+                        break;
+                    }
+                }
+            }
+            if let Some(notes) = ws.pointer_mut("/steps/2/notes").and_then(|v| v.as_array_mut()) {
+                notes.push(json!({
+                    "value": format!("🎙 讨论并迭代画像「{new_name}」（V{}）", prev_ver + 1),
+                    "reply": format!("已结合小组讨论意见将画像「{new_name}」迭代至 V{}，并同步刷新右侧 A1 用户画像卡（3-1）！", prev_ver + 1),
+                    "aiPowered": ai_powered,
+                    "timestamp": chrono::Utc::now().to_rfc3339()
+                }));
+            }
         }
         ("choose_persona_focus", 2) => {
             let focus = body.get("focus").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();

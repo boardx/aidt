@@ -91,7 +91,7 @@ export function workshopCardToFabricMarkdown(ws: Workshop, cardIndex: number): s
     return existing;
   }
 
-  const project = ws.title || 'AIDT 七步工作坊';
+  const project = ws.title || 'AIDT 设计思维工作坊';
   const group = (ws as unknown as { groupName?: string }).groupName || '工作坊小组';
 
   switch (cardIndex) {
