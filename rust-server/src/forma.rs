@@ -619,6 +619,233 @@ async fn run_forma(
     .map_err(|e| format!("Forma 后台线程异常：{e}"))?
 }
 
+fn summarize_sand3d_program(obj: &Value) -> String {
+    let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("3D Object");
+    let family = obj.get("family").and_then(|v| v.as_str()).unwrap_or("");
+    let parts_cnt = obj.get("parts").and_then(|v| v.as_u64()).unwrap_or(0);
+    let program = obj.get("program").and_then(|v| v.as_str()).unwrap_or("");
+    let mut part_names: Vec<String> = Vec::new();
+    for line in program.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("def ") {
+            if let Some(fn_sig) = rest.split(':').next() {
+                let clean = fn_sig.trim();
+                if !clean.is_empty() && part_names.len() < 18 {
+                    part_names.push(clean.to_string());
+                }
+            }
+        }
+    }
+    if part_names.is_empty() {
+        format!("Base model: {name} (category: {family}, total sub-parts: {parts_cnt})")
+    } else {
+        format!(
+            "Base model: {name} (category: {family}, total sub-parts: {parts_cnt}). Recognizable structural components: {}",
+            part_names.join("; ")
+        )
+    }
+}
+
+fn sanitize_ident(raw: &str, idx: usize) -> String {
+    let mut s: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    while s.contains("__") {
+        s = s.replace("__", "_");
+    }
+    let s = s.trim_matches('_').to_string();
+    let reserved = ["box", "cyl", "sphere", "cone", "torus", "pipe", "mat", "move", "add", "cut", "bevel", "shell", "units"];
+    if s.is_empty()
+        || !s.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)
+        || reserved.contains(&s.as_str())
+    {
+        format!("part_{idx}")
+    } else {
+        format!("{s}_{idx}")
+    }
+}
+
+fn compile_parts_json_to_forma(parts: &[Value]) -> String {
+    let mut lines: Vec<String> = vec!["units(\"mm\")".to_string()];
+    let mut count = 0usize;
+    for (idx, p) in parts.iter().take(24).enumerate() {
+        let shape = p
+            .get("shape")
+            .and_then(|v| v.as_str())
+            .unwrap_or("box")
+            .trim()
+            .to_lowercase();
+        let raw_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("part");
+        let var_name = sanitize_ident(raw_name, idx + 1);
+        let x = p.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(-1500.0, 1500.0);
+        let y = p.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(-1500.0, 1500.0);
+        let z = p.get("z").and_then(|v| v.as_f64()).unwrap_or(20.0).clamp(-500.0, 2000.0);
+        let w = p.get("w").and_then(|v| v.as_f64()).unwrap_or(80.0).clamp(4.0, 1200.0);
+        let d = p.get("d").and_then(|v| v.as_f64()).unwrap_or((w * 0.75).max(10.0)).clamp(4.0, 1200.0);
+        let h = p.get("h").and_then(|v| v.as_f64()).unwrap_or(60.0).clamp(3.0, 1200.0);
+        let r = p.get("r").and_then(|v| v.as_f64()).unwrap_or((w.min(d) * 0.5).max(6.0)).clamp(3.0, 1200.0);
+        let r_top = p.get("rTop").and_then(|v| v.as_f64()).unwrap_or((r * 0.65).max(2.0)).clamp(1.5, 1200.0);
+        let tube_r = p.get("tubeR").and_then(|v| v.as_f64()).unwrap_or((r * 0.16).max(2.5)).clamp(2.0, (r * 0.45).max(2.5));
+        let axis = p.get("axis").and_then(|v| v.as_str()).unwrap_or("z").trim().to_lowercase();
+
+        let color_arr = p.get("color").and_then(|v| v.as_array());
+        let cr = color_arr.and_then(|a| a.first()).and_then(|v| v.as_f64()).unwrap_or(0.72).clamp(0.02, 0.98);
+        let cg = color_arr.and_then(|a| a.get(1)).and_then(|v| v.as_f64()).unwrap_or(0.75).clamp(0.02, 0.98);
+        let cb = color_arr.and_then(|a| a.get(2)).and_then(|v| v.as_f64()).unwrap_or(0.78).clamp(0.02, 0.98);
+        let metallic = p.get("metallic").and_then(|v| v.as_f64()).unwrap_or(0.2).clamp(0.0, 1.0);
+        let roughness = p.get("roughness").and_then(|v| v.as_f64()).unwrap_or(0.48).clamp(0.08, 0.95);
+        let mat_name = format!("m_{var_name}");
+
+        let geom = match shape.as_str() {
+            "cyl" | "cylinder" => {
+                let axis_arg = match axis.as_str() {
+                    "x" => ", axis=x",
+                    "y" => ", axis=y",
+                    _ => "",
+                };
+                format!("cyl({r:.1}, {h:.1}, segs=36{axis_arg}, at=({x:.1}, {y:.1}, {z:.1}))")
+            }
+            "sphere" => format!("sphere({r:.1}, segs=28) | move({x:.1}, {y:.1}, {z:.1})"),
+            "cone" => format!("cone({r_top:.1}, {r:.1}, {h:.1}, segs=32, at=({x:.1}, {y:.1}, {z:.1}))"),
+            "torus" | "ring" => format!("torus({r:.1}, {tube_r:.1}, segs=32) | move({x:.1}, {y:.1}, {z:.1})"),
+            _ => {
+                let bev = p.get("bevel").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let max_bev = (w.min(d) * 0.28).min(24.0);
+                if bev >= 2.0 && max_bev >= 2.0 {
+                    let b = bev.min(max_bev);
+                    format!("box({w:.1}, {d:.1}, {h:.1}, at=({x:.1}, {y:.1}, {z:.1})) | bevel(vertical, {b:.1}, segs=2)")
+                } else {
+                    format!("box({w:.1}, {d:.1}, {h:.1}, at=({x:.1}, {y:.1}, {z:.1}))")
+                }
+            }
+        };
+        lines.push(format!(
+            "{var_name} = {geom}\n  | mat(\"{mat_name}\", color=({cr:.2}, {cg:.2}, {cb:.2}), metallic={metallic:.2}, roughness={roughness:.2})"
+        ));
+        count += 1;
+    }
+    if count == 0 {
+        return String::new();
+    }
+    lines.join("\n")
+}
+
+async fn generate_3d_parts_json_llm(
+    sand3d_summary: &str,
+    prev_parts: Option<&Value>,
+    idea: &str,
+    purpose: &str,
+    description: &str,
+    iteration_note: &str,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> Option<Vec<Value>> {
+    if ollama_model.trim().is_empty() {
+        return None;
+    }
+    let schema = json!({
+        "type": "object",
+        "required": ["parts"],
+        "additionalProperties": false,
+        "properties": {
+            "parts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["name", "shape", "x", "y", "z", "color"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string" },
+                        "shape": { "type": "string", "enum": ["box", "cyl", "sphere", "cone", "torus"] },
+                        "w": { "type": "number" },
+                        "d": { "type": "number" },
+                        "h": { "type": "number" },
+                        "r": { "type": "number" },
+                        "rTop": { "type": "number" },
+                        "tubeR": { "type": "number" },
+                        "bevel": { "type": "number" },
+                        "axis": { "type": "string", "enum": ["x", "y", "z"] },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "z": { "type": "number" },
+                        "color": { "type": "array", "items": { "type": "number" } },
+                        "metallic": { "type": "number" },
+                        "roughness": { "type": "number" }
+                    }
+                }
+            }
+        }
+    });
+
+    let sys = "You are a senior 3D CAD industrial designer. Output ONLY strict JSON with a 'parts' array of 8 to 14 solid 3D geometric primitives (in millimeters, typical tabletop size 80-320mm, Z-up, ground at z=0, centered around x=0, y=0) that form a true 3D, well-proportioned, recognizable product assembly.\n\
+    CRITICAL 3D PROPORTION RULES:\n\
+    - Z is UP! Bottom base sits at z = h/2. Every upper part MUST touch or slightly overlap the part below it (NO floating gaps!).\n\
+    - ALWAYS provide realistic 3D depth 'd' (comparable to 'w', NEVER flat paper-thin slabs!) and mix 'cyl', 'sphere', 'cone', 'box', 'torus' naturally to match the real object silhouette!\n\
+    - Example of a well-proportioned 3D Robot on a tabletop scale (all parts touching cleanly):\n\
+      [{\"name\":\"base\",\"shape\":\"cyl\",\"r\":85,\"h\":16,\"x\":0,\"y\":0,\"z\":8,\"color\":[0.2,0.22,0.26]},\
+      {\"name\":\"leg_l\",\"shape\":\"cyl\",\"r\":12,\"h\":50,\"x\":-24,\"y\":0,\"z\":41,\"color\":[0.72,0.75,0.8]},\
+      {\"name\":\"leg_r\",\"shape\":\"cyl\",\"r\":12,\"h\":50,\"x\":24,\"y\":0,\"z\":41,\"color\":[0.72,0.75,0.8]},\
+      {\"name\":\"torso\",\"shape\":\"box\",\"w\":76,\"d\":56,\"h\":82,\"bevel\":10,\"x\":0,\"y\":0,\"z\":105,\"color\":[0.92,0.93,0.95]},\
+      {\"name\":\"chest_btn\",\"shape\":\"cyl\",\"r\":12,\"h\":8,\"axis\":\"y\",\"x\":0,\"y\":-30,\"z\":110,\"color\":[0.86,0.15,0.15]},\
+      {\"name\":\"arm_l\",\"shape\":\"cyl\",\"r\":10,\"h\":60,\"x\":-48,\"y\":0,\"z\":105,\"color\":[0.72,0.75,0.8]},\
+      {\"name\":\"arm_r\",\"shape\":\"cyl\",\"r\":10,\"h\":60,\"x\":48,\"y\":0,\"z\":105,\"color\":[0.72,0.75,0.8]},\
+      {\"name\":\"head\",\"shape\":\"sphere\",\"r\":34,\"x\":0,\"y\":0,\"z\":174,\"color\":[0.92,0.93,0.95]},\
+      {\"name\":\"visor\",\"shape\":\"box\",\"w\":46,\"d\":14,\"h\":18,\"bevel\":4,\"x\":0,\"y\":-28,\"z\":176,\"color\":[0.1,0.15,0.22]}]\n\
+    - RGB colors (0.0-1.0): Red/红色=[0.86,0.15,0.15], White/白色=[0.95,0.95,0.96], Yellow/黄色=[0.96,0.80,0.12], Blue/蓝色=[0.16,0.45,0.85], Green/绿色=[0.18,0.65,0.36], Black/黑色=[0.14,0.16,0.19], Silver/银色=[0.78,0.80,0.84], Grey/灰色=[0.48,0.52,0.56], Orange/橙色=[0.94,0.48,0.14], Wood/木色=[0.68,0.48,0.30].\n\
+    - STRICTLY obey EVERY user color, size, scale, and part modification request! Only change the specific parts the user asked to change (e.g., if user asks for red base, make ONLY the base red, keep body/head natural colors).";
+
+    let prompt = if let Some(prev) = prev_parts {
+        let prev_str = serde_json::to_string(prev).unwrap_or_default();
+        format!(
+            "CURRENT 3D MODEL PARTS (JSON):\n{prev_str}\n\n\
+            USER MODIFICATION REQUEST (MUST APPLY EXACTLY!):\n{iteration_note}\n\n\
+            Context: {idea} {purpose}\n\
+            Modify the current parts JSON to strictly apply the user's exact request (e.g., if user asks to enlarge the base 3x and make it red, multiply the base's w/d/r by 3 and set its color to [0.86,0.15,0.15]; if user asks to make buttons yellow and housing white, change those exact RGB colors!). Keep all unmodified parts intact and properly stacked with no floating gaps."
+        )
+    } else if !sand3d_summary.is_empty() {
+        format!(
+            "SELECTED SAND3D BASE MODEL (MUST PRESERVE ITS RECOGNIZABLE FORM & PARTS!):\n{sand3d_summary}\n\n\
+            USER'S TARGET MODIFICATION / DESIGN PROMPT (MUST STRICTLY OBEY!):\n{}\n\n\
+            Workshop context:\n- Idea: {idea}\n- Purpose: {purpose}\n- Description: {description}\n\n\
+            Build a recognizable 9-16 part 3D assembly faithful to the selected Sand3D base model (e.g., if it is a Robot, build its base, legs, torso, arms, head, visor/eyes, antenna; if it is a Lamp, build base, arm, shade, bulb; if it is a Fidget Cube / Controller / Speaker, build its exact iconic silhouette and buttons!), AND strictly apply EVERY color, size, scale, and structural modification requested by the user!",
+            if iteration_note.trim().is_empty() {
+                "保持该 Sand3D 基底模型的经典造型结构，结合本工作坊场景优化比例与交互部件"
+            } else {
+                iteration_note.trim()
+            }
+        )
+    } else {
+        format!(
+            "Design a recognizable 8-14 part 3D physical prototype assembly for:\n\
+            - Core Idea: {idea}\n\
+            - Purpose: {purpose}\n\
+            - Description: {description}\n\
+            - User's Specific Requirements (MUST STRICTLY OBEY!): {iteration_note}\n\n\
+            Ensure all parts touch cleanly on Z-up coordinates (ground at z=0) with realistic proportions and exact requested colors."
+        )
+    };
+
+    let res = crate::ollama::generate_json(
+        ollama_model,
+        ollama_port,
+        sys,
+        &prompt,
+        schema,
+        0.25,
+        1800,
+    )
+    .await
+    .ok()?;
+
+    let arr = res.get("parts")?.as_array()?;
+    if arr.len() >= 2 {
+        Some(arr.clone())
+    } else {
+        None
+    }
+}
+
 pub async fn generate_3d_prototype(
     root_dir: &Path,
     out_dir: &Path,
@@ -629,6 +856,7 @@ pub async fn generate_3d_prototype(
     custom_script: Option<&str>,
     template_id: Option<&str>,
     sand3d_ref_id: Option<&str>,
+    prev_parts: Option<&Value>,
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
@@ -644,28 +872,26 @@ pub async fn generate_3d_prototype(
     let mut used_ollama = false;
     let mut repaired = false;
     let mut used_fallback = false;
-    let mut dsl: String;
+    let mut dsl = String::new();
+    let mut generated_parts: Option<Vec<Value>> = None;
     let mut sand3d_source_meta: Option<Value> = None;
 
-    // If user selected a live Sand3D model from HuggingFace (Sandflow/sand3d), fetch its real parametric Python program
-    // and have Ollama reason over its real geometry/parts to adapt it into the user's desired Forma 3D prototype!
-    if let Some(ref_id) = sand3d_ref_id.map(str::trim).filter(|s| !s.is_empty()) {
+    // 1. Custom hand-edited Forma script takes highest priority
+    if let Some(custom) = custom_script.map(str::trim).filter(|s| !s.is_empty()) {
+        dsl = clean_dsl_output(custom);
+    } else if let Some(ref_id) = sand3d_ref_id.map(str::trim).filter(|s| !s.is_empty()) {
+        // 2. Live Sand3D HuggingFace base model adaptation via syntax-safe JSON-to-Forma compiler!
+        let mut summary = format!("Base model ID: {ref_id}");
         if let Ok(obj) = fetch_sand3d_object(ref_id).await {
             let ref_name = obj.get("name").and_then(|v| v.as_str()).unwrap_or(ref_id).to_string();
             let ref_family = obj.get("family").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let ref_dataset = obj.get("dataset").and_then(|v| v.as_str()).unwrap_or("sand3d").to_string();
-            let ref_program: String = obj
-                .get("program")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .chars()
-                .take(2600)
-                .collect();
             let ref_dataset_url = obj
                 .get("dataset_url")
                 .and_then(|v| v.as_str())
                 .unwrap_or("https://huggingface.co/collections/Sandflow/sand3d")
                 .to_string();
+            summary = summarize_sand3d_program(&obj);
             sand3d_source_meta = Some(json!({
                 "id": ref_id,
                 "name": ref_name,
@@ -673,128 +899,93 @@ pub async fn generate_3d_prototype(
                 "dataset": ref_dataset,
                 "datasetUrl": ref_dataset_url,
             }));
-            if !ollama_model.trim().is_empty() && !ref_program.trim().is_empty() {
-                let prompt = format!(
-                    "You are adapting a real parametric 3D model retrieved from HuggingFace Sand3D (https://huggingface.co/collections/Sandflow/sand3d) into a clean, watertight, 3D-printable Forma-Pipe v0.4.4 prototype.\n\n\
-                    Retrieved Sand3D Reference Model:\n\
-                    - Name: {ref_name} (family: {ref_family}, dataset: Sandflow/sand3d-{ref_dataset}, id: {ref_id})\n\
-                    - Original Sand3D Python parametric program (study its structure, sub-assemblies, proportions, and dimensions):\n\
-                    ```python\n{ref_program}\n```\n\n\
-                    Target Design Thinking Prototype Requirements:\n\
-                    - Core Idea: {idea}\n\
-                    - Prototype Purpose: {purpose}\n\
-                    - Design Context: {description}\n\
-                    - User's Requested Modifications / Adaptations: {iter}\n\n\
-                    Task:\n\
-                    Reason carefully from the retrieved Sand3D model's real geometry and parts, then rewrite and modify it into valid Forma-Pipe v0.4.4 DSL so it preserves the recognizable form factor while adding/adjusting the requested features, controls, proportions, and materials for the user's design scenario.\n\
-                    Output ONLY raw Forma-Pipe v0.4.4 code (no markdown fences, no explanations).",
-                    idea = idea.trim(),
-                    purpose = purpose.trim(),
-                    description = description.trim(),
-                    iter = if iteration_note.trim().is_empty() { "结合本工作坊设计场景优化人机交互部件、比例与材质细节" } else { iteration_note.trim() },
-                );
-                if let Ok(raw) = crate::ollama::generate_text(
-                    ollama_model,
-                    ollama_port,
-                    FORMA_DSL_CHEAT_SHEET,
-                    &prompt,
-                    None,
-                    0.28,
-                    1100,
-                )
-                .await
-                {
-                    let cleaned = clean_dsl_output(&raw);
-                    if !cleaned.is_empty() {
-                        dsl = cleaned;
-                        used_ollama = true;
-                    } else {
-                        dsl = String::new();
-                    }
-                } else {
-                    dsl = String::new();
-                }
-            } else {
-                dsl = String::new();
-            }
-        } else {
-            dsl = String::new();
         }
-    } else {
-        dsl = String::new();
-    }
-
-    if !dsl.is_empty() {
-        // Already synthesized from live Sand3D HuggingFace model!
-    } else if let Some(custom) = custom_script.map(str::trim).filter(|s| !s.is_empty()) {
-        dsl = clean_dsl_output(custom);
-    } else if let Some(tpl) = matched_template {
-        if iteration_note.trim().is_empty() {
-            dsl = tpl.script.to_string();
-        } else if !ollama_model.trim().is_empty() {
-            let prompt = format!(
-                "Base Sand3D/Forma template ({name}):\n{base}\n\nProduct idea: {idea}\nPurpose: {purpose}\nDescription: {description}\nRequested iteration/modification: {iter}\n\nModify the base Forma-Pipe script to incorporate the requested changes while keeping it clean, watertight, and visually distinct. Output ONLY raw Forma-Pipe code.",
-                name = tpl.name_en,
-                base = tpl.script,
-                idea = idea.trim(),
-                purpose = purpose.trim(),
-                description = description.trim(),
-                iter = iteration_note.trim(),
-            );
-            match crate::ollama::generate_text(
-                ollama_model,
-                ollama_port,
-                FORMA_DSL_CHEAT_SHEET,
-                &prompt,
-                None,
-                0.25,
-                900,
-            )
-            .await
-            {
-                Ok(raw) if !clean_dsl_output(&raw).is_empty() => {
-                    dsl = clean_dsl_output(&raw);
-                    used_ollama = true;
-                }
-                _ => {
-                    dsl = tpl.script.to_string();
-                    used_fallback = true;
-                }
-            }
-        } else {
-            dsl = tpl.script.to_string();
-            used_fallback = true;
-        }
-    } else if !ollama_model.trim().is_empty() {
-        let prompt = format!(
-            "Design a clean, realistic 3D product/hardware/spatial prototype in Forma-Pipe DSL.\nProduct Idea: {idea}\nPrototype Purpose: {purpose}\nDesign Description: {description}\nIteration Note: {iter}\n\nReference example style:\n{example}\n\nOutput ONLY raw Forma-Pipe code (no markdown, no explanation).",
-            idea = idea.trim(),
-            purpose = purpose.trim(),
-            description = description.trim(),
-            iter = iteration_note.trim(),
-            example = fallback_template.script,
-        );
-        match crate::ollama::generate_text(
+        if let Some(parts) = generate_3d_parts_json_llm(
+            &summary,
+            None,
+            idea,
+            purpose,
+            description,
+            iteration_note,
             ollama_model,
             ollama_port,
-            FORMA_DSL_CHEAT_SHEET,
-            &prompt,
-            None,
-            0.3,
-            900,
         )
         .await
         {
-            Ok(raw) if !clean_dsl_output(&raw).is_empty() => {
-                dsl = clean_dsl_output(&raw);
+            let compiled = compile_parts_json_to_forma(&parts);
+            if !compiled.is_empty() {
+                dsl = compiled;
+                generated_parts = Some(parts);
                 used_ollama = true;
             }
-            _ => {
-                dsl = fallback_template.script.to_string();
-                used_fallback = true;
+        }
+    } else if prev_parts.is_some() && !iteration_note.trim().is_empty() && matched_template.is_none() {
+        // 3. Direct iterative modification of the currently selected 3D model's parts JSON!
+        if let Some(parts) = generate_3d_parts_json_llm(
+            "",
+            prev_parts,
+            idea,
+            purpose,
+            description,
+            iteration_note,
+            ollama_model,
+            ollama_port,
+        )
+        .await
+        {
+            let compiled = compile_parts_json_to_forma(&parts);
+            if !compiled.is_empty() {
+                dsl = compiled;
+                generated_parts = Some(parts);
+                used_ollama = true;
             }
         }
-    } else {
+    } else if let Some(tpl) = matched_template {
+        if iteration_note.trim().is_empty() {
+            dsl = tpl.script.to_string();
+        } else if let Some(parts) = generate_3d_parts_json_llm(
+            &format!("Base template: {} ({})", tpl.name, tpl.description),
+            None,
+            idea,
+            purpose,
+            description,
+            iteration_note,
+            ollama_model,
+            ollama_port,
+        )
+        .await
+        {
+            let compiled = compile_parts_json_to_forma(&parts);
+            if !compiled.is_empty() {
+                dsl = compiled;
+                generated_parts = Some(parts);
+                used_ollama = true;
+            }
+        }
+    } else if !ollama_model.trim().is_empty() {
+        // 4. Fresh AI custom 3D prototype via syntax-safe JSON-to-Forma compiler!
+        if let Some(parts) = generate_3d_parts_json_llm(
+            "",
+            None,
+            idea,
+            purpose,
+            description,
+            iteration_note,
+            ollama_model,
+            ollama_port,
+        )
+        .await
+        {
+            let compiled = compile_parts_json_to_forma(&parts);
+            if !compiled.is_empty() {
+                dsl = compiled;
+                generated_parts = Some(parts);
+                used_ollama = true;
+            }
+        }
+    }
+
+    if dsl.is_empty() {
         dsl = fallback_template.script.to_string();
         used_fallback = true;
     }
@@ -888,6 +1079,7 @@ pub async fn generate_3d_prototype(
     Ok(json!({
         "ok": true,
         "script": dsl,
+        "parts": generated_parts,
         "previewDataUrl": preview_data_url,
         "glbFile": glb_filename,
         "stlFile": stl_filename,

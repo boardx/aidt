@@ -2391,6 +2391,23 @@ async fn api_step4_generate_3d(
         base_desc
     };
 
+    // When iterating on an existing 3D model (no new Sand3D base / template selected), automatically reuse the currently selected version's structured parts JSON!
+    let prev_parts: Option<Value> = if sand3d_ref_id.is_none() && template_id.is_none() && !iteration_note.is_empty() {
+        let sel_id = ws.pointer("/steps/4/selectedForma3dId").and_then(|v| v.as_str()).unwrap_or("");
+        ws.pointer("/steps/4/forma3dGallery")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|e| !sel_id.is_empty() && e.get("id").and_then(|x| x.as_str()) == Some(sel_id))
+                    .or_else(|| arr.last())
+            })
+            .and_then(|e| e.get("parts"))
+            .filter(|p| p.is_array() && !p.as_array().unwrap().is_empty())
+            .cloned()
+    } else {
+        None
+    };
+
     let out_dir = state.store.data_dir.join(&id).join("3d");
     match forma::generate_3d_prototype(
         &state.store.root_dir,
@@ -2402,6 +2419,7 @@ async fn api_step4_generate_3d(
         custom_script,
         template_id,
         sand3d_ref_id,
+        prev_parts.as_ref(),
         &model,
         port,
     )
@@ -2429,6 +2447,9 @@ async fn api_step4_generate_3d(
                 "id": ver_id,
                 "version": next_ver,
                 "templateId": used_tpl,
+                "sand3dRef": res.get("sand3dRef").cloned().unwrap_or(Value::Null),
+                "parts": res.get("parts").cloned().unwrap_or(Value::Null),
+                "fallback": res.get("fallback").and_then(|v| v.as_bool()).unwrap_or(false),
                 "note": iteration_note,
                 "script": script,
                 "previewDataUrl": preview,
