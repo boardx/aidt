@@ -217,3 +217,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
+
+      - name: Upload Windows installer directly to Aliyun OSS (Hangzhou)
+        if: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID != '' && secrets.ALIYUN_OSS_ACCESS_KEY_SECRET != '' }}
+        shell: pwsh
+        env:
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          APP_VER: ${{ steps.ver.outputs.version }}
+        run: |
+          python -m pip install --quiet oss2
+          python -c @"
+          import os, oss2
+          v = os.environ['APP_VER']
+          auth = oss2.Auth(os.environ['OSS_AK'], os.environ['OSS_SK'])
+          bucket = oss2.Bucket(auth, 'https://oss-cn-hangzhou.aliyuncs.com', 'cn-boardx')
+          for fname in [f'AIDT-Setup-{v}-x64.exe', f'AIDT-Setup-{v}-x64.exe.sha256']:
+              local = os.path.join('output', 'aidt-windows', fname)
+              key = f'aidt/{fname}'
+              print(f'Uploading {local} -> oss://cn-boardx/{key} ...', flush=True)
+              oss2.resumable_upload(bucket, key, local, multipart_threshold=10*1024*1024, part_size=10*1024*1024, num_threads=4)
+              print(f'Uploaded {key} OK', flush=True)
+          "@

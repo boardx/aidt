@@ -919,7 +919,7 @@ async fn api_update_check() -> impl IntoResponse {
                         download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
                     } else if platform == "windows" {
                         filename = format!("AIDT-Setup-{latest}-x64.exe");
-                        download_url = format!("https://github.com/boardx/aidt/releases/download/v{latest}/{filename}");
+                        download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
                     }
                 }
             }

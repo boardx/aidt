@@ -1,0 +1,47 @@
+name: Sync Windows Installer to Aliyun OSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync (e.g. v2.2.29)"
+        required: true
+        default: "v2.2.29"
+
+jobs:
+  sync-oss:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets from GitHub (datacenter-to-datacenter)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p /tmp/release-win
+          gh release download "$TAG" -R boardx/aidt -p "AIDT-Setup-*-x64.exe*" -D /tmp/release-win
+          ls -lh /tmp/release-win
+
+      - name: Upload directly to Aliyun OSS (Hangzhou)
+        env:
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+        run: |
+          python3 -m pip install --quiet oss2
+          python3 - <<'PY'
+          import glob, os, oss2
+          auth = oss2.Auth(os.environ["OSS_AK"], os.environ["OSS_SK"])
+          bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "cn-boardx")
+          for local in sorted(glob.glob("/tmp/release-win/AIDT-Setup-*-x64.exe*")):
+              fname = os.path.basename(local)
+              key = f"aidt/{fname}"
+              print(f"Uploading {fname} ({os.path.getsize(local)} bytes) -> oss://cn-boardx/{key}", flush=True)
+              oss2.resumable_upload(
+                  bucket,
+                  key,
+                  local,
+                  multipart_threshold=10 * 1024 * 1024,
+                  part_size=10 * 1024 * 1024,
+                  num_threads=4,
+              )
+              print(f"OK: https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/{key}", flush=True)
+          PY
