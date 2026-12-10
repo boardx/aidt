@@ -240,6 +240,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           <p class="activity-guide-tip">📌 ${guideTip}</p>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+          <button type="button" class="ghost" id="act-btn-mic-diag" style="font-size:12px;padding:4px 9px" title="${t('测试麦克风与离线语音识别引擎', 'Test Microphone & Offline STT')}">🩺 ${t('测麦克风', 'Mic Test')}</button>
           ${opts.startVoicePrompt ? `<button type="button" class="ghost" id="act-btn-replay-guide" style="font-size:12px;padding:4px 9px" title="${t('重播本轮语音指导', 'Replay Voice Guide')}">🔊 ${t('重播指引', 'Replay')}</button>` : ''}
           <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
         </div>
@@ -629,13 +630,16 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     if (navigator.mediaDevices?.getUserMedia) {
       void (async () => {
         try {
+          const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
+          const audioConstraints: MediaTrackConstraints = {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          };
+          if (preferredMic) audioConstraints.deviceId = { ideal: preferredMic };
           const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
+            audio: audioConstraints,
             video: false,
           });
           if (finished) {
@@ -643,6 +647,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             return;
           }
           const ctx = new AudioContext();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
           const source = ctx.createMediaStreamSource(stream);
           const processor = ctx.createScriptProcessor(4096, 1, 1);
           const mute = ctx.createGain();
@@ -703,6 +710,12 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
                   body: JSON.stringify({ audioBase64, lang }),
                 });
                 if (!res.ok) {
+                  let errMsg = `HTTP ${res.status}`;
+                  try {
+                    const errBody = (await res.json()) as { error?: string };
+                    if (errBody?.error) errMsg = errBody.error;
+                  } catch {}
+                  recLabelEl.textContent = t(`⚠ 识别异常(${errMsg.slice(0, 18)}) · 点右上角测麦克风`, `⚠ STT Error (${errMsg.slice(0, 18)})`);
                   pendingResults.set(seq, '');
                   return;
                 }
@@ -1120,6 +1133,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   overlay.querySelector('#act-btn-replay-guide')?.addEventListener('click', () => {
     if (opts.startVoicePrompt) opts.onSpeakReminder?.(opts.startVoicePrompt);
   });
+  overlay.querySelector('#act-btn-mic-diag')?.addEventListener('click', () => {
+    openMicDiagnosticsModal();
+  });
 
   // Start countdown (+ auto-recording immediately, OR quiet sketching phase first if silentPrefixSeconds > 0!)
   updateClockUI();
@@ -1156,4 +1172,325 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       void finishAndSummarize(true);
     }
   }, 1000);
+}
+
+function encodeMono16kWavBytes(samples: Float32Array, srcRate: number): Uint8Array {
+  const targetRate = 16000;
+  let mono: Float32Array;
+  if (srcRate === targetRate) {
+    mono = samples;
+  } else {
+    const ratio = srcRate / targetRate;
+    const outLen = Math.max(1, Math.floor(samples.length / ratio));
+    mono = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += samples[j];
+      mono[i] = sum / (end - start);
+    }
+  }
+  const pcmBytes = mono.length * 2;
+  const buf = new ArrayBuffer(44 + pcmBytes);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcmBytes, true);
+  let peak = 0;
+  for (let i = 0; i < mono.length; i++) {
+    const a = Math.abs(mono[i]);
+    if (a > peak) peak = a;
+  }
+  const gain = peak > 0.002 && peak < 0.7 ? Math.min(4.0, 0.7 / peak) : 1.0;
+  let offset = 44;
+  for (let i = 0; i < mono.length; i++) {
+    const v = Math.max(-1, Math.min(1, mono[i] * gain));
+    view.setInt16(offset, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+    offset += 2;
+  }
+  return new Uint8Array(buf);
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export function openMicDiagnosticsModal(): void {
+  document.getElementById('mic-diag-overlay')?.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'mic-diag-overlay';
+  overlay.className = 'activity-overlay';
+  overlay.style.zIndex = '10050';
+  overlay.innerHTML = `
+    <div class="activity-modal" role="dialog" aria-modal="true" style="max-width:620px">
+      <div class="activity-modal-head">
+        <div>
+          <span class="activity-step-badge">🩺 ${t('麦克风与离线语音识别诊断', 'Mic & Offline STT Diagnostics')}</span>
+          <h2 style="margin:4px 0 2px">${t('一键排查录音不出字的原因', 'Diagnose Microphone & Speech-to-Text')}</h2>
+          <p class="activity-guide-tip" style="margin:0">${t('3 秒实测麦克风权限、拾音音量、原声回放与本地 SenseVoice 识别引擎，快速定位硬件或软件问题。', '3-second live check of mic permission, input level, audio playback, and local SenseVoice STT engine.')}</p>
+        </div>
+        <button type="button" class="ghost" id="mic-diag-close">✕</button>
+      </div>
+      <div style="padding:16px 20px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;background:#faf8f4;border:1px solid var(--border);border-radius:10px">
+          <label style="font-size:12.5px;font-weight:700" for="mic-diag-select">① ${t('选择输入麦克风（自动记住，解决多麦克风选错问题）', 'Select Input Microphone (Saved Automatically)')}</label>
+          <select id="mic-diag-select" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;background:#fff">
+            <option value="">${t('系统默认麦克风', 'System Default Microphone')}</option>
+          </select>
+          <div id="mic-diag-engine" style="font-size:12px;color:var(--muted)">⏳ ${t('正在检查本地离线语音引擎状态…', 'Checking local STT engine status…')}</div>
+        </div>
+
+        <div style="padding:12px;background:#18181b;color:#fff;border-radius:10px;display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <span id="mic-diag-prompt" style="font-size:13px">${t('点击右侧按钮后，请对着麦克风说：「测试一二三，今天头脑风暴」', 'Click Start and say: "Testing one two three"')}</span>
+            <button type="button" class="accent" id="mic-diag-start" style="font-size:13px;padding:7px 14px;white-space:nowrap">🎙 ${t('开始 3 秒录音诊断', 'Start 3s Mic Test')}</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:12px;opacity:.85;white-space:nowrap">${t('实时拾音电平：', 'Input Level:')}</span>
+            <div style="flex:1;height:10px;background:rgba(255,255,255,.16);border-radius:999px;overflow:hidden">
+              <div id="mic-diag-vu" style="width:0%;height:100%;background:#22c55e;transition:width 60ms linear"></div>
+            </div>
+            <span id="mic-diag-peak" class="tabular-nums" style="font-size:12px;opacity:.85;min-width:66px;text-align:right">0%</span>
+          </div>
+        </div>
+
+        <div id="mic-diag-playback" hidden style="padding:10px 12px;background:#f4f7fb;border:1px solid #d7e3f4;border-radius:10px">
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#1e3a5f">🔊 ${t('② 原声回放（点击播放确认麦克风确实录到了人声）', '② Recorded Audio Playback (Verify mic captured voice)')}</div>
+          <audio id="mic-diag-audio" controls style="width:100%;height:36px"></audio>
+        </div>
+
+        <div id="mic-diag-report" style="padding:12px;background:#fff;border:1px solid var(--border);border-radius:10px;font-size:12.5px;line-height:1.65;display:flex;flex-direction:column;gap:6px">
+          <div style="color:var(--muted)">${t('点击上方「开始 3 秒录音诊断」查看完整 4 项排查结论。', 'Click "Start 3s Mic Test" above to run full 4-point diagnostics.')}</div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.append(overlay);
+
+  const closeBtn = overlay.querySelector('#mic-diag-close') as HTMLButtonElement;
+  const selectEl = overlay.querySelector('#mic-diag-select') as HTMLSelectElement;
+  const engineEl = overlay.querySelector('#mic-diag-engine') as HTMLElement;
+  const startBtn = overlay.querySelector('#mic-diag-start') as HTMLButtonElement;
+  const vuEl = overlay.querySelector('#mic-diag-vu') as HTMLElement;
+  const peakEl = overlay.querySelector('#mic-diag-peak') as HTMLElement;
+  const playbackWrap = overlay.querySelector('#mic-diag-playback') as HTMLElement;
+  const audioEl = overlay.querySelector('#mic-diag-audio') as HTMLAudioElement;
+  const reportEl = overlay.querySelector('#mic-diag-report') as HTMLElement;
+
+  let activeStream: MediaStream | null = null;
+  let activeCtx: AudioContext | null = null;
+  let activeTimer: number | null = null;
+  let lastBlobUrl = '';
+
+  const cleanup = () => {
+    if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+    if (activeStream) { activeStream.getTracks().forEach((tr) => tr.stop()); activeStream = null; }
+    if (activeCtx) { void activeCtx.close().catch(() => {}); activeCtx = null; }
+  };
+
+  closeBtn.onclick = () => {
+    cleanup();
+    if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+    overlay.remove();
+  };
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) closeBtn.click();
+  });
+
+  const refreshDevices = async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mics = devices.filter((d) => d.kind === 'audioinput');
+      const saved = localStorage.getItem('aidt_preferred_mic_id') || '';
+      selectEl.innerHTML = `<option value="">${t('系统默认麦克风', 'System Default Microphone')}</option>`;
+      mics.forEach((m, idx) => {
+        const opt = document.createElement('option');
+        opt.value = m.deviceId;
+        opt.textContent = m.label || `${t('麦克风设备', 'Microphone')} #${idx + 1}`;
+        if (saved && m.deviceId === saved) opt.selected = true;
+        selectEl.append(opt);
+      });
+    } catch {}
+  };
+  selectEl.addEventListener('change', () => {
+    if (selectEl.value) localStorage.setItem('aidt_preferred_mic_id', selectEl.value);
+    else localStorage.removeItem('aidt_preferred_mic_id');
+  });
+
+  // Check local STT engine status immediately
+  void (async () => {
+    await refreshDevices();
+    try {
+      const r = await fetch('/api/voice/status');
+      const st = (await r.json()) as { sttReady?: boolean; ok?: boolean; mode?: string; message?: string };
+      if (st.sttReady || st.mode === 'sensevoice-local') {
+        engineEl.innerHTML = `<span style="color:#0a7a61;font-weight:600">✓ ${t('本地离线识别引擎 SenseVoice-Small INT8 已就绪', 'Local SenseVoice-Small INT8 STT Ready')}</span>`;
+      } else {
+        engineEl.innerHTML = `<span style="color:#b45309;font-weight:600">⚠ ${t('本地离线识别引擎未就绪：', 'Local STT not ready: ')}${st.message || 'stt-runtime missing'}</span>`;
+      }
+    } catch (e) {
+      engineEl.innerHTML = `<span style="color:#b91c1c;font-weight:600">✕ ${t('无法连接本地服务 /api/voice/status', 'Cannot reach /api/voice/status')}: ${(e as Error).message}</span>`;
+    }
+  })();
+
+  startBtn.onclick = async () => {
+    cleanup();
+    startBtn.disabled = true;
+    startBtn.textContent = t('🎙 录音中 (3s)…请说话', '🎙 Recording (3s)… Speak now');
+    playbackWrap.hidden = true;
+    vuEl.style.width = '0%';
+    peakEl.textContent = '0%';
+    reportEl.innerHTML = `<div>⏳ ${t('正在采集 3 秒音频，请对着麦克风清晰说一句中文…', 'Capturing 3s of audio — please speak clearly…')}</div>`;
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      startBtn.disabled = false;
+      startBtn.textContent = t('🎙 重新测试', '🎙 Retry Test');
+      reportEl.innerHTML = `<div style="color:#b91c1c"><strong>✕ ${t('浏览器不支持麦克风接口 (getUserMedia 不可用)', 'Browser does not expose getUserMedia')}</strong><br/>${t('请确认通过 http://127.0.0.1:13456 打开，或改用最新版 Edge / Chrome。', 'Ensure you opened via http://127.0.0.1:13456 in Edge or Chrome.')}</div>`;
+      return;
+    }
+
+    try {
+      const audioConstraints: MediaTrackConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+      if (selectEl.value) audioConstraints.deviceId = { exact: selectEl.value };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
+      activeStream = stream;
+      await refreshDevices();
+
+      const track = stream.getAudioTracks()[0];
+      const micLabel = track?.label || t('默认麦克风', 'Default Microphone');
+      const ctx = new AudioContext();
+      if (ctx.state === 'suspended') await ctx.resume();
+      activeCtx = ctx;
+
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+
+      const frames: Float32Array[] = [];
+      let maxRms = 0;
+
+      proc.onaudioprocess = (ev) => {
+        const ch = ev.inputBuffer.getChannelData(0);
+        frames.push(new Float32Array(ch));
+        let sum = 0;
+        for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+        const rms = Math.sqrt(sum / ch.length);
+        if (rms > maxRms) maxRms = rms;
+        const pct = Math.min(100, Math.round(rms * 360));
+        vuEl.style.width = `${pct}%`;
+        vuEl.style.background = pct > 8 ? '#22c55e' : '#f59e0b';
+        peakEl.textContent = `${Math.min(100, Math.round(maxRms * 360))}%`;
+      };
+
+      src.connect(proc);
+      proc.connect(mute);
+      mute.connect(ctx.destination);
+
+      await new Promise<void>((resolve) => {
+        activeTimer = window.setTimeout(resolve, 3200);
+      });
+
+      const sampleRate = ctx.sampleRate;
+      cleanup();
+
+      const totalLen = frames.reduce((a, b) => a + b.length, 0);
+      const merged = new Float32Array(totalLen);
+      let off = 0;
+      for (const f of frames) { merged.set(f, off); off += f.length; }
+
+      const wavBytes = encodeMono16kWavBytes(merged, sampleRate);
+      if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = URL.createObjectURL(new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' }));
+      audioEl.src = lastBlobUrl;
+      playbackWrap.hidden = false;
+
+      const levelStatus =
+        maxRms < 0.002
+          ? `<span style="color:#b91c1c;font-weight:700">✕ ${t('完全无声音信号（峰值 0%）— 请检查麦克风硬件静音键、系统声音输入音量，或在上方下拉框切换另一个麦克风', 'No audio signal (0%) — check hardware mute switch, OS input volume, or switch microphone above')}</span>`
+          : maxRms < 0.012
+            ? `<span style="color:#b45309;font-weight:700">⚠ ${t(`声音偏小（峰值 ${Math.round(maxRms * 360)}%）— 建议靠近麦克风或在系统设置调高输入增益`, `Low signal (${Math.round(maxRms * 360)}%) — move closer or raise OS mic gain`)}</span>`
+            : `<span style="color:#0a7a61;font-weight:700">✓ ${t(`麦克风拾音正常（峰值 ${Math.min(100, Math.round(maxRms * 360))}%）`, `Microphone level healthy (${Math.min(100, Math.round(maxRms * 360))}%)`)}</span>`;
+
+      reportEl.innerHTML = `
+        <div><strong>1. ${t('麦克风权限与设备', 'Mic Permission & Device')}：</strong><span style="color:#0a7a61;font-weight:700">✓ ${t('已授权', 'Granted')}</span>（${micLabel} · ${sampleRate}Hz）</div>
+        <div><strong>2. ${t('硬件拾音电平', 'Hardware Input Level')}：</strong>${levelStatus}</div>
+        <div><strong>3. ${t('本地离线识别 (SenseVoice)', 'Local SenseVoice STT')}：</strong>⏳ ${t('正在将刚才 3 秒录音发往本地离线识别引擎…', 'Testing local SenseVoice STT engine…')}</div>
+      `;
+
+      const t0 = performance.now();
+      let sttHtml = '';
+      try {
+        const audioBase64 = uint8ToBase64(wavBytes);
+        const res = await fetch('/api/voice/stt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64, lang: isEn() ? 'en' : 'zh' }),
+        });
+        const elapsed = Math.round(performance.now() - t0);
+        if (!res.ok) {
+          const errTxt = await res.text();
+          sttHtml = `<span style="color:#b91c1c;font-weight:700">✕ ${t(`识别引擎报错 (HTTP ${res.status}, ${elapsed}ms)`, `STT Engine Error (HTTP ${res.status}, ${elapsed}ms)`)}</span><br/><code style="font-size:11.5px;color:#991b1b">${errTxt.slice(0, 220)}</code>`;
+        } else {
+          const data = (await res.json()) as { text?: string; transcript?: string };
+          const recognized = String(data.text || data.transcript || '').trim();
+          if (recognized) {
+            sttHtml = `<span style="color:#0a7a61;font-weight:700">✓ ${t(`识别成功（耗时 ${elapsed}ms）`, `Recognized (${elapsed}ms)`)}</span><br/><div style="margin-top:4px;padding:6px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:7px;color:#065f46;font-weight:600">「${recognized}」</div>`;
+          } else {
+            sttHtml = `<span style="color:#b45309;font-weight:700">⚠ ${t(`引擎已正常响应（${elapsed}ms），但未识别到有效语音`, `Engine responded (${elapsed}ms) but returned empty text`)}</span><br/><small style="color:var(--muted)">${t('请点击上方「② 原声回放」听一下是否录到了清晰人声；若回放无声则是麦克风硬件/静音问题。', 'Play back audio above to check if your voice was captured clearly.')}</small>`;
+          }
+        }
+      } catch (err) {
+        sttHtml = `<span style="color:#b91c1c;font-weight:700">✕ ${t('请求识别接口失败', 'STT request failed')}：${(err as Error).message}</span>`;
+      }
+
+      reportEl.innerHTML = `
+        <div><strong>1. ${t('麦克风权限与设备', 'Mic Permission & Device')}：</strong><span style="color:#0a7a61;font-weight:700">✓ ${t('已授权', 'Granted')}</span>（${micLabel} · ${sampleRate}Hz）</div>
+        <div><strong>2. ${t('硬件拾音电平', 'Hardware Input Level')}：</strong>${levelStatus}</div>
+        <div><strong>3. ${t('本地离线识别 (SenseVoice)', 'Local SenseVoice STT')}：</strong>${sttHtml}</div>
+      `;
+    } catch (err) {
+      const e = err as Error;
+      const isDenied = /NotAllowed|PermissionDenied/i.test(e.name || e.message);
+      const isNotFound = /NotFound|DevicesNotFound/i.test(e.name || e.message);
+      reportEl.innerHTML = `
+        <div style="color:#b91c1c;font-weight:700">✕ ${t('无法打开麦克风', 'Cannot open microphone')}：${e.name || 'Error'} — ${e.message}</div>
+        <div style="color:var(--ink)">${
+          isDenied
+            ? t('👉 排查建议：请打开 Windows「设置 → 隐私和安全性 → 麦克风」，开启「麦克风访问权限」与「允许桌面应用访问麦克风」，并允许 Edge/Chrome 使用麦克风。', '👉 Fix: Enable Microphone access in Windows Settings → Privacy & Security → Microphone and allow browser mic access.')
+            : isNotFound
+              ? t('👉 排查建议：当前电脑未检测到可用麦克风硬件，请插入耳麦或 USB 麦克风后重试。', '👉 Fix: No microphone detected. Plug in a headset or USB mic and retry.')
+              : t('👉 排查建议：可能被其他会议软件占用，请在上方切换麦克风或关闭占用程序后重试。', '👉 Fix: Mic may be in use by another app. Switch mic above or close other apps.')
+        }</div>
+      `;
+    } finally {
+      startBtn.disabled = false;
+      startBtn.textContent = t('🎙 重新进行 3 秒诊断', '🎙 Run 3s Test Again');
+    }
+  };
 }

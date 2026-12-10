@@ -330,11 +330,22 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('listening');
 
     try {
+      const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
+      const audioConstraints: MediaTrackConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+      if (preferredMic) audioConstraints.deviceId = { ideal: preferredMic };
       this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: audioConstraints,
         video: false,
       });
       this.ctx = new AudioContext();
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => {});
+      }
       const source = this.ctx.createMediaStreamSource(this.stream);
       this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
       const mute = this.ctx.createGain();

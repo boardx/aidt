@@ -1,7 +1,7 @@
 #define MyAppName "AIDT 七步工作坊"
-#define MyAppVersion "2.2.30"
+#define MyAppVersion "2.2.31"
 #define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
-#define MyAppExeName "AIDT.vbs"
+#define MyAppExeName "aidt-launcher.exe"
 
 [Setup]
 AppId={{8E7C4A2B-6F1D-4E93-B2C5-1D9A7E6F3C01}
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\AIDT
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\output\aidt-windows
-OutputBaseFilename=AIDT-Setup-2.2.30-x64
+OutputBaseFilename=AIDT-Setup-2.2.31-x64
 SetupIconFile=..\public\assets\logo-icon.ico
 UninstallDisplayIcon={app}\public\assets\logo-icon.ico
 Compression=lzma2/ultra64
@@ -39,6 +39,7 @@ Source: "..\public\*"; DestDir: "{app}\public"; Flags: ignoreversion recursesubd
 Source: "..\voice\*"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\image-engine\*"; DestDir: "{app}\image-engine"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\rust-server\target\release\aidt-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "..\rust-server\target\release\aidt-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\forma-runtime\forma.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\ollama-runtime\*"; DestDir: "{app}\ollama-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 Source: "..\stt-runtime\*"; DestDir: "{app}\stt-runtime"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace skipifsourcedoesntexist
@@ -46,12 +47,12 @@ Source: "aidt-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "AIDT.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\public\assets\logo-icon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM aidt-server.exe"; Flags: runhidden; RunOnceId: "StopAidtServer"

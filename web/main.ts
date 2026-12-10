@@ -10,6 +10,7 @@ import {
   compressImageFileToDataUrl,
   detectTimerRequestFromText,
   openActivityTimerModal,
+  openMicDiagnosticsModal,
 } from './activity';
 import {
   ACTIVITY_SPEC_EN,
@@ -87,7 +88,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.30';
+let appVersion = '2.2.31';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -3037,6 +3038,7 @@ function renderStage() {
               <button id="btn-voice-speed" type="button" title="${t('点击切换引导师播报语速', 'Click to cycle facilitator speech speed')}">${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>
               <button id="btn-voice-stop-speak" type="button">${t('静音打断', 'Mute')}</button>`
               }
+              <button id="btn-mic-diagnostics" type="button" title="${t('一键测试麦克风权限、拾音音量、回放与本地离线识别', 'Test microphone, playback & offline STT')}">🩺 ${t('录音测试', 'Mic Test')}</button>
               <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? t('展开', 'Expand') : t('收起', 'Collapse')}</button>
             </div>
           </div>
@@ -3453,6 +3455,9 @@ function renderStage() {
   renderStepGuideCards(guideSlot, idx, st);
 
   // 4. Bind facilitator voice controls, field pills & composer events
+  appEl.querySelector('#btn-mic-diagnostics')?.addEventListener('click', () => {
+    openMicDiagnosticsModal();
+  });
   appEl.querySelector('#btn-facilitator-compact')?.addEventListener('click', () => {
     facilitatorCompact = !facilitatorCompact;
     render();
@@ -6556,6 +6561,7 @@ function renderReportPage() {
               <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
               <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
               }
+              <button id="btn-mic-diagnostics" type="button" title="${t('一键测试麦克风权限、拾音音量、回放与本地离线识别', 'Test microphone, playback & offline STT')}">🩺 ${t('录音测试', 'Mic Test')}</button>
               <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? t('展开', 'Expand') : t('收起', 'Collapse')}</button>
             </div>
           </div>
