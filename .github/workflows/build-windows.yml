@@ -224,13 +224,15 @@ jobs:
         env:
           OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
           OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
           APP_VER: ${{ steps.ver.outputs.version }}
         run: |
           python -m pip install --quiet oss2
           python -c @"
           import os, oss2
           v = os.environ['APP_VER']
-          auth = oss2.Auth(os.environ['OSS_AK'], os.environ['OSS_SK'])
+          ak, sk, sts = os.environ['OSS_AK'], os.environ['OSS_SK'], os.environ.get('OSS_STS', '').strip()
+          auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
           bucket = oss2.Bucket(auth, 'https://oss-cn-hangzhou.aliyuncs.com', 'cn-boardx')
           for fname in [f'AIDT-Setup-{v}-x64.exe', f'AIDT-Setup-{v}-x64.exe.sha256']:
               local = os.path.join('output', 'aidt-windows', fname)
