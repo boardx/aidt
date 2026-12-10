@@ -3,21 +3,13 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use uuid::Uuid;
 
-struct KokoroDaemon {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-}
-
 static MANAGED_VOICE: Mutex<Option<(u16, Child)>> = Mutex::new(None);
-static KOKORO_DAEMON: Mutex<Option<KokoroDaemon>> = Mutex::new(None);
 static TTS_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 const MODEL_LABEL: &str = "SenseVoice-Small INT8 (内置中英离线实时语音)";
 
@@ -28,108 +20,6 @@ fn loopback_client(timeout_secs: u64) -> Client {
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .unwrap_or_else(|_| Client::new())
-}
-
-pub fn find_kokoro_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(env_dir) = std::env::var("AIDT_SPEECH_RUNTIME") {
-        if !env_dir.trim().is_empty() {
-            dirs.push(PathBuf::from(env_dir));
-        }
-    }
-    dirs.push(root_dir.join("speech-output"));
-    if let Some(p) = root_dir.parent() {
-        dirs.push(p.join("speech-output"));
-    }
-    dirs.push(root_dir.join("third_party").join("kokoro-tts-macos"));
-
-    for d in dirs {
-        let bin = d.join(if cfg!(windows) { "aidt-kokoro.exe" } else { "aidt-kokoro" });
-        if bin.is_file() && d.join("model").join("model.int8.onnx").is_file() {
-            return Some((d, bin));
-        }
-    }
-    None
-}
-
-fn kokoro_speaker_id(speaker: &str, is_en: bool) -> i32 {
-    if is_en {
-        return match speaker.to_lowercase().as_str() {
-            "ryan" | "aiden" => 64,
-            "uncle_fu" | "dylan" | "eric" => 58,
-            "serena" | "vivian" | "ono_anna" | "sohee" => 0,
-            _ => 58,
-        };
-    }
-    match speaker.to_lowercase().as_str() {
-        "uncle_fu" => 58, // zm_009 warm mature Chinese male
-        "dylan" => 60,    // zm_011 crisp Chinese male
-        "eric" => 62,     // zm_013 expressive Chinese male
-        "serena" => 3,    // zf_001 gentle Chinese female
-        "vivian" => 4,    // zf_002 clear bright Chinese female
-        "ryan" => 64,     // zm_015 resonant male
-        "aiden" => 66,    // zm_017 friendly male
-        "ono_anna" => 6,  // zf_004 lively female
-        "sohee" => 8,     // zf_006 warm female
-        _ => 58,
-    }
-}
-
-fn synthesize_with_kokoro_daemon(
-    dir: &Path,
-    bin: &Path,
-    sid: i32,
-    text: &str,
-    wav: &Path,
-) -> Result<Vec<u8>, String> {
-    let mut guard = KOKORO_DAEMON.lock().map_err(|_| "TTS 锁异常".to_string())?;
-    let need_spawn = match guard.as_mut() {
-        Some(d) => d.child.try_wait().ok().flatten().is_some(),
-        None => true,
-    };
-    if need_spawn {
-        if let Some(mut old) = guard.take() {
-            let _ = old.child.kill();
-            let _ = old.child.wait();
-        }
-        let mut cmd = Command::new(bin);
-        cmd.arg("--daemon")
-            .current_dir(dir)
-            .env_remove("DYLD_INSERT_LIBRARIES")
-            .env_remove("DYLD_LIBRARY_PATH")
-            .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| format!("启动 Kokoro 语音引擎失败：{e}"))?;
-        let stdin = child.stdin.take().ok_or("Kokoro stdin 不可用")?;
-        let stdout = child.stdout.take().ok_or("Kokoro stdout 不可用")?;
-        let mut reader = BufReader::new(stdout);
-        let mut ready = String::new();
-        reader.read_line(&mut ready).map_err(|e| format!("Kokoro 初始化失败：{e}"))?;
-        if !ready.trim().eq_ignore_ascii_case("READY") {
-            let _ = child.kill();
-            return Err("Kokoro 引擎未就绪".to_string());
-        }
-        *guard = Some(KokoroDaemon { child, stdin, stdout: reader });
-    }
-
-    let safe_text = text.replace(['\t', '\r', '\n'], " ");
-    let line = format!("{sid}\t1.0\t{}\t{safe_text}\n", wav.to_string_lossy());
-    if let Some(d) = guard.as_mut() {
-        if d.stdin.write_all(line.as_bytes()).is_err() || d.stdin.flush().is_err() {
-            let _ = d.child.kill();
-            *guard = None;
-            return Err("Kokoro 写入请求失败".to_string());
-        }
-        let mut resp = String::new();
-        if d.stdout.read_line(&mut resp).is_err() || resp.trim() != "OK" {
-            let _ = d.child.kill();
-            *guard = None;
-            return Err("Kokoro 合成返回异常".to_string());
-        }
-    }
-    fs::read(wav).map_err(|e| format!("读取 Kokoro 音频失败：{e}"))
 }
 
 pub fn find_qwen_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -750,37 +640,10 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
     let cache = TTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) { return Ok(hit); }
 
-    // Persistent disk cache so repeated step intros & activity guides play in <5ms
-    let cache_dir = root_dir.join("data").join("tts-cache");
-    let key_hash = {
-        let mut h: u64 = 14695981039346656037;
-        for b in key.as_bytes() {
-            h ^= *b as u64;
-            h = h.wrapping_mul(1099511628211);
-        }
-        format!("{:016x}", h)
-    };
-    let disk_wav = cache_dir.join(format!("kokoro-{key_hash}.wav"));
-    if disk_wav.is_file() {
-        if let Ok(bytes) = fs::read(&disk_wav) {
-            if bytes.len() > 256 {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-                if let Ok(mut g) = cache.lock() {
-                    if g.len() >= 128 { g.clear(); }
-                    g.insert(key, encoded.clone());
-                }
-                return Ok(encoded);
-            }
-        }
-    }
-
     let language = if is_predominantly_english(&clean) { "en" } else { "zh" };
     let wav = std::env::temp_dir().join(format!("aidt-{}.wav", Uuid::new_v4()));
 
-    let bytes_result: Result<Vec<u8>, String> = if let Some((dir, bin)) = find_kokoro_runtime(root_dir) {
-        let sid = kokoro_speaker_id(speaker, language == "en");
-        synthesize_with_kokoro_daemon(&dir, &bin, sid, &clean, &wav)
-    } else if let Some((dir, bin)) = find_qwen_runtime(root_dir) {
+    let bytes_result: Result<Vec<u8>, String> = if let Some((dir, bin)) = find_qwen_runtime(root_dir) {
         let qwen_speaker = match speaker.to_lowercase().as_str() {
             "uncle_fu" => "Uncle_Fu",
             "eric" => "Eric",
@@ -876,10 +739,6 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
     };
     let _ = fs::remove_file(&wav);
     let raw_bytes = bytes_result?;
-    if find_kokoro_runtime(root_dir).is_some() && raw_bytes.len() > 256 {
-        let _ = fs::create_dir_all(&cache_dir);
-        let _ = fs::write(&disk_wav, &raw_bytes);
-    }
     let encoded = base64::engine::general_purpose::STANDARD.encode(raw_bytes);
     if let Ok(mut g) = cache.lock() {
         if g.len() >= 128 { g.clear(); }

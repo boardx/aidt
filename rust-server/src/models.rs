@@ -443,7 +443,7 @@ impl ModelManager {
             .into_iter()
             .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
-        let qwen_bundled = voice::find_kokoro_runtime(root_dir).is_some() || voice::find_qwen_runtime(root_dir).is_some();
+        let qwen_bundled = voice::find_qwen_runtime(root_dir).is_some();
         let sensevoice_bundled = voice::find_sensevoice_runtime(root_dir).is_some();
         let forma_bundled = crate::forma::find_forma_binary(root_dir).is_some();
         let hw = detect_hardware_recommendation();

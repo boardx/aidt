@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.37';
+let appVersion = '2.2.38';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1168,49 +1168,28 @@ function formatVoiceState(): string {
   );
 }
 
-const UNIFIED_STEP_OPENING_TEXT: Record<number, { zh: string; en: string }> = {
-  1: {
-    zh: '欢迎进入第 1 步界定挑战！请小组先讨论 5 分钟，明确我们的目标用户是谁、在什么具体场景下遇到了什么核心问题，再从 3 个候选命题中选出最聚焦的一个。',
-    en: 'Welcome to Step 1, Define Challenge! Discuss for 5 minutes to clarify your target user, concrete scenario, and core problem, then choose the sharpest proposition.',
-  },
-  2: {
-    zh: '欢迎进入第 2 步共情用户！这一步我们先用 5 分钟一起设计访谈提纲，接着可以创建多位真实访谈对象、逐一录音或上传资料，并为每位受访者完成一张用户发现卡。',
-    en: 'Welcome to Step 2, Empathize! First draft your interview guide in 5 minutes, then add multiple interviewees to record or upload interviews and build one Discovery Card per person.',
-  },
-  3: {
-    zh: '欢迎进入第 3 步综合与定义！先基于前面的访谈生成并打磨多张用户画像，确认画像后再一起提炼开放式的我们如何能够问题定义。',
-    en: 'Welcome to Step 3, Synthesize and Define! First refine your user personas grounded in interview evidence, then craft your open-ended How Might We design challenge.',
-  },
-  4: {
-    zh: '欢迎进入第 4 步头脑风暴！我们将按三轮节奏推进：先用 18 分钟做八宫格速写与分享，再用 30 分钟白板便利贴发散，最后线下投票选出前 3 个最佳创意生成点子卡片。',
-    en: 'Welcome to Step 4, Ideation! We will run three rounds: Crazy 8s sketching and sharing, 30-minute whiteboard sticky-note brainstorming, optional SCAMPER, and offline voting for Top 3.',
-  },
-  5: {
-    zh: '欢迎进入第 5 步制作原型！你可以选择故事板、3D 实体产品原型或界面原型，按需生成并持续迭代，把最满意的方案确认后进入下一轮用户测试。',
-    en: 'Welcome to Step 5, Prototyping! Pick Storyboard, 3D Product Prototype, or UI Prototype to generate, iterate, and confirm your deliverable for user testing.',
-  },
-  6: {
-    zh: '欢迎进入第 6 步用户测试与迭代！请带着原型向真实用户展示，记录他们最直观的反馈与卡点，并提炼下一轮最关键的改进方向。',
-    en: 'Welcome to Step 6, Test and Iterate! Share your prototype with real users, capture honest feedback and friction points, and define your next iteration priorities.',
-  },
-  7: {
-    zh: '恭喜完成全部设计思维工作坊环节！现在可以在成果回顾页统一导出完整项目报告和高清展示板。',
-    en: 'Congratulations on completing the Design Thinking workshop! You can now review and export your full project report and presentation boards.',
-  },
-};
+function prewarmTtsText(text: string) {
+  const clean = text.replace(/[#*`>_~✓•📌🎙📷✨⚠⏱]/g, '').trim();
+  if (!clean) return;
+  // Silently warm server TTS cache in background so Activity Modal plays immediately with 0 wait
+  void fetch('/api/voice/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: clean, voice: narratorVoice() }),
+  }).catch(() => {});
+}
 
 function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
-  const entry = UNIFIED_STEP_OPENING_TEXT[stepNum];
-  if (entry) {
-    const text = isEn() ? entry.en : entry.zh;
-    void voiceController.speakText(text, facilitatorSpeechSpeed);
-    return;
-  }
   const v = narratorVoice();
   const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
   void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.${ext}`, facilitatorSpeechSpeed);
+  // Pre-warm the current step's activity start prompt in the background for instant playback
+  const spec = STEP_ACTIVITIES[stepTarget];
+  if (spec?.startVoicePrompt) {
+    window.setTimeout(() => prewarmTtsText(spec.startVoicePrompt), 600);
+  }
 }
 
 async function uploadBoardPhotoForStep(stepIdx: number, file: File) {
