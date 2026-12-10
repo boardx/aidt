@@ -219,7 +219,6 @@ jobs:
           }
 
       - name: Upload Windows installer directly to Aliyun OSS (Hangzhou)
-        if: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID != '' && secrets.ALIYUN_OSS_ACCESS_KEY_SECRET != '' }}
         shell: pwsh
         env:
           OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
@@ -227,6 +226,10 @@ jobs:
           OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
           APP_VER: ${{ steps.ver.outputs.version }}
         run: |
+          if (-not $env:OSS_AK -or -not $env:OSS_SK) {
+            Write-Host "OSS secrets not configured, skipping direct OSS upload."
+            exit 0
+          }
           python -m pip install --quiet oss2
           python -c @"
           import os, oss2
