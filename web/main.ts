@@ -1999,7 +1999,7 @@ function renderDrawer() {
             ${t('本机端口', 'Local Port')}
             <input id="eng-port" type="number" min="1" max="65535" value="${workshop.engine.port || 11434}" style="width:100px;min-width:90px" />
           </label>
-          <button id="eng-start" class="accent" ${busy ? 'disabled' : ''}>${t('启动本地 Ollama', 'Start Local Ollama')}</button>
+          <button id="eng-start" class="${engineStatus.ok ? 'ghost' : 'accent'}" ${busy || engineStatus.ok ? 'disabled' : ''}>${engineStatus.ok ? t('✓ Ollama 运行中', '✓ Ollama Running') : t('启动本地 Ollama', 'Start Local Ollama')}</button>
           <button id="eng-check" ${busy ? 'disabled' : ''}>${t('检查模型', 'Check Models')}</button>
           <button id="eng-test" class="ghost" ${busy || llmTestState.testing ? 'disabled' : ''}>${llmTestState.testing ? t('⏳ 测试中…', '⏳ Testing…') : t('🧪 测试对话', '🧪 Test LLM')}</button>
         </div>
@@ -2019,7 +2019,7 @@ function renderDrawer() {
             ${t('语音端口', 'Voice Port')}
             <input id="voice-port" type="number" min="1" max="65535" value="${voicePort}" style="width:92px;min-width:84px" />
           </label>
-          <button id="voice-start" class="primary" ${busy ? 'disabled' : ''}>${t('启动 MiniCPM-o 4.5', 'Start MiniCPM-o 4.5')}</button>
+          <button id="voice-start" class="${voiceStatus.ok ? 'ghost' : 'primary'}" ${busy || voiceStatus.ok ? 'disabled' : ''}>${voiceStatus.ok ? t('✓ 语音引擎已就绪', '✓ Voice Ready') : t('启动 MiniCPM-o 4.5', 'Start MiniCPM-o 4.5')}</button>
           <button id="voice-check" ${busy ? 'disabled' : ''}>${t('检查语音引擎', 'Check Voice')}</button>
         </div>
         <p class="drawer-note">${escapeHtml(voiceStatus.message)}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
@@ -2207,6 +2207,12 @@ function renderDrawer() {
 
   drawerEl.querySelector('#image-test-prompt')?.addEventListener('input', (ev) => {
     imageTestPromptDraft = (ev.target as HTMLInputElement).value;
+  });
+  drawerEl.querySelector('#image-test-prompt')?.addEventListener('keydown', (ev) => {
+    if ((ev as KeyboardEvent).key === 'Enter') {
+      ev.preventDefault();
+      (drawerEl.querySelector('#image-test') as HTMLButtonElement | null)?.click();
+    }
   });
   drawerEl.querySelector('#image-test-preview')?.addEventListener('click', () => {
     if (imageTestState.dataUrl) {
@@ -2498,7 +2504,11 @@ function renderArtifactPanelHtml(indexes: number[], stepIdx?: number): string {
     return `
       <section class="panel artifact-panel">
         <div class="artifactbar"><span>${t('◇ 产物模板', '◇ Artifact Templates')}</span></div>
-        <p style="color:var(--muted);padding:16px 0">${t('还没有已生成的产物。在左侧完成对话收集并确认后，可编辑与可导出 PDF 的标准卡片会在这里显示。', 'No artifacts generated yet. Complete the discussion on the left and confirm to view editable, print-ready PDF cards here.')}</p>
+        <div class="artifact-empty-blueprint">
+          <div class="aeb-icon">◇</div>
+          <strong>${stepIdx === 0 ? t('本步将产出：1-1 问题方向卡', 'Output: Card 1-1 Problem Direction') : stepIdx === 1 ? t('本步将产出：2-1 访谈提纲 + 2-2 用户发现卡', 'Outputs: 2-1 Guide + 2-2 Discovery Cards') : stepIdx === 2 ? t('本步将产出：3-1 用户画像卡 + 3-2 HMW 问题卡', 'Outputs: 3-1 Personas + 3-2 HMW Card') : stepIdx === 4 ? t('本步将产出：5-1 多形态原型展示板', 'Output: 5-1 Prototype Board') : stepIdx === 5 ? t('本步将产出：6-1 测试清单 + 6-2 四象限反馈表', 'Outputs: 6-1 Checklist + 6-2 Feedback Grid') : t('本步标准卡片预览区', 'Standard Artifact Card Area')}</strong>
+          <p>${t('按左侧「下一步」引导完成讨论或生成后，可编辑与可导出 PDF 的标准卡片将实时同步到这里。', 'Follow the Next-Step guide on the left — your editable, print-ready PDF cards will appear here automatically.')}</p>
+        </div>
       </section>
     `;
   }
@@ -2516,8 +2526,8 @@ function renderArtifactPanelHtml(indexes: number[], stepIdx?: number): string {
           <div class="artifact-head">
             <strong class="artifact-title">${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}</strong>
             <button data-edit="${i}">${t('编辑', 'Edit')}</button>
-            <button data-save="${i}" class="primary">${t('保存编辑', 'Save')}</button>
-            <button data-pdf="${i}">${t('导出 PDF', 'Export PDF')}</button>
+            <button data-save="${i}" class="primary" ${editingCard && selectedCard === i ? '' : 'hidden'}>${t('保存编辑', 'Save')}</button>
+            <button data-pdf="${i}" class="${editingCard && selectedCard === i ? '' : 'primary'}">${t('导出 PDF', 'Export PDF')}</button>
           </div>
           <div class="status-line" role="status"></div>
           <iframe class="artifact-frame" title="${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}${t('预览', ' Preview')}" scrolling="no"></iframe>
@@ -2590,7 +2600,11 @@ function mountArtifactIframes() {
         markup;
     }
 
-    if (item.dataset.bound === '1') return;
+      const saveBtn = item.querySelector(`[data-save="${idx}"]`) as HTMLButtonElement | null;
+      const pdfBtn = item.querySelector(`[data-pdf="${idx}"]`) as HTMLButtonElement | null;
+      if (saveBtn) saveBtn.hidden = !(editingCard && selectedCard === idx);
+      if (pdfBtn) pdfBtn.classList.toggle('primary', !(editingCard && selectedCard === idx));
+      if (item.dataset.bound === '1') return;
     item.dataset.bound = '1';
 
     item.querySelector(`[data-edit="${idx}"]`)?.addEventListener('click', async () => {
@@ -3073,7 +3087,7 @@ function renderLobby() {
       <div class="lobby-search-bar">
         <div class="lobby-section-head" style="margin:0">
           <h2 id="lobby-count-heading">${t(`已有小组与项目（${filteredWorkshops.length}${query || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''} 个）`, `Teams & Projects (${filteredWorkshops.length}${query || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''})`)}</h2>
-          <small>${t('点击任意卡片或「进入工作坊」切换至该小组的七步工作台', 'Click any card or "Enter Workshop" to open that team’s 7-step workspace')}</small>
+          <small>${t('点击任意卡片或「进入工作坊」切换至该小组的设计思维工作坊', 'Click any card or "Enter Workshop" to open that team’s Design Thinking workshop')}</small>
         </div>
         <div class="lobby-filter-controls">
           <div class="lobby-filter-pills">
@@ -3372,9 +3386,7 @@ function renderOverview() {
       <div class="apple-overview-title">
         <h1>${escapeHtml(showProjectSub ? workshop.title : teamLabel)}</h1>
         <p>${escapeHtml(teamLabel)}${workshop.members ? ` · ${escapeHtml(workshop.members)}` : ''} · ${t(`已完成 ${completedTotalSteps} / 7 步`, `${completedTotalSteps} / 7 completed`)}</p>
-      </div>
-      <div class="apple-overview-cta">
-        <button class="accent apple-cta-pill" id="hero-continue">${nextStepLabel}</button>
+        <div class="ov-progress-track" aria-hidden="true"><div class="ov-progress-fill" style="width:${Math.round((completedTotalSteps / 7) * 100)}%"></div></div>
       </div>
     </header>
 
@@ -3963,7 +3975,7 @@ function renderStage() {
     ];
   };
 
-  const subtasks = buildStepSubtasks();
+  const subtasks = buildStepSubtasks().map((s) => (st.confirmed ? { ...s, done: true } : s));
   const doneSubtaskCount = subtasks.filter((s) => s.done).length;
   const activeSubtask = subtasks.find((s) => !s.done) || null;
   const showPinByDefault = Boolean(activeSubtask && !st.confirmed);
@@ -4099,7 +4111,7 @@ function renderStage() {
             ${
               idx === 3
                 ? `<small style="color:var(--muted)">${t('按下方 ① → ② → (③) → ④ 顺序推进，每轮结束自动在右侧沉淀核心点子总结报告。', 'Follow ① → ② → (③) → ④ below; each round’s core ideas summary is saved automatically on the right.')}</small>`
-                : `<small style="color:var(--muted)">${t('每轮只提示当前需要的一项。当前输入：', 'One item at a time. Current focus: ')}<strong>${escapeHtml(nextField)}</strong>${t('。也可发送「确认生成产物」检查材料完整性。', '. You can also send "confirm artifacts" to check completeness.')}</small>`
+                : ''
             }`
             }
           </div>
@@ -4146,7 +4158,7 @@ function renderStage() {
                 .join('')}
             </div>`;
           })()}
-          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容，支持粘贴或直接拖拽多张图片到此输入框（超 3 张自动分批识别），Enter 发送，Shift+Enter 换行', 'Type discussion or drag & drop multiple images here (auto-batched)… Enter to send, Shift+Enter for new line')}" ${busy ? 'disabled' : ''}></textarea>
+          <textarea id="chat-input" data-step="${idx}" aria-label="${t('发送消息给 AIDT', 'Send message to AIDT')}" placeholder="${t('输入小组讨论内容或粘贴图片…（Enter 发送，Shift+Enter 换行）', 'Type discussion or paste images… (Enter to send)')}" ${busy ? 'disabled' : ''}></textarea>
           <div class="composerbar">
             <div style="display:flex;align-items:center;gap:6px">
               ${(() => {
@@ -4783,8 +4795,11 @@ function renderStage() {
 
   const conv = appEl.querySelector('#conversation') as HTMLElement;
   const convSig = `${idx}:${st.notes?.length || 0}:${pendingUserMessage ? 1 : 0}`;
-  if (shouldScrollConvToBottom || !prevScroll) {
+  if (shouldScrollConvToBottom) {
     conv.scrollTop = conv.scrollHeight;
+  } else if (!prevScroll) {
+    // On first entry to a step: stay at top for Prototype Studio or when there are no chat replies yet so headers are never clipped
+    conv.scrollTop = idx === 4 || (st.notes?.length || 0) === 0 ? 0 : conv.scrollHeight;
   } else {
     conv.scrollTop = prevScroll.top;
   }
@@ -8837,7 +8852,7 @@ function renderReportPage() {
             <div class="card-box" id="fact-card">
               <strong>${t('补充报告资料 · ', 'Add Report Details · ')}${escapeHtml(nextFactLabel)}</strong>
               <p>${t('每次补充一项。暂时没有真实材料时，可点击「标为待补」，报告将如实标注，绝不编造。', 'Add one item at a time. If you do not have real data yet, click "Mark TBD" — the report will never fabricate facts.')}</p>
-              <textarea id="fact-input" style="width:100%;min-height:80px;padding:8px;border:1px solid var(--border);border-radius:8px" placeholder="${t(`请输入${nextFact[1]}…`, `Enter ${nextFact[2]}…`)}"></textarea>
+              <textarea id="fact-input" style="width:100%;min-height:80px;padding:8px;border:1px solid var(--border);border-radius:8px" placeholder="${nextFact[0] === 'team_roles' && workshop.members ? t(`已同步小组成员：${workshop.members}，可补充各自分工…`, `Synced members: ${workshop.members}. Add each member's role…`) : t(`请输入${nextFact[1]}…`, `Enter ${nextFact[2]}…`)}"></textarea>
               <div class="actions">
                 <button class="primary" id="btn-save-fact">${t('保存这项', 'Save Item')}</button>
                 <button id="btn-skip-fact">${t('标为待补', 'Mark TBD')}</button>

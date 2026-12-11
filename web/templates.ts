@@ -431,8 +431,8 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     tips.className = 'interview-best-practices';
     tips.style.cssText = 'margin-top:4px;padding:10px 12px;background:#fcfbf8;border:1px solid #e4dfd5;border-radius:10px;font-size:11px;line-height:1.45;color:#2c2a27';
     tips.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #ece7de">
-        <strong style="font-size:12px;color:#b83a3a">💡 ${t('设计思维访谈最佳实践指南', 'Design Thinking Interview Best Practices')}</strong>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #ece7de">
+        <strong style="font-size:12px;color:#b83a3a;white-space:nowrap;flex-shrink:0">💡 ${t('设计思维访谈最佳实践指南', 'Design Thinking Interview Best Practices')}</strong>
         <span style="font-size:11px;color:#555;font-weight:600">${t('核心原则：理解用户的真实行为、痛点和需求，而不是验证自己的想法。', 'Goal: Understand real user behaviors, pain points & needs — not validate your own idea.')}</span>
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
