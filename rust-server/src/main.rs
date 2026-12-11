@@ -426,17 +426,27 @@ async fn api_image_test_sync(
         .and_then(|v| v.as_str())
         .unwrap_or("auto")
         .trim();
+    let custom_prompt = body
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     let models_dir = state.store.data_dir.join("models");
     let use_zimg = backend == "z-image-turbo"
         || (backend == "auto" && image::is_z_image_ready(&state.store.root_dir, &models_dir));
     let use_flux2 = backend == "flux2-klein-4b"
         || (!use_zimg && backend == "auto" && image::is_flux2_klein_ready(&state.store.root_dir, &models_dir));
     if use_zimg || use_flux2 {
-        let prompt = "阳光洒满的木质书桌上摆放着一只温润陶瓷咖啡杯与摊开的设计笔记本，自然窗光，极简写实产品摄影，焦点清晰";
-        let res = if use_flux2 {
-            image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, Some(424242), None, 0.75).await
+        let prompt = if !custom_prompt.is_empty() {
+            custom_prompt
         } else {
-            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, Some(424242), None, 0.75).await
+            "阳光洒满的木质书桌上摆放着一只温润陶瓷咖啡杯与摊开的设计笔记本，自然窗光，极简写实产品摄影，焦点清晰"
+        };
+        let seed_opt = if custom_prompt.is_empty() { Some(424242) } else { None };
+        let res = if use_flux2 {
+            image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, seed_opt, None, 0.75).await
+        } else {
+            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, seed_opt, None, 0.75).await
         };
         match res {
             Ok(val) => {
@@ -475,8 +485,13 @@ async fn api_image_test_sync(
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
+    let sd_prompt = if !custom_prompt.is_empty() {
+        custom_prompt
+    } else {
+        "bright sunlit ceramic coffee mug on a clean wooden desk, minimalist product photo, high key studio lighting, crisp sharp focus"
+    };
     let payload = json!({
-        "prompt": "bright sunlit ceramic coffee mug on a clean wooden desk, minimalist product photo, high key studio lighting, crisp sharp focus",
+        "prompt": sd_prompt,
         "negative_prompt": "black, dark, blurry, lowres, watermark",
         "width": 512,
         "height": 512,

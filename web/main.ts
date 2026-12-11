@@ -765,6 +765,7 @@ function stepSubtitleByIdx(idx: number): string {
 let autoSpeakReplies = true;
 let autoIntroVoice = true;
 let drawerOpen = false;
+let imageTestPromptDraft = '';
 let busy = false;
 let page = -2; // -2: lobby, -1: overview, 0..5: steps 01..06, 6: review, 7: step 07 report, 8: local models
 let renderedPage: number | null = null;
@@ -2047,12 +2048,15 @@ function renderDrawer() {
           }
           <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t(`✓ ${activeImageEngineMeta().shortName} 就绪`, `✓ ${activeImageEngineMeta().shortName} Ready`) : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t(`启动 ${activeImageEngineMeta().shortName}`, `Start ${activeImageEngineMeta().shortName}`)}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>${t('检查图片引擎', 'Check Image')}</button>
-          <button id="image-test" class="ghost" ${busy || imageTestState.testing || imageStatus.installing ? 'disabled' : ''}>${imageTestState.testing ? t('⏳ 测试生图中…', '⏳ Generating…') : t('🧪 测试生图', '🧪 Test Image')}</button>
+        </div>
+        <div class="form-row" style="margin-top:8px">
+          <input id="image-test-prompt" type="text" value="${escapeHtml(imageTestPromptDraft)}" placeholder="${t('输入测试提示词（支持中英文，留空用默认图），例：极简铅笔线条速写，老人扶着浴室扶手', 'Enter a test prompt (leave blank for default)…')}" style="flex:1;min-width:220px" />
+          <button id="image-test" class="primary" ${busy || imageTestState.testing || imageStatus.installing ? 'disabled' : ''}>${imageTestState.testing ? t('⏳ 测试生图中…', '⏳ Generating…') : t('🧪 测试生图', '🧪 Test Image')}</button>
         </div>
         ${
           imageTestState.text
             ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:${imageTestState.ok ? '#ecfdf5' : '#fef2f2'};color:${imageTestState.ok ? '#065f46' : '#991b1b'};font-size:12px;display:flex;gap:10px;align-items:center">
-                ${imageTestState.dataUrl ? `<img src="${imageTestState.dataUrl}" alt="SD test" style="width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid rgba(0,0,0,0.12);flex-shrink:0" />` : ''}
+                ${imageTestState.dataUrl ? `<img id="image-test-preview" src="${imageTestState.dataUrl}" alt="Test image" title="${t('点击放大查看', 'Click to zoom')}" style="width:112px;height:112px;object-fit:cover;border-radius:8px;border:1px solid rgba(0,0,0,0.14);flex-shrink:0;cursor:zoom-in" />` : ''}
                 <div>${escapeHtml(imageTestState.text)}</div>
               </div>`
             : ''
@@ -2201,15 +2205,25 @@ function renderDrawer() {
     render();
   });
 
+  drawerEl.querySelector('#image-test-prompt')?.addEventListener('input', (ev) => {
+    imageTestPromptDraft = (ev.target as HTMLInputElement).value;
+  });
+  drawerEl.querySelector('#image-test-preview')?.addEventListener('click', () => {
+    if (imageTestState.dataUrl) {
+      openImageLightbox(imageTestState.dataUrl, imageTestPromptDraft || t('图片引擎测试结果', 'Image Engine Test Result'));
+    }
+  });
   drawerEl.querySelector('#image-test')?.addEventListener('click', async () => {
     const port = Number((drawerEl.querySelector('#image-port') as HTMLInputElement)?.value) || imagePort || 8090;
-    imageTestState = { testing: true, text: t('正在生成 512×512 测试图（4步）…', 'Generating 512×512 test image (4 steps)…') };
+    const promptInput = drawerEl.querySelector('#image-test-prompt') as HTMLInputElement | null;
+    if (promptInput) imageTestPromptDraft = promptInput.value.trim();
+    imageTestState = { testing: true, text: t(`正在使用 ${activeImageEngineMeta().shortName} 生成测试图…`, `Generating test image with ${activeImageEngineMeta().shortName}…`) };
     renderDrawer();
     try {
       type ImageTestResult = { ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string; jobId?: string };
       const initRes = await api<ImageTestResult>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port, imageBackend, asyncJob: true }),
+        body: JSON.stringify({ port, imageBackend, prompt: imageTestPromptDraft, asyncJob: true }),
       });
       const res = initRes.jobId
         ? await pollAsyncJobWithProgress<ImageTestResult>(initRes.jobId, undefined, 300_000)
