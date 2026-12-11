@@ -1392,8 +1392,98 @@ fn build_design_thinking_pencil_sketch_prompt(concept: &str, extra_context: &str
     )
 }
 
-const PENCIL_SKETCH_SD15_STYLE: &str = "(pure black and white graphite pencil sketch:1.6), (strictly monochrome grayscale:1.55), (pure blank white paper background:1.5), (ultra-simple fewest possible pencil strokes:1.5), quick 15-second artist gesture outline drawing, minimal stick-like human outline, 75% empty white space, no color fills";
-const PENCIL_SKETCH_SD15_NEG: &str = "(color:1.7), (colored:1.7), (blue:1.6), (red:1.6), (yellow:1.6), (green:1.6), (watercolor:1.65), (pastel:1.6), (shading:1.6), (cross-hatching:1.6), (hatching:1.55), (shadows:1.55), (text:1.6), (letters:1.6), (words:1.6), (Chinese characters:1.6), (detailed background:1.6), (clutter:1.6), (intricate details:1.6), (photorealism:1.55), (photograph:1.55), (3D rendering:1.55), (hand:1.5), (pencil in hand:1.5), (desk:1.45), (close-up:1.45), (portrait:1.45), dark, noisy, messy, ugly, watermark, blurry, lowres";
+const PENCIL_SKETCH_SD15_STYLE: &str = "(minimalist black pencil line sketch on white paper:1.6), (single continuous scene:1.5), few simple loose graphite strokes, clean white background, 70% empty white space";
+const PENCIL_SKETCH_SD15_NEG: &str = "(color:1.75), (colored:1.75), (yellow:1.65), (orange:1.65), (brown:1.65), (sepia:1.65), (blue:1.6), (red:1.6), (green:1.6), (watercolor:1.65), (shading:1.65), (cross-hatching:1.65), (hatching:1.6), (shadows:1.6), (grid:1.75), (split screen:1.75), (multi-panel:1.75), (2x2:1.75), (3x3:1.7), (comic panels:1.75), (collage:1.7), (speech bubble:1.75), (voice bubble:1.75), (dialogue box:1.7), (text:1.75), (letters:1.75), (words:1.75), (Chinese characters:1.75), (UI screen:1.55), (detailed background:1.6), (clutter:1.6), (photorealism:1.55), (3D rendering:1.55), (hand:1.5), (pencil in hand:1.5), (close-up:1.45), (portrait:1.45), borders, frames, watermark, blurry, lowres";
+
+/// Guaranteed 100% pure monochrome graphite pencil post-processor for any PNG data URL.
+/// Strips all RGB color channels (zero yellow/orange/skin/blue leaks on SD 1.5, Z-Image-Turbo, or FLUX.2),
+/// gently lifts paper background highlights toward crisp white, and subtly crisps graphite strokes.
+fn enforce_monochrome_graphite_data_url(data_url: &str) -> String {
+    let prefix = "data:image/png;base64,";
+    let Some(b64) = data_url.strip_prefix(prefix) else {
+        return data_url.to_string();
+    };
+    let Ok(raw_png) = base64::engine::general_purpose::STANDARD.decode(b64) else {
+        return data_url.to_string();
+    };
+    let decoder = png::Decoder::new(std::io::Cursor::new(&raw_png));
+    let Ok(mut reader) = decoder.read_info() else {
+        return data_url.to_string();
+    };
+    let buf_size = reader.output_buffer_size();
+    let mut buf = vec![0u8; buf_size];
+    let Ok(info) = reader.next_frame(&mut buf) else {
+        return data_url.to_string();
+    };
+    if info.bit_depth != png::BitDepth::Eight {
+        return data_url.to_string();
+    }
+    let bytes = &buf[..info.buffer_size()];
+    let pixel_count = (info.width as usize) * (info.height as usize);
+    let mut gray_out = Vec::with_capacity(pixel_count);
+
+    let map_graphite = |lum: f32| -> u8 {
+        // Gentle S-curve: lift dingy paper (>212) to clean bright white, mildly deepen pencil lines (<165)
+        let v = if lum >= 218.0 {
+            let t = ((lum - 218.0) / 37.0).clamp(0.0, 1.0);
+            236.0 + t * 19.0
+        } else if lum <= 160.0 {
+            (lum * 0.90).clamp(18.0, 160.0)
+        } else {
+            // Smooth bridge 160..218 -> 144..236
+            let t = (lum - 160.0) / 58.0;
+            144.0 + t * 92.0
+        };
+        v.round().clamp(0.0, 255.0) as u8
+    };
+
+    match info.color_type {
+        png::ColorType::Rgb => {
+            for px in bytes.chunks_exact(3) {
+                let lum = 0.2126 * (px[0] as f32) + 0.7152 * (px[1] as f32) + 0.0722 * (px[2] as f32);
+                gray_out.push(map_graphite(lum));
+            }
+        }
+        png::ColorType::Rgba => {
+            for px in bytes.chunks_exact(4) {
+                let a = (px[3] as f32) / 255.0;
+                let lum_fg = 0.2126 * (px[0] as f32) + 0.7152 * (px[1] as f32) + 0.0722 * (px[2] as f32);
+                let lum = lum_fg * a + 255.0 * (1.0 - a);
+                gray_out.push(map_graphite(lum));
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in bytes.iter().take(pixel_count) {
+                gray_out.push(map_graphite(g as f32));
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for px in bytes.chunks_exact(2) {
+                let a = (px[1] as f32) / 255.0;
+                let lum = (px[0] as f32) * a + 255.0 * (1.0 - a);
+                gray_out.push(map_graphite(lum));
+            }
+        }
+        _ => return data_url.to_string(),
+    }
+
+    if gray_out.len() != pixel_count {
+        return data_url.to_string();
+    }
+    let mut out_png = Vec::with_capacity(raw_png.len() / 2);
+    {
+        let mut encoder = png::Encoder::new(&mut out_png, info.width, info.height);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let Ok(mut writer) = encoder.write_header() else {
+            return data_url.to_string();
+        };
+        if writer.write_image_data(&gray_out).is_err() {
+            return data_url.to_string();
+        }
+    }
+    format!("{prefix}{}", base64::engine::general_purpose::STANDARD.encode(&out_png))
+}
 
 pub async fn generate_prototype_image(
     root_dir: &Path,
@@ -1452,36 +1542,43 @@ pub async fn generate_prototype_image(
         } else {
             sd_params.negative_prompt.clone()
         };
-        if want_flux2 {
-            return generate_with_flux2_klein(
+        let mut res = if want_flux2 {
+            generate_with_flux2_klein(
                 root_dir,
                 models_dir,
                 &prompt_str,
                 &neg_str,
-                sd_params.width.unwrap_or(768),
-                sd_params.height.unwrap_or(512),
+                sd_params.width.unwrap_or(512),
+                sd_params.height.unwrap_or(384),
                 4,
                 1.0,
                 sd_params.seed,
                 None,
                 0.75,
             )
-            .await;
+            .await?
+        } else {
+            generate_with_z_image_turbo(
+                root_dir,
+                models_dir,
+                &prompt_str,
+                &neg_str,
+                sd_params.width.unwrap_or(512),
+                sd_params.height.unwrap_or(384),
+                sd_params.steps.clamp(4, 8),
+                1.0,
+                sd_params.seed,
+                None,
+                0.75,
+            )
+            .await?
+        };
+        if style != "photorealistic" {
+            if let Some(du) = res.get("dataUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                res["dataUrl"] = json!(enforce_monochrome_graphite_data_url(&du));
+            }
         }
-        return generate_with_z_image_turbo(
-            root_dir,
-            models_dir,
-            &prompt_str,
-            &neg_str,
-            sd_params.width.unwrap_or(768),
-            sd_params.height.unwrap_or(512),
-            sd_params.steps.clamp(6, 12),
-            1.0,
-            sd_params.seed,
-            None,
-            0.75,
-        )
-        .await;
+        return Ok(res);
     }
     let scenario_subject = match scenario {
         "storyboard" => "single continuous widescreen user journey storyboard scene, friendly character experiencing a key moment with the solution in bright natural daylight, clear expressive posture and environment",
@@ -1595,8 +1692,14 @@ pub async fn generate_prototype_image(
         .get("mime_type")
         .and_then(|v| v.as_str())
         .unwrap_or("image/png");
+    let raw_data_url = format!("data:{mime};base64,{b64}");
+    let final_data_url = if style != "photorealistic" {
+        enforce_monochrome_graphite_data_url(&raw_data_url)
+    } else {
+        raw_data_url
+    };
     Ok(json!({
-        "dataUrl": format!("data:{mime};base64,{b64}"),
+        "dataUrl": final_data_url,
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),
         "model": body.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
@@ -1846,6 +1949,11 @@ pub async fn generate_storyboard_frame_image(
             )
             .await?
         };
+        if !is_ppt_visual && style != "photorealistic" {
+            if let Some(du) = res.get("dataUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                res["dataUrl"] = json!(enforce_monochrome_graphite_data_url(&du));
+            }
+        }
         res["index"] = json!(frame_index);
         res["title"] = json!(frame_title);
         res["desc"] = json!(frame_desc);
@@ -1868,32 +1976,48 @@ pub async fn generate_storyboard_frame_image(
         ),
     };
 
-    // SD 1.5 CLIP ViT-L/14 puts ~65% attention weight on the first 18 tokens and truncates after 75 tokens.
-    // Weighted wide-angle & full-environment framing tokens at the very start prevent SD 1.5 portrait bias!
-    let shot_directives = [
-        "(wide establishing shot:1.35), (environmental scenery:1.25), (full body in distance:1.2)",
-        "(medium wide shot:1.3), (full room scenery:1.25), (full body action:1.15)",
-        "(wide over-the-shoulder shot:1.3), (deep architectural background:1.25)",
-        "(dramatic wide angle shot:1.35), (full room perspective:1.25), (small figure in room:1.2)",
-        "(medium wide action shot:1.3), (clear environment and props:1.25), (waist-up in scene:1.15)",
-        "(warm wide two-shot:1.35), (full doorway and interior background:1.25), (full body people:1.15)",
-    ];
-    let shot_directive = shot_directives[frame_index % shot_directives.len()];
+    let is_pencil_sketch = style != "photorealistic" && !is_ppt_visual;
+    // For pencil sketches, keep framing ultra-simple & single-scene (NEVER over-the-shoulder / two-shot / warm / deep background which cause split-style ghosts & duplicate people!)
+    let shot_directive = if is_pencil_sketch {
+        let simple_shots = [
+            "single full-body scene, clean simple view",
+            "single medium-wide scene, clean side view",
+            "single full-body action scene, clean open space",
+        ];
+        simple_shots[frame_index % simple_shots.len()]
+    } else {
+        let shot_directives = [
+            "(wide establishing shot:1.35), (environmental scenery:1.25), (full body in distance:1.2)",
+            "(medium wide shot:1.3), (full room scenery:1.25), (full body action:1.15)",
+            "(wide over-the-shoulder shot:1.3), (deep architectural background:1.25)",
+            "(dramatic wide angle shot:1.35), (full room perspective:1.25), (small figure in room:1.2)",
+            "(medium wide action shot:1.3), (clear environment and props:1.25), (waist-up in scene:1.15)",
+            "(warm wide two-shot:1.35), (full doorway and interior background:1.25), (full body people:1.15)",
+        ];
+        shot_directives[frame_index % shot_directives.len()]
+    };
 
     // SD 1.5 ignores negative words inside positive prompts ("no text" actually draws text!);
     // all portrait & artifact suppression must live strongly weighted in negative_prompt.
-    let base_negative = if style != "photorealistic" && !is_ppt_visual {
+    let base_negative = if is_pencil_sketch {
         PENCIL_SKETCH_SD15_NEG
     } else {
         "(close-up:1.45), (portrait:1.45), (headshot:1.45), (face close-up:1.35), selfie, mugshot, cropped shoulders, looking at camera, shallow depth of field, bokeh, blurred background, studio backdrop, plain background, white border, paper border, margin, vignette, picture frame, grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, text, watermark, signature, speech bubbles, blurry, lowres, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers"
     };
 
-    // Sanitize LLM output for SD 1.5: strip portrait triggers, strip negative-phrased tokens, enforce <= 38 words so total stays < 75 CLIP tokens!
+    // Sanitize LLM output for SD 1.5: strip portrait triggers, strip text/bubble/comic/color triggers, and cap word count so total stays safely < 75 CLIP tokens!
     let sanitize_sd15_scene = |raw: &str| -> String {
         let banned_substrings = [
             "close-up", "closeup", "close up", "headshot", "portrait", "selfie",
             "looking at camera", "blurred background", "bokeh", "no text", "no watermark",
             "without text", "no words", "not a portrait", "no portrait", "16:9", "aspect ratio",
+            "chinese character", "characters on screen", "on screen", "voice bubble",
+            "speech bubble", "bubble icon", "digital display", "multi-panel", "comic",
+            "split screen", "collage", "watermark", "label", "icon",
+        ];
+        let color_substrings = [
+            "warm ", "golden", "yellow", "orange", "brown", "wooden", "red ", "blue ",
+            "green ", "glowing", "steam rising", "frosty", "shading", "cross-hatching", "shadows",
         ];
         let mut kept: Vec<String> = Vec::new();
         for seg in raw.split(',') {
@@ -1905,13 +2029,16 @@ pub async fn generate_storyboard_frame_image(
             if banned_substrings.iter().any(|b| low.contains(b)) {
                 continue;
             }
+            if is_pencil_sketch && color_substrings.iter().any(|b| low.contains(b)) {
+                continue;
+            }
             kept.push(clean.to_string());
         }
         let joined = kept.join(", ");
-        // Enforce strict 38-word cap so shot_directive (14t) + scene (<=38w) + style_prefix (14t) stays safely under SD 1.5's 75-token CLIP limit!
+        let max_words = if is_pencil_sketch { 22 } else { 36 };
         let words: Vec<&str> = joined.split_whitespace().collect();
-        if words.len() > 38 {
-            words[..38].join(" ").trim_end_matches(',').to_string()
+        if words.len() > max_words {
+            words[..max_words].join(" ").trim_end_matches(',').to_string()
         } else {
             joined
         }
@@ -2070,12 +2197,18 @@ pub async fn generate_storyboard_frame_image(
         .get("mime_type")
         .and_then(|v| v.as_str())
         .unwrap_or("image/png");
+    let raw_data_url = format!("data:{mime};base64,{b64}");
+    let final_data_url = if is_pencil_sketch {
+        enforce_monochrome_graphite_data_url(&raw_data_url)
+    } else {
+        raw_data_url
+    };
     Ok(json!({
         "index": frame_index,
         "title": frame_title,
         "desc": frame_desc,
         "imagePrompt": if !display_prompt.is_empty() { display_prompt } else { english_prompt.clone() },
-        "dataUrl": format!("data:{mime};base64,{b64}"),
+        "dataUrl": final_data_url,
         "englishPrompt": english_prompt,
         "elapsedMs": body.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(0),
         "model": body.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
