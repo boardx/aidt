@@ -228,11 +228,11 @@ jobs:
           v = os.environ['APP_VER']
           ak, sk, sts = os.environ['OSS_AK'], os.environ['OSS_SK'], os.environ.get('OSS_STS', '').strip()
           auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
-          bucket = oss2.Bucket(auth, 'https://oss-cn-hangzhou.aliyuncs.com', 'cn-boardx')
+          bucket = oss2.Bucket(auth, 'https://oss-accelerate.aliyuncs.com', 'cn-boardx')
           for fname in [f'AIDT-Setup-{v}-x64.exe', f'AIDT-Setup-{v}-x64.exe.sha256']:
               local = os.path.join('output', 'aidt-windows', fname)
               key = f'aidt/{fname}'
-              print(f'Uploading {local} -> oss://cn-boardx/{key} ...', flush=True)
-              oss2.resumable_upload(bucket, key, local, multipart_threshold=10*1024*1024, part_size=10*1024*1024, num_threads=4)
+              print(f'Uploading {local} -> oss://cn-boardx/{key} (Global Accelerate, 16 threads) ...', flush=True)
+              oss2.resumable_upload(bucket, key, local, multipart_threshold=5*1024*1024, part_size=5*1024*1024, num_threads=16)
               print(f'Uploaded {key} OK', flush=True)
           "@

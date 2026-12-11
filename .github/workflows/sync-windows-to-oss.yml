@@ -34,18 +34,18 @@ jobs:
           sk = os.environ["OSS_SK"]
           sts = os.environ.get("OSS_STS", "").strip()
           auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
-          bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "cn-boardx")
+          bucket = oss2.Bucket(auth, "https://oss-accelerate.aliyuncs.com", "cn-boardx")
           for local in sorted(glob.glob("/tmp/release-win/AIDT-Setup-*-x64.exe*")):
               fname = os.path.basename(local)
               key = f"aidt/{fname}"
-              print(f"Uploading {fname} ({os.path.getsize(local)} bytes) -> oss://cn-boardx/{key}", flush=True)
+              print(f"Uploading {fname} ({os.path.getsize(local)} bytes) -> oss://cn-boardx/{key} (Global Accelerate, 16 threads)", flush=True)
               oss2.resumable_upload(
                   bucket,
                   key,
                   local,
-                  multipart_threshold=10 * 1024 * 1024,
-                  part_size=10 * 1024 * 1024,
-                  num_threads=4,
+                  multipart_threshold=5 * 1024 * 1024,
+                  part_size=5 * 1024 * 1024,
+                  num_threads=16,
               )
               print(f"OK: https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/{key}", flush=True)
           PY
