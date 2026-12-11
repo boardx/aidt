@@ -1383,12 +1383,10 @@ fn build_design_thinking_pencil_sketch_prompt(concept: &str, extra_context: &str
     } else {
         format!(" ({extra})")
     };
+    // Purely positive phrasing (FLUX.2 / Z-Image treat "NO X" as drawing X!):
     format!(
-        "STRICTLY 100% pure black-and-white graphite 2B pencil quick gesture sketch of {clean_concept}{extra_line} on pure blank white paper. \
-        Drawn by an artist in 15 seconds using the ABSOLUTE MINIMUM number of simple loose pencil strokes. \
-        Only sparse dark-grey/black graphite outline contours: ultra-simple minimal human figure outline + 1 simple product outline, with 75% empty blank white paper. \
-        ZERO color whatsoever (NO blue, NO red, NO yellow, NO green, NO beige, NO pastel fills, NO watercolor). \
-        NO shading, NO cross-hatching, NO shadows, NO background details, NO text, NO letters, NO Chinese characters, NO hands, NO pencil in frame."
+        "Minimalist hand-drawn black 2B graphite pencil line sketch on clean blank white sketchbook paper: {clean_concept}{extra_line}. \
+        Quick 10-second industrial designer concept doodle using very few crisp loose thin dark-grey pencil contour lines, simplified outline human figure and simple geometric product outline, uncolored monochrome line drawing, pure white paper background with generous 75% empty white space, clean storyboard single scene."
     )
 }
 
@@ -1423,16 +1421,15 @@ fn enforce_monochrome_graphite_data_url(data_url: &str) -> String {
     let mut gray_out = Vec::with_capacity(pixel_count);
 
     let map_graphite = |lum: f32| -> u8 {
-        // Gentle S-curve: lift dingy paper (>212) to clean bright white, mildly deepen pencil lines (<165)
-        let v = if lum >= 218.0 {
-            let t = ((lum - 218.0) / 37.0).clamp(0.0, 1.0);
-            236.0 + t * 19.0
-        } else if lum <= 160.0 {
-            (lum * 0.90).clamp(18.0, 160.0)
+        // Crisp sketchbook paper-lift: muddy grey paper (>204) becomes clean bright white, dark pencil lines stay sharp 2B graphite
+        let v = if lum >= 204.0 {
+            let t = ((lum - 204.0) / 51.0).clamp(0.0, 1.0);
+            244.0 + t * 11.0
+        } else if lum <= 155.0 {
+            (lum * 0.86).clamp(16.0, 155.0)
         } else {
-            // Smooth bridge 160..218 -> 144..236
-            let t = (lum - 160.0) / 58.0;
-            144.0 + t * 92.0
+            let t = (lum - 155.0) / 49.0;
+            133.0 + t * 111.0
         };
         v.round().clamp(0.0, 255.0) as u8
     };

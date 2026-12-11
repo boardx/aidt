@@ -1964,7 +1964,8 @@ function renderTopbar() {
 }
 
 function renderDrawer() {
-  if (!workshop) return;
+  drawerEl.hidden = !drawerOpen;
+  if (!drawerOpen || !workshop) return;
   const models = engineStatus.models;
   const curModel = workshop.engine.model || engineStatus.activeModel;
   const modelOptions = models.length
@@ -2106,6 +2107,15 @@ function renderDrawer() {
       renderDrawer();
     }
   };
+  if (!(window as unknown as { __aidtEscBound?: boolean }).__aidtEscBound) {
+    (window as unknown as { __aidtEscBound?: boolean }).__aidtEscBound = true;
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && drawerOpen) {
+        drawerOpen = false;
+        renderDrawer();
+      }
+    });
+  }
 
   bindSdParamsControls(drawerEl, 'drawer-sd', () => renderDrawer());
 
@@ -3327,7 +3337,21 @@ function renderOverview() {
     { en: 'Test', zh: t('测试', 'Test'), cls: 'hex-test' },
   ];
 
-  const activeWhisperIdx = nextStepTarget >= 0 && nextStepTarget <= 5 ? nextStepTarget : 0;
+  const activeWhisperIdx = nextStepTarget >= 0 && nextStepTarget <= 5 ? nextStepTarget : 5;
+  const nextStepTitle =
+    nextStepTarget <= 5
+      ? `0${nextStepTarget + 1} · ${DT_HEX_STAGES[nextStepTarget].zh}（${DT_HEX_STAGES[nextStepTarget].en}）`
+      : t('07 · 生成完整图文项目报告', '07 · Illustrated Project Report');
+  const nextStepActionDesc = (() => {
+    if (nextStepTarget === 0) return t('梳理目标用户、具体场景与核心痛点，选定 1 个设计命题并确认命题卡。', 'Frame target user, context & pain point, pick 1 proposition and confirm.');
+    if (nextStepTarget === 1) return t('先确定访谈大纲，再执行用户访谈并完成用户发现卡。', 'Confirm interview guide, conduct user interviews, and complete Discovery Cards.');
+    if (nextStepTarget === 2) return t('基于访谈综合用户画像并迭代完善，再定义开放式 HMW 设计挑战。', 'Synthesize & refine user personas, then define your HMW challenge.');
+    if (nextStepTarget === 3) return t('依次完成 Crazy 8s、白板风暴与 SCAMPER，拍照投票选出最佳方案。', 'Run Crazy 8s, Brainstorm & SCAMPER, upload board photos and pick top idea.');
+    if (nextStepTarget === 4) return t('选择故事板、UI 界面或 3D 实体形态，生成可验证原型并同步至展示板。', 'Build a Storyboard, UI, or 3D prototype for real user testing.');
+    if (nextStepTarget === 5) return t('设定测试目标，邀请真实用户试用原型并记录四象限反馈与改进项。', 'Set test goal, observe real users, and log 4-quadrant feedback & improvements.');
+    return t('核验前 6 步全部产物，一键整合生成六章图文项目报告并导出 PDF。', 'Synthesize Steps 01–06 into a complete 6-chapter illustrated PDF report.');
+  })();
+
   appEl.className = 'overview overview-apple';
   appEl.innerHTML = `
     <header class="apple-overview-head">
@@ -3341,25 +3365,32 @@ function renderOverview() {
     </header>
 
     <section class="dt-apple-canvas" aria-label="${t('设计思维六步可视化流程', 'Design Thinking Visual Flow')}">
-      <div class="dt-honeycomb-flow">
+      <div class="dt-honeycomb-flow is-flat">
         ${STEP_META.map((_meta, i) => {
           const st = workshop!.steps[i];
           const open = isUnlocked(i);
           const hex = DT_HEX_STAGES[i] || DT_HEX_STAGES[0];
+          const isCurNext = i === nextStepTarget;
           const stateCls = st.confirmed
             ? 'is-done'
             : st.needsReview
               ? 'is-warn'
-              : i === nextStepTarget
+              : isCurNext
                 ? 'is-next'
                 : !open
                   ? 'is-locked'
                   : '';
-          const statusMark = st.confirmed ? '✓' : st.needsReview ? '!' : i === nextStepTarget ? '●' : '';
+          const badgeText = st.confirmed
+            ? `0${i + 1} ✓`
+            : isCurNext
+              ? t(`0${i + 1} · 当前`, `0${i + 1} · Now`)
+              : st.needsReview
+                ? `0${i + 1} !`
+                : `0${i + 1}`;
           return `
             <div class="dt-hex-slot ${i % 2 === 1 ? 'is-low' : 'is-high'} ${stateCls}">
-              <button type="button" class="dt-hex-btn ${hex.cls} ${stateCls}" data-step="${i}" data-whisper="${escapeHtml(`0${i + 1} ${hex.zh} · ${stepSubtitleByIdx(i)}`)}" ${!open ? `disabled` : ''}>
-                <span class="dt-hex-num">0${i + 1}${statusMark ? ` ${statusMark}` : ''}</span>
+              <button type="button" class="dt-hex-btn ${hex.cls} ${stateCls}" data-step="${i}" ${!open ? `disabled` : ''}>
+                <span class="dt-hex-num">${badgeText}</span>
                 <span class="dt-hex-en">${hex.en}</span>
                 <span class="dt-hex-zh">${hex.zh}</span>
               </button>
@@ -3368,7 +3399,14 @@ function renderOverview() {
         }).join('')}
       </div>
 
-      <p class="dt-hex-whisper" id="dt-hex-whisper">0${activeWhisperIdx + 1} ${DT_HEX_STAGES[activeWhisperIdx].zh} · ${escapeHtml(stepSubtitleByIdx(activeWhisperIdx))}</p>
+      <div class="ov-next-card">
+        <div class="ov-next-info">
+          <div class="ov-next-eyebrow">${t('当前进度 · 下一步动作', 'CURRENT STEP · WHAT TO DO NEXT')}</div>
+          <div class="ov-next-title">${escapeHtml(nextStepTitle)}</div>
+          <p class="ov-next-desc">${escapeHtml(nextStepActionDesc)}</p>
+        </div>
+        <button type="button" class="primary ov-next-btn" id="ov-next-go">${nextStepLabel}</button>
+      </div>
     </section>
 
     <div class="dt-apple-report-row">
@@ -3380,28 +3418,9 @@ function renderOverview() {
     </div>
   `;
 
-  const whisperEl = appEl.querySelector('#dt-hex-whisper');
-  appEl.querySelectorAll<HTMLButtonElement>('.dt-hex-btn').forEach((btn) => {
-    btn.addEventListener('mouseenter', () => {
-      if (whisperEl && btn.dataset.whisper) whisperEl.textContent = btn.dataset.whisper;
-    });
-    btn.addEventListener('mousemove', (ev) => {
-      const rect = btn.getBoundingClientRect();
-      const x = (ev.clientX - rect.left) / rect.width;
-      const y = (ev.clientY - rect.top) / rect.height;
-      btn.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
-      btn.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
-      btn.style.setProperty('--rx', `${((0.5 - y) * 11).toFixed(2)}deg`);
-      btn.style.setProperty('--ry', `${((x - 0.5) * 13).toFixed(2)}deg`);
-    });
-    btn.addEventListener('mouseleave', () => {
-      btn.style.setProperty('--rx', '0deg');
-      btn.style.setProperty('--ry', '0deg');
-    });
-  });
-
   appEl.querySelector('#hero-switch-team')?.addEventListener('click', () => go(-2));
   appEl.querySelector('#hero-continue')?.addEventListener('click', () => go(nextStepTarget));
+  appEl.querySelector('#ov-next-go')?.addEventListener('click', () => go(nextStepTarget));
   appEl.querySelector('#hero-review')?.addEventListener('click', () => go(6));
   appEl.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
     btn.addEventListener('click', () => go(Number(btn.dataset.step)));
@@ -7253,7 +7272,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               <summary style="cursor:pointer;font-size:12px;color:var(--muted);white-space:nowrap">${t('🎯 画面提示词（中文，可微调）', '🎯 Image Prompt (Editable)')}</summary>
               <textarea class="sb-frame-prompt" rows="3" placeholder="${t('点击上方「✨ 转化为生图提示词」自动生成中文画面描述，或手动微调', 'Click Translate Prompts above or edit prompt')}" style="width:100%;margin-top:5px;font-size:12.5px;line-height:1.5;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(promptValue)}</textarea>
             </details>
-            ${frame.elapsedMs ? `<small style="display:block;margin-top:4px;color:var(--muted)">SD 1.5 + LCM · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
+            ${frame.elapsedMs ? `<small style="display:block;margin-top:4px;color:var(--muted)">${escapeHtml(frame.model || activeImageEngineMeta().shortName)} · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
           </div>
         `;
         card.addEventListener('dragstart', (e) => {

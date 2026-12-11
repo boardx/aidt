@@ -2989,7 +2989,8 @@ async fn api_step4_generate_storyboard_frame_sync(
                 ws["steps"][4]["fields"]["原型用途"] = json!(format!("用逐格分镜故事板验证「{idea}」的完整用户旅程"));
             }
             if ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-                ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格高清分镜故事板（共 {total_frames} 步 · 每步独立 SD 1.5 + LCM 单场景渲染）"));
+                let engine_name = frame.get("model").and_then(|v| v.as_str()).unwrap_or("本地图片引擎");
+                ws["steps"][4]["fields"]["展示图说明"] = json!(format!("逐格极简手绘分镜故事板（共 {total_frames} 步 · {engine_name} 单场景渲染）"));
             }
             ws["steps"][4]["canConfirm"] = json!(true);
             upsert_storyboard_gallery_entry(&mut ws, false, None);

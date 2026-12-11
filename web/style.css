@@ -5708,21 +5708,8 @@ select[data-narrator] {
   width: 212px;
   height: 188px;
   margin-left: -34px;
-  filter: drop-shadow(0 12px 20px rgba(24, 24, 27, 0.14));
-  transition:
-    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.42s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.35s ease;
-  animation: hex-wave-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  will-change: transform;
+  transition: transform 0.18s ease, opacity 0.18s ease;
 }
-
-.dt-hex-slot:nth-child(1) { animation-delay: 0.02s; }
-.dt-hex-slot:nth-child(2) { animation-delay: 0.08s; }
-.dt-hex-slot:nth-child(3) { animation-delay: 0.14s; }
-.dt-hex-slot:nth-child(4) { animation-delay: 0.20s; }
-.dt-hex-slot:nth-child(5) { animation-delay: 0.26s; }
-.dt-hex-slot:nth-child(6) { animation-delay: 0.32s; }
 
 .dt-hex-slot:first-child {
   margin-left: 0;
@@ -5736,44 +5723,25 @@ select[data-narrator] {
   margin-top: 96px;
 }
 
-/* Neighbor ripple: adjacent tiles gently make room when a tile is hovered */
-.dt-hex-slot:has(+ .dt-hex-slot:hover) {
-  transform: translateX(-6px) scale(0.985);
-}
-
-.dt-hex-slot:hover + .dt-hex-slot {
-  transform: translateX(6px) scale(0.985);
-}
-
-.dt-honeycomb-flow:hover .dt-hex-slot:not(:hover) {
-  opacity: 0.86;
-}
-
 .dt-hex-slot:hover {
-  z-index: 10;
-  opacity: 1 !important;
-  transform: translateY(-10px) scale(1.045);
-  animation: none;
+  z-index: 6;
+  transform: translateY(-4px);
 }
-
-/* Subtle museum-grade tinted shadow per phase */
-.dt-hex-slot:has(.hex-understand):hover { filter: drop-shadow(0 24px 32px rgba(79, 70, 229, 0.30)); }
-.dt-hex-slot:has(.hex-empathize):hover  { filter: drop-shadow(0 24px 32px rgba(59, 130, 246, 0.30)); }
-.dt-hex-slot:has(.hex-define):hover     { filter: drop-shadow(0 24px 32px rgba(22, 163, 74, 0.30)); }
-.dt-hex-slot:has(.hex-ideate):hover     { filter: drop-shadow(0 24px 32px rgba(234, 88, 12, 0.32)); }
-.dt-hex-slot:has(.hex-prototype):hover  { filter: drop-shadow(0 24px 32px rgba(225, 29, 72, 0.30)); }
-.dt-hex-slot:has(.hex-test):hover       { filter: drop-shadow(0 24px 32px rgba(153, 27, 27, 0.32)); }
 
 .dt-hex-slot.is-next {
-  z-index: 4;
-  animation: hex-wave-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards, hex-zen-breathe 3.8s ease-in-out 0.6s infinite;
+  z-index: 5;
+  filter: drop-shadow(0 0 0 #fff) drop-shadow(0 6px 14px rgba(24, 24, 27, 0.18));
+}
+
+.dt-hex-slot.is-locked {
+  opacity: 0.45;
+}
+
+.dt-hex-slot.is-locked:hover {
+  transform: none;
 }
 
 .dt-hex-btn {
-  --mx: 50%;
-  --my: 50%;
-  --rx: 0deg;
-  --ry: 0deg;
   width: 100%;
   height: 100%;
   border: 0 !important;
@@ -5789,59 +5757,78 @@ select[data-narrator] {
   gap: 4px;
   position: relative;
   overflow: hidden;
-  transform: perspective(700px) rotateX(var(--rx)) rotateY(var(--ry));
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease;
-  transform-style: preserve-3d;
+  transition: filter 0.16s ease, transform 0.14s ease;
+}
+
+.dt-hex-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
 }
 
 .dt-hex-btn:active:not(:disabled) {
-  transform: perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) scale(0.965) !important;
-}
-
-/* Soft ceramic top-light bevel */
-.dt-hex-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(0, 0, 0, 0.14) 100%);
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Cursor-following soft radial studio light spot */
-.dt-hex-btn::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle 110px at var(--mx) var(--my), rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.06) 45%, transparent 72%);
-  opacity: 0;
-  transition: opacity 0.28s ease;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.dt-hex-btn:hover:not(:disabled)::after {
-  opacity: 1;
+  transform: scale(0.98) !important;
 }
 
 .dt-hex-btn > * {
   position: relative;
-  z-index: 3;
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), letter-spacing 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2;
 }
 
-.dt-hex-btn:hover:not(:disabled) .dt-hex-en {
-  transform: translateY(-2px);
-  letter-spacing: 0.08em;
+.dt-hex-btn.is-next .dt-hex-num {
+  background: #ffffff;
+  color: #18181b;
+  font-weight: 800;
 }
 
-.dt-hex-btn:hover:not(:disabled) .dt-hex-num {
-  transform: translateY(-1px);
-  background: rgba(0, 0, 0, 0.28);
+/* Flat, clean next-step guidance card on Overview */
+.ov-next-card {
+  width: 100%;
+  max-width: 780px;
+  margin: 22px auto 0;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px solid #e5e2db;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
-.dt-hex-btn:hover:not(:disabled) .dt-hex-zh {
-  transform: translateY(1px);
+.ov-next-info {
+  flex: 1;
+  min-width: 240px;
+  text-align: left;
+}
+
+.ov-next-eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ea580c;
+  margin-bottom: 4px;
+}
+
+.ov-next-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #18181b;
+  margin-bottom: 4px;
+}
+
+.ov-next-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #52525b;
+}
+
+.ov-next-btn {
+  flex: 0 0 auto;
+  padding: 10px 18px !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  border-radius: 999px !important;
 }
 
 .dt-hex-btn.hex-understand,

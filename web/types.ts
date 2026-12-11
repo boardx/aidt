@@ -28,6 +28,7 @@ export interface StoryboardFrame {
   dataUrl?: string;
   englishPrompt?: string;
   elapsedMs?: number;
+  model?: string;
 }
 
 export interface StoryboardDeck {
@@ -50,6 +51,7 @@ export interface PptSlide {
   dataUrl?: string;
   englishPrompt?: string;
   elapsedMs?: number;
+  model?: string;
 }
 
 export interface PptDeck {
