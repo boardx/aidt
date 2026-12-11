@@ -1745,85 +1745,102 @@ function renderTopbar() {
   document.body.dataset.aidtBusy = busy ? '1' : '0';
   const dotState = busy ? 'busy' : engineStatus.ok ? 'ok' : 'off';
   const activeModelName = workshop?.engine.model || engineStatus.activeModel;
-  const engineLabel = busy
-    ? t('本地模型推理中…', 'Local LLM thinking…')
-    : engineStatus.ok
-      ? t(`本地模型 · ${activeModelName}`, `Local LLM · ${activeModelName}`)
-      : t('本地引擎未连接', 'Local engine offline');
-  const subtitleText =
-    page === -2 || !workshop
-      ? t('多小组工作坊管理', 'Multi-Team Workshop Manager')
-      : `${workshop.teamName ? `${workshop.teamName} · ` : ''}${workshop.title}`;
   const teamOrTitle = workshop ? workshop.teamName?.trim() || workshop.title : '';
+  const engineShort = busy
+    ? t('推理中…', 'Thinking…')
+    : engineStatus.ok
+      ? activeModelName || 'Local AI'
+      : t('未连接', 'Offline');
 
-  const backOverviewBtn = `<button class="ghost" id="btn-back-overview">${t('← 返回总览', '← Overview')}</button>`;
-  const bcAria = t('当前位置', 'Breadcrumb');
-  const bcLobbyLabel = t('小组大厅', 'Teams');
+  const DT_MINI_STAGES = [
+    { short: t('理解', 'Understand'), cls: 'hex-understand' },
+    { short: t('共情', 'Empathize'), cls: 'hex-empathize' },
+    { short: t('定义', 'Define'), cls: 'hex-define' },
+    { short: t('创意', 'Ideate'), cls: 'hex-ideate' },
+    { short: t('原型', 'Prototype'), cls: 'hex-prototype' },
+    { short: t('测试', 'Test'), cls: 'hex-test' },
+  ];
 
-  let breadcrumbHtml = '';
-  if (page >= 0 && page <= 5) {
-    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><span id="bc-overview" style="cursor:pointer">${escapeHtml(teamOrTitle)}</span><span>/</span><strong>${t(`第 0${page + 1} 步`, `Step 0${page + 1}`)} · ${escapeHtml(stepTitleByIdx(page))}</strong></nav>`;
-  } else if (page === 7) {
-    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><span id="bc-overview" style="cursor:pointer">${escapeHtml(teamOrTitle)}</span><span>/</span><strong>${t('第 07 步 · 生成项目报告', 'Step 07 · Project Report')}</strong></nav>`;
-  } else if (page === 6) {
-    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><span id="bc-overview" style="cursor:pointer">${escapeHtml(teamOrTitle)}</span><span>/</span><strong>${t('成果回顾', 'Artifacts')}</strong></nav>`;
-  } else if (page === 8) {
-    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${t('本地模型管理', 'Local Models')}</strong></nav>`;
-  } else if (page === 9) {
-    breadcrumbHtml = `${backOverviewBtn}<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${t('设计思维学习中心', 'Learning Hub')}</strong></nav>`;
-  } else if (page === -1 && workshop) {
-    breadcrumbHtml = `<nav class="breadcrumb-trail" aria-label="${bcAria}"><span id="bc-lobby" style="cursor:pointer">${bcLobbyLabel}</span><span>/</span><strong>${escapeHtml(teamOrTitle)}</strong></nav>`;
-  }
+  const inStepFlow = workshop && ((page >= 0 && page <= 5) || page === 7);
+  const miniHexDockHtml = inStepFlow
+    ? `<nav class="dt-topbar-hex-dock" aria-label="${t('当前设计思维步骤', 'Design Thinking Progress')}">
+        ${DT_MINI_STAGES.map((stMeta, i) => {
+          const st = workshop!.steps[i];
+          const isCur = page === i;
+          const isDone = Boolean(st?.confirmed);
+          const open = isUnlocked(i);
+          return `<button type="button" class="dt-mini-hex ${stMeta.cls} ${isCur ? 'is-current' : isDone ? 'is-done' : ''}" data-top-step="${i}" ${!open ? 'disabled' : ''} title="0${i + 1} · ${escapeHtml(stepTitleByIdx(i))}">
+            <span class="dt-mini-hex-shape"><i>${isDone && !isCur ? '✓' : `0${i + 1}`}</i></span>
+            <span class="dt-mini-hex-lbl">${stMeta.short}</span>
+          </button>`;
+        }).join('')}
+        <button type="button" class="dt-mini-report ${page === 7 ? 'is-current' : workshop!.report.confirmed ? 'is-done' : ''}" data-top-step="7" ${!isUnlocked(7) ? 'disabled' : ''} title="${t('07 · 项目报告', '07 · Report')}">07 ${t('报告', 'Report')}</button>
+      </nav>`
+    : '';
 
   const hasDownloadingModel = modelCatalog.some((m) => m.status === 'downloading');
 
   topbarEl.innerHTML = `
     <div class="topbar-left">
-      <div class="brand-lockup" id="nav-home" title="${t('返回小组与项目大厅', 'Back to Teams & Projects')}">
+      <div class="brand-lockup" id="nav-home" title="${t('返回小组大厅', 'Back to Teams')}">
         <img src="${LOGO_HORIZONTAL}" alt="${t('中国传媒大学 设计思维学院', 'CUC School of Design Thinking')}" />
         <span class="brand-x-sep">×</span>
         <div class="partner-lockup">
           <img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
-          <small>Powered by WorkspaceX</small>
-        </div>
-        <span class="brand-divider"></span>
-        <div class="brand-subtitle">
-          <div style="display:flex;align-items:center;gap:6px">
-            <strong>${t('AIDT 设计思维工作坊', 'AIDT Design Thinking Workshop')}</strong>
-            <span class="app-version-badge" id="btn-check-update" title="${t('点击检查新版本', 'Click to check for updates')}" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(184,58,58,0.28);letter-spacing:0.02em;line-height:1.4">v${escapeHtml(appVersion)}</span>
-          </div>
-          <small>${escapeHtml(subtitleText)}</small>
         </div>
       </div>
-      ${breadcrumbHtml}
+      ${workshop && page !== -2 ? `<button type="button" class="topbar-team-pill" id="bc-lobby" title="${t('切换小组 / 项目', 'Switch Team / Project')}">${escapeHtml(teamOrTitle)}</button>` : ''}
     </div>
+    ${miniHexDockHtml}
     <div class="topbar-right">
       ${
         appUpdateInfo?.hasUpdate
-          ? `<button class="update-pill" id="btn-open-update" type="button" title="${t(`发现新版本 v${appUpdateInfo.latestVersion}，点击一键升级`, `New version v${appUpdateInfo.latestVersion} available`)}">⬆️ ${t(`新版本 v${escapeHtml(appUpdateInfo.latestVersion)} · 升级`, `Update v${escapeHtml(appUpdateInfo.latestVersion)}`)}</button>`
+          ? `<button class="update-pill" id="btn-open-update" type="button">⬆️ v${escapeHtml(appUpdateInfo.latestVersion)}</button>`
           : ''
       }
-      <button class="engine-pill" id="btn-toggle-drawer" type="button">
+      ${workshop && page !== -2 ? `<button id="btn-overview" class="topbar-clean-btn ${page === -1 ? 'is-active' : ''}">${t('总览', 'Overview')}</button>` : ''}
+      ${workshop && page !== -2 ? `<button id="btn-review" class="topbar-clean-btn ${page === 6 ? 'is-active' : ''}">${t('成果', 'Artifacts')}</button>` : ''}
+      <button class="engine-pill topbar-clean-btn" id="btn-toggle-drawer" type="button" title="${t('本地引擎与模型状态', 'Local AI Engine')}">
         <span class="engine-dot" data-state="${dotState}"></span>
-        <span>${escapeHtml(engineLabel)}</span>
+        <span>${escapeHtml(engineShort)}</span>
       </button>
-      <button id="btn-lang-toggle" type="button" title="${t('切换中/英文界面（默认跟随系统语言）', 'Switch Chinese / English (auto-detects system locale)')}">${isEn() ? '中文' : 'EN'}</button>
-      <button id="btn-lobby" class="${page === -2 ? 'primary' : ''}">${t('小组大厅', 'Teams')}</button>
-      <button id="btn-overview" class="${page === -1 ? 'primary' : ''}">${t('项目总览', 'Overview')}</button>
-      <button id="btn-review" class="${page === 6 ? 'primary' : ''}">${t('成果回顾', 'Artifacts')}</button>
-      <button id="btn-learn" class="${page === 9 ? 'primary' : ''}">${t('📚 学习中心', '📚 Learn')}</button>
-      <button id="btn-models" class="${page === 8 ? 'primary' : ''}">${hasDownloadingModel ? t('模型管理 (下载中)', 'Models (Downloading)') : t('模型管理', 'Models')}</button>
+      <div class="topbar-more-wrap">
+        <button type="button" class="topbar-clean-btn topbar-more-btn" id="btn-more-menu" aria-label="${t('更多选项', 'More')}">···</button>
+        <div class="topbar-more-menu" id="topbar-more-menu" hidden>
+          <button type="button" id="btn-lobby">${t('🏠 小组大厅', '🏠 Teams')}</button>
+          <button type="button" id="btn-models">${hasDownloadingModel ? t('📦 模型管理（下载中）', '📦 Models (Downloading)') : t('📦 模型管理', '📦 Models')}</button>
+          <button type="button" id="btn-learn">${t('📚 学习中心', '📚 Learning Hub')}</button>
+          <button type="button" id="btn-lang-toggle">${isEn() ? '🌐 切换为中文' : '🌐 Switch to English'}</button>
+          <div class="topbar-more-sep"></div>
+          <button type="button" id="btn-check-update">${t(`检查更新 · v${escapeHtml(appVersion)}`, `Check Update · v${escapeHtml(appVersion)}`)}</button>
+        </div>
+      </div>
     </div>
   `;
 
+  const moreMenu = topbarEl.querySelector('#topbar-more-menu') as HTMLElement | null;
+  const closeMore = () => {
+    if (moreMenu) moreMenu.hidden = true;
+  };
+  topbarEl.querySelector('#btn-more-menu')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (moreMenu) moreMenu.hidden = !moreMenu.hidden;
+  });
+  document.addEventListener('click', closeMore, { once: true });
+
+  topbarEl.querySelectorAll<HTMLButtonElement>('[data-top-step]').forEach((btn) => {
+    btn.addEventListener('click', () => go(Number(btn.dataset.topStep)));
+  });
   topbarEl.querySelector('#btn-check-update')?.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    closeMore();
     void checkForAppUpdate(true);
   });
   topbarEl.querySelector('#btn-open-update')?.addEventListener('click', () => {
     openUpdateModal();
   });
   topbarEl.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
+    closeMore();
     setLang(isEn() ? 'zh' : 'en');
     renderTopbar();
     if (drawerOpen) renderDrawer();
@@ -1831,13 +1848,11 @@ function renderTopbar() {
   });
   topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-2));
   topbarEl.querySelector('#bc-lobby')?.addEventListener('click', () => go(-2));
-  topbarEl.querySelector('#bc-overview')?.addEventListener('click', () => go(-1));
-  topbarEl.querySelector('#btn-back-overview')?.addEventListener('click', () => go(-1));
-  topbarEl.querySelector('#btn-lobby')?.addEventListener('click', () => go(-2));
+  topbarEl.querySelector('#btn-lobby')?.addEventListener('click', () => { closeMore(); go(-2); });
   topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
-  topbarEl.querySelector('#btn-learn')?.addEventListener('click', () => go(9));
-  topbarEl.querySelector('#btn-models')?.addEventListener('click', () => go(8));
+  topbarEl.querySelector('#btn-learn')?.addEventListener('click', () => { closeMore(); go(9); });
+  topbarEl.querySelector('#btn-models')?.addEventListener('click', () => { closeMore(); go(8); });
   topbarEl.querySelector('#btn-toggle-drawer')?.addEventListener('click', () => {
     drawerOpen = !drawerOpen;
     drawerEl.hidden = !drawerOpen;
@@ -2903,58 +2918,33 @@ function renderOverview() {
   );
 
   const DT_HEX_STAGES = [
-    { en: 'UNDERSTAND', zh: t('理解', 'Understand'), cls: 'hex-understand' },
-    { en: 'EMPATHIZE', zh: t('共情', 'Empathize'), cls: 'hex-empathize' },
-    { en: 'DEFINE', zh: t('定义', 'Define'), cls: 'hex-define' },
-    { en: 'IDEATE', zh: t('创意', 'Ideate'), cls: 'hex-ideate' },
-    { en: 'PROTOTYPE', zh: t('原型', 'Prototype'), cls: 'hex-prototype' },
-    { en: 'TEST', zh: t('测试', 'Test'), cls: 'hex-test' },
+    { en: 'Understand', zh: t('理解', 'Understand'), cls: 'hex-understand' },
+    { en: 'Empathize', zh: t('共情', 'Empathize'), cls: 'hex-empathize' },
+    { en: 'Define', zh: t('定义', 'Define'), cls: 'hex-define' },
+    { en: 'Ideate', zh: t('创意', 'Ideate'), cls: 'hex-ideate' },
+    { en: 'Prototype', zh: t('原型', 'Prototype'), cls: 'hex-prototype' },
+    { en: 'Test', zh: t('测试', 'Test'), cls: 'hex-test' },
   ];
 
-  const overallPct = Math.round((completedTotalSteps / 7) * 100);
-  appEl.className = 'overview';
+  const activeWhisperIdx = nextStepTarget >= 0 && nextStepTarget <= 5 ? nextStepTarget : 0;
+  appEl.className = 'overview overview-apple';
   appEl.innerHTML = `
-    <div class="hero overview-hero-card">
-      <div style="flex:1;min-width:280px">
-        <span class="hero-tag">${t('中国传媒大学 · 设计思维学院 · AIDT 本地工作坊', 'CUC School of Design Thinking · AIDT Local Workshop')}</span>
-        <h1>${t('设计思维工作坊', 'Design Thinking Workshop')}</h1>
-        <div class="overview-team-bar">
-          <strong>${t('当前小组：', 'Current Team: ')}${escapeHtml(teamLabel)}</strong>
-          ${showProjectSub ? `<span class="overview-team-sep">·</span><span>${t('项目主题：', 'Topic: ')}${escapeHtml(workshop.title)}</span>` : ''}
-          ${workshop.members ? `<span class="overview-team-sep">·</span><span>${t('成员：', 'Members: ')}${escapeHtml(workshop.members)}</span>` : ''}
-        </div>
-        <p>${t(`以「理解 · 共情 · 定义 · 创意 · 原型 · 测试」六步设计思维为核心，由本机 AI 全程辅助共创并沉淀完整项目报告（已完成 ${completedTotalSteps} / 7 步）。`, `Centered on the 6-stage Design Thinking flow (Understand → Empathize → Define → Ideate → Prototype → Test) with local AI co-creation (${completedTotalSteps} / 7 steps completed).`)}</p>
-        <div class="overview-progress-wrap">
-          <div class="team-progress-bar"><div class="team-progress-fill" style="width:${overallPct}%"></div></div>
-          <span class="team-progress-pct tabular-nums">${overallPct}%</span>
-        </div>
+    <header class="apple-overview-head">
+      <div class="apple-overview-title">
+        <h1>${escapeHtml(showProjectSub ? workshop.title : teamLabel)}</h1>
+        <p>${escapeHtml(teamLabel)}${workshop.members ? ` · ${escapeHtml(workshop.members)}` : ''} · ${t(`已完成 ${completedTotalSteps} / 7 步`, `${completedTotalSteps} / 7 completed`)}</p>
       </div>
-      <div class="hero-actions">
-        <button id="hero-switch-team">${t('← 切换小组 / 项目', '← Switch Team / Project')}</button>
-        <button class="accent" id="hero-continue">${nextStepLabel}</button>
-        <button class="primary" id="hero-review">${t('成果回顾 →', 'Artifacts →')}</button>
+      <div class="apple-overview-cta">
+        <button class="accent apple-cta-pill" id="hero-continue">${nextStepLabel}</button>
       </div>
-    </div>
+    </header>
 
-    <section class="dt-honeycomb-stage" aria-label="${t('设计思维六步可视化流程', 'Design Thinking Visual Flow')}">
-      <div class="dt-honeycomb-head">
-        <div>
-          <span class="dt-honeycomb-eyebrow">${t('DESIGN THINKING PROCESS · 点击任意六边形直接进入该阶段', 'DESIGN THINKING PROCESS · CLICK ANY HEXAGON TO ENTER')}</span>
-        </div>
-        <span class="dt-honeycomb-legend">
-          <span class="dt-leg-item"><i class="dt-leg-dot is-done"></i>${t('已确认', 'Done')}</span>
-          <span class="dt-leg-item"><i class="dt-leg-dot is-next"></i>${t('推荐下一步', 'Next Up')}</span>
-          <span class="dt-leg-item"><i class="dt-leg-dot is-open"></i>${t('随时可进入', 'Available')}</span>
-        </span>
-      </div>
-
+    <section class="dt-apple-canvas" aria-label="${t('设计思维六步可视化流程', 'Design Thinking Visual Flow')}">
       <div class="dt-honeycomb-flow">
-        ${STEP_META.map((meta, i) => {
+        ${STEP_META.map((_meta, i) => {
           const st = workshop!.steps[i];
           const open = isUnlocked(i);
           const hex = DT_HEX_STAGES[i] || DT_HEX_STAGES[0];
-          const totalCards = meta.cardIndexes.length;
-          const savedCards = meta.cardIndexes.filter((ci) => Boolean(workshop!.artifacts.saved[ci])).length;
           const stateCls = st.confirmed
             ? 'is-done'
             : st.needsReview
@@ -2964,63 +2954,37 @@ function renderOverview() {
                 : !open
                   ? 'is-locked'
                   : '';
-          const statusChip = st.confirmed
-            ? t('✓ 已完成', '✓ Done')
-            : st.needsReview
-              ? t('⚠ 待复核', '⚠ Review')
-              : i === nextStepTarget
-                ? t('● 推荐下一步', '● Next')
-                : open
-                  ? `${savedCards}/${totalCards} ${t('卡片', 'cards')}`
-                  : `🔒 0${i + 1}`;
+          const statusMark = st.confirmed ? '✓' : st.needsReview ? '!' : i === nextStepTarget ? '●' : '';
           return `
             <div class="dt-hex-slot ${i % 2 === 1 ? 'is-low' : 'is-high'} ${stateCls}">
-              <button type="button" class="dt-hex-btn ${hex.cls} ${stateCls}" data-step="${i}" ${!open ? `disabled title="${t(`请先确认第 0${i} 步`, `Confirm Step 0${i} first`)}"` : `title="${escapeHtml(stepTitleByIdx(i))} — ${escapeHtml(stepSubtitleByIdx(i))}"`}>
-                <span class="dt-hex-num">0${i + 1}</span>
+              <button type="button" class="dt-hex-btn ${hex.cls} ${stateCls}" data-step="${i}" data-whisper="${escapeHtml(`0${i + 1} ${hex.zh} · ${stepSubtitleByIdx(i)}`)}" ${!open ? `disabled` : ''}>
+                <span class="dt-hex-num">0${i + 1}${statusMark ? ` ${statusMark}` : ''}</span>
                 <span class="dt-hex-en">${hex.en}</span>
-                <span class="dt-hex-zh">${escapeHtml(stepTitleByIdx(i))}</span>
-                <span class="dt-hex-chip">${statusChip}</span>
+                <span class="dt-hex-zh">${hex.zh}</span>
               </button>
             </div>
           `;
         }).join('')}
       </div>
 
-      <div class="dt-stage-summaries">
-        ${STEP_META.map((_meta, i) => {
-          const st = workshop!.steps[i];
-          const hex = DT_HEX_STAGES[i] || DT_HEX_STAGES[0];
-          return `
-            <button type="button" class="dt-stage-mini ${hex.cls} ${st.confirmed ? 'is-done' : i === nextStepTarget ? 'is-next' : ''}" data-step="${i}">
-              <div class="dt-stage-mini-top"><strong>0${i + 1} · ${hex.zh}</strong><span>${st.confirmed ? '✓' : '→'}</span></div>
-              <p>${escapeHtml(stepSubtitleByIdx(i))}</p>
-            </button>
-          `;
-        }).join('')}
-      </div>
+      <p class="dt-hex-whisper" id="dt-hex-whisper">0${activeWhisperIdx + 1} ${DT_HEX_STAGES[activeWhisperIdx].zh} · ${escapeHtml(stepSubtitleByIdx(activeWhisperIdx))}</p>
     </section>
 
-    <button type="button" class="dt-report-banner ${workshop.report.confirmed ? 'is-done' : nextStepTarget === 7 ? 'is-next' : ''}" data-step="7" ${!isUnlocked(7) ? `disabled title="${t('请先完成前六步', 'Complete Steps 01–06 first')}"` : ''}>
-      <div class="dt-report-banner-left">
-        <span class="dt-report-num">07</span>
-        <div>
-          <h2>${t('生成完整图文项目报告（PDF / Markdown）', 'Generate Illustrated Project Report (PDF / Markdown)')}</h2>
-          <p>${t('自动汇集 Understand → Test 全部六步产物卡片、用户发现、多类型原型与四象限测试反馈，一键生成印刷级 A4 图文报告。', 'Synthesize all 6 Design Thinking stages, user discoveries, multi-type prototypes, and test feedback into a print-ready A4 PDF report.')}</p>
-        </div>
-      </div>
-      <div class="dt-report-banner-right">
-        <span class="${workshop.report.confirmed ? 'badge-ok' : workshop.report.markdown ? 'badge-warn' : 'badge-next'}">
-          ${
-            workshop.report.confirmed
-              ? t('✓ 已归档 · 导出 PDF', '✓ Archived · PDF Ready')
-              : workshop.report.markdown
-                ? t('草稿待确认', 'Draft Ready')
-                : t('进入生成报告 →', 'Open Report →')
-          }
-        </span>
-      </div>
-    </button>
+    <div class="dt-apple-report-row">
+      <button type="button" class="dt-apple-report-pill ${workshop.report.confirmed ? 'is-done' : ''}" data-step="7" ${!isUnlocked(7) ? 'disabled' : ''}>
+        <span class="dt-apple-report-dot">07</span>
+        <span>${workshop.report.confirmed ? t('查看并导出项目报告（PDF）', 'View & Export Project Report (PDF)') : t('生成完整图文项目报告（PDF）', 'Generate Illustrated Project Report (PDF)')}</span>
+        <span class="dt-apple-report-arrow">→</span>
+      </button>
+    </div>
   `;
+
+  const whisperEl = appEl.querySelector('#dt-hex-whisper');
+  appEl.querySelectorAll<HTMLButtonElement>('.dt-hex-btn').forEach((btn) => {
+    btn.addEventListener('mouseenter', () => {
+      if (whisperEl && btn.dataset.whisper) whisperEl.textContent = btn.dataset.whisper;
+    });
+  });
 
   appEl.querySelector('#hero-switch-team')?.addEventListener('click', () => go(-2));
   appEl.querySelector('#hero-continue')?.addEventListener('click', () => go(nextStepTarget));

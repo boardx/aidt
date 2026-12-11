@@ -5877,3 +5877,345 @@ select[data-narrator] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ==========================================================================
+   Apple Minimalist Topbar + Centered Mini 6-Hexagon Journey Dock
+   ========================================================================== */
+#topbar {
+  min-height: 52px !important;
+  padding: 6px 18px !important;
+  flex-wrap: nowrap !important;
+  gap: 12px !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+
+.topbar-team-pill {
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  background: #f5f5f4 !important;
+  border: 1px solid #e7e5e4 !important;
+  color: #44403c !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-team-pill:hover {
+  background: #ecebe8 !important;
+  color: #18181b !important;
+}
+
+.topbar-clean-btn {
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #52525b !important;
+  white-space: nowrap;
+}
+
+.topbar-clean-btn:hover {
+  background: #f4f4f5 !important;
+  color: #18181b !important;
+}
+
+.topbar-clean-btn.is-active {
+  background: #18181b !important;
+  color: #ffffff !important;
+}
+
+.topbar-clean-btn.engine-pill {
+  background: #f4f4f5 !important;
+  border-color: #e4e4e7 !important;
+  color: #27272a !important;
+  font-size: 12px !important;
+}
+
+.topbar-more-wrap {
+  position: relative;
+}
+
+.topbar-more-btn {
+  font-weight: 800 !important;
+  letter-spacing: 0.08em;
+  padding: 5px 10px !important;
+  background: #f4f4f5 !important;
+}
+
+.topbar-more-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 184px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(20px);
+  border: 1px solid #e4e4e7;
+  border-radius: 14px;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.14);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 120;
+}
+
+.topbar-more-menu[hidden] {
+  display: none !important;
+}
+
+.topbar-more-menu button {
+  width: 100%;
+  text-align: left;
+  border: 0 !important;
+  background: transparent !important;
+  color: #27272a !important;
+  padding: 8px 10px !important;
+  border-radius: 9px !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+}
+
+.topbar-more-menu button:hover {
+  background: #f4f4f5 !important;
+  color: #09090b !important;
+}
+
+.topbar-more-sep {
+  height: 1px;
+  background: #ecebe8;
+  margin: 4px 6px;
+}
+
+/* Centered Mini 6-Hexagon Journey Dock Inside Steps 01–07 */
+.dt-topbar-hex-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f6f5f2;
+  border: 1px solid #e7e5e0;
+  flex-shrink: 0;
+}
+
+.dt-mini-hex {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px 5px 2px 2px !important;
+  border-radius: 999px !important;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  color: #71717a !important;
+}
+
+.dt-mini-hex:hover {
+  background: rgba(24, 24, 27, 0.06) !important;
+  color: #18181b !important;
+}
+
+.dt-mini-hex-shape {
+  width: 26px;
+  height: 23px;
+  clip-path: polygon(25% 2%, 75% 2%, 98% 50%, 75% 98%, 25% 98%, 2% 50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e4e4e7;
+  color: #52525b;
+  font-size: 10px;
+  font-weight: 800;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.dt-mini-hex-shape i {
+  font-style: normal;
+}
+
+.dt-mini-hex-lbl {
+  font-size: 11.5px;
+  font-weight: 600;
+  display: none;
+  white-space: nowrap;
+}
+
+.dt-mini-hex.is-done .dt-mini-hex-shape {
+  color: #ffffff;
+  opacity: 0.72;
+}
+
+.dt-mini-hex.is-done.hex-understand .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-understand .dt-mini-hex-shape { background: linear-gradient(135deg, #4338ca, #6366f1); }
+.dt-mini-hex.is-done.hex-empathize .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-empathize .dt-mini-hex-shape { background: linear-gradient(135deg, #2563eb, #60a5fa); }
+.dt-mini-hex.is-done.hex-define .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-define .dt-mini-hex-shape { background: linear-gradient(135deg, #15803d, #22c55e); }
+.dt-mini-hex.is-done.hex-ideate .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-ideate .dt-mini-hex-shape { background: linear-gradient(135deg, #ea580c, #f59e0b); }
+.dt-mini-hex.is-done.hex-prototype .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-prototype .dt-mini-hex-shape { background: linear-gradient(135deg, #e11d48, #f97316); }
+.dt-mini-hex.is-done.hex-test .dt-mini-hex-shape,
+.dt-mini-hex.is-current.hex-test .dt-mini-hex-shape { background: linear-gradient(135deg, #7f1d1d, #b91c1c); }
+
+.dt-mini-hex.is-current {
+  background: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  padding: 2px 10px 2px 3px !important;
+  color: #18181b !important;
+}
+
+.dt-mini-hex.is-current .dt-mini-hex-shape {
+  width: 28px;
+  height: 25px;
+  color: #ffffff;
+  opacity: 1;
+  transform: scale(1.06);
+}
+
+.dt-mini-hex.is-current .dt-mini-hex-lbl {
+  display: inline;
+  font-weight: 700;
+}
+
+.dt-mini-report {
+  border: 0 !important;
+  background: transparent !important;
+  color: #71717a !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  padding: 4px 8px !important;
+  border-radius: 999px !important;
+  margin-left: 2px;
+  white-space: nowrap;
+}
+
+.dt-mini-report:hover {
+  background: rgba(24, 24, 27, 0.06) !important;
+  color: #18181b !important;
+}
+
+.dt-mini-report.is-current {
+  background: #18181b !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   Apple Minimalist Overview Page (Pure Whitespace + Centerpiece Hexagons)
+   ========================================================================== */
+.overview-apple {
+  max-width: 1160px !important;
+  margin: 0 auto;
+  padding: 36px 24px 48px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+}
+
+.apple-overview-head {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 0 8px;
+}
+
+.apple-overview-title h1 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #111827;
+  line-height: 1.18;
+}
+
+.apple-overview-title p {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #71717a;
+  font-weight: 400;
+}
+
+.apple-cta-pill {
+  padding: 10px 22px !important;
+  border-radius: 999px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 6px 18px rgba(184, 58, 58, 0.24);
+}
+
+.dt-apple-canvas {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 0 8px;
+}
+
+.dt-hex-whisper {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: #52525b;
+  text-align: center;
+  min-height: 22px;
+  transition: opacity 0.2s ease;
+}
+
+.dt-apple-report-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.dt-apple-report-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 22px 10px 12px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 1px solid #e4e4e7 !important;
+  color: #18181b !important;
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.dt-apple-report-pill:hover {
+  transform: translateY(-2px);
+  border-color: #a1a1aa !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.09);
+}
+
+.dt-apple-report-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #18181b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dt-apple-report-pill.is-done .dt-apple-report-dot {
+  background: #10b981;
+}
+
+.dt-apple-report-arrow {
+  color: #71717a;
+}
