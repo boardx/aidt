@@ -2370,6 +2370,16 @@ function renderStep4RightWorkbenchHtml(): string {
       </section>
     `;
 
+  const hasBrainstormRound =
+    logs.length > 0 ||
+    (st.crazy8Sheets?.length || 0) > 0 ||
+    (st.ideas?.sketches?.length || 0) > 0 ||
+    (st.notes?.length || 0) > 0;
+  const hasStickyPhoto =
+    (st.boardPhotos?.length || 0) > 0 ||
+    (st.crazy8Sheets || []).some((s) => Boolean(s.dataUrl));
+  const canGenerateTop3 = cards.length > 0 || (hasBrainstormRound && hasStickyPhoto);
+
   const protoCardsHtml =
     cards.length > 0
       ? `
@@ -2404,18 +2414,22 @@ function renderStep4RightWorkbenchHtml(): string {
             .join('')}
         </div>
       `
-      : `
-        <p class="s4-right-hint">${t('完成一轮或多轮头脑风暴讨论后，点击上方按钮，AI 将综合所有轮次报告、Crazy 8s 草图与白板照片，在此生成 3 个候选创意原型供小组对比挑选 1 个继续往下走。', 'After one or more brainstorming rounds, click above to synthesize 3 Idea Prototypes here for your team to compare and pick 1 to advance to Step 05.')}</p>
-      `;
+      : canGenerateTop3
+        ? `<p class="s4-right-hint">${t('已收集到头脑风暴记录与白板/便利贴照片！点击上方按钮，AI 将综合所有轮次成果，在此生成 3 个候选创意原型供小组挑选。', 'Brainstorming records & board photos are ready! Click above to synthesize 3 Idea Prototypes for your team to pick from.')}</p>`
+        : `<p class="s4-right-hint">${t('请先在左侧完成 Crazy 8s、白板头脑风暴或 SCAMPER 讨论，并上传白板 / 便利贴拍照后，此处将自动解锁「一键生成 3 个候选创意原型」。', 'Complete Crazy 8s, Brainstorm, or SCAMPER on the left and upload a sticky-note/whiteboard photo to unlock 3 Idea Prototype generation here.')}</p>`;
 
   return `
     ${reportsHtml}
-    <section class="s4-right-section">
+    <section class="s4-right-section ${canGenerateTop3 ? '' : 'is-empty'}">
       <div class="s4-right-head">
         <strong>🎯 ${t('三个候选创意原型（选 1 个进入第 05 步）', 'Top 3 Idea Prototypes (Pick 1 for Step 05)')}</strong>
-        <button type="button" class="primary s4-btn-gen-protos" id="btn-s4-right-gen-protos" ${busy ? 'disabled' : ''}>
-          ${cards.length > 0 ? t('🔄 重新提炼 3 个原型', '🔄 Regenerate 3 Prototypes') : t('✨ 一键生成 3 个候选创意原型', '✨ Generate 3 Idea Prototypes')}
-        </button>
+        ${
+          canGenerateTop3
+            ? `<button type="button" class="primary s4-btn-gen-protos" id="btn-s4-right-gen-protos" ${busy ? 'disabled' : ''}>
+                ${cards.length > 0 ? t('🔄 重新提炼 3 个原型', '🔄 Regenerate 3 Prototypes') : t('✨ 一键生成 3 个候选创意原型', '✨ Generate 3 Idea Prototypes')}
+              </button>`
+            : ''
+        }
       </div>
       ${protoCardsHtml}
     </section>
@@ -3604,95 +3618,342 @@ function renderStage() {
 
   const voiceLive = voiceController.isActive();
 
-  const pillFields =
-    idx === 1 && st.ready
-      ? ['访谈对象', '想了解什么', '一句原话', '观察到的行为']
-      : STEP_META[idx].required;
-  const fieldGuideMap: Record<string, { tip: string; example: string }> = {
-    目标用户: {
-      tip: t('明确你要服务的具体人群特征（年龄、角色、典型状态），越具体越好。', 'Define who you are designing for with specific traits, role, and context.'),
-      example: t('例：75岁以上独居或半失能社区老人 / 三甲医院夜班轮值护士', 'e.g., Seniors aged 75+ living alone / ICU night-shift nurses'),
-    },
-    具体场景: {
-      tip: t('描述问题发生的真实时间、地点与当下正在做的事。', 'Describe when, where, and what the user is doing when the problem happens.'),
-      example: t('例：冬季夜间居家洗澡时 / 凌晨 3 点交接班间隙仅有 15 分钟', 'e.g., Bathing alone on winter nights / 15-min break at 3 AM shift handover'),
-    },
-    遇到的问题: {
-      tip: t('写清用户卡在哪一步、最痛苦或最担心的真实阻碍。', 'Pinpoint the exact friction, fear, or bottleneck the user faces.'),
-      example: t('例：浴室地面湿滑易跌倒、水温忽冷忽热且无人协助', 'e.g., Slippery wet floors, unstable water temperature, fear of falling alone'),
-    },
-    访谈对象: {
-      tip: t('写明你们计划或已经采访的真实用户身份与人数。', 'Specify the real participants you plan to or have interviewed.'),
-      example: t('例：3 位社区独居老人及 2 位子女照护者', 'e.g., 3 seniors living alone and 2 family caregivers'),
-    },
-    想了解什么: {
-      tip: t('列出最想通过访谈挖出的真实行为、痛点与决策依据。', 'List the real behaviors, pain points, and motivations you want to uncover.'),
-      example: t('例：了解他们洗澡前中后的真实顾虑、求助方式与现有防滑习惯', 'e.g., Their real worries before/during bathing and how they currently cope'),
-    },
-    一句原话: {
-      tip: t('摘录受访者最打动人、最能代表核心痛点的一句真实原话。', 'Capture the most revealing verbatim quote from your participant.'),
-      example: t('例：「冬天一个人进浴室我最怕摔倒，叫天天不应。」', 'e.g., "I dread stepping into the shower alone in winter—if I slip, nobody hears me."'),
-    },
-    观察到的行为: {
-      tip: t('记录受访者没说出口的动作、表情、停顿或绕路习惯。', 'Note unspoken actions, hesitations, workarounds, or emotional cues.'),
-      example: t('例：每次洗澡前会提前把手机装进塑料袋放在门口矮凳上', 'e.g., Places phone inside a plastic bag on a stool outside the shower before bathing'),
-    },
-    画像名称: {
-      tip: t('给这位典型用户起一个有画面感的姓名与角色标签。', 'Give this archetype a memorable name and role tag.'),
-      example: t('例：王桂芬 · 78岁社区独居退休教师', 'e.g., Aunt Wang · 78yo retired teacher living alone'),
-    },
-    HMW问题: {
-      tip: t('用「我们如何能够帮助 [谁] 在 [场景] 克服 [痛点]？」提出开放式创新挑战。', 'Frame an open-ended "How might we help [who] in [context] overcome [pain]?"'),
-      example: t('例：我们如何帮助独居老人在冬季居家洗浴时既安全防滑又保持尊严？', 'e.g., How might we help seniors bathe safely in winter while preserving dignity?'),
-    },
-    原型用途: {
-      tip: t('用一句话说明这个原型要帮用户完成什么核心任务。', 'State in one sentence what core job this prototype helps the user do.'),
-      example: t('例：一键恒温防滑微洗浴扶手与跌倒离线语音呼救装置', 'e.g., One-touch thermal grab bar with offline fall-detection voice alert'),
-    },
-    展示图说明: {
-      tip: t('补充原型关键交互步骤或使用场景说明，便于测试对象快速理解。', 'Explain key interactions or usage context so test users understand quickly.'),
-      example: t('例：进门红外自动暖风预热，扶手红键长按 2 秒直连社区值班室', 'e.g., Auto warm-air preheat on entry; 2s press on red grab-bar button calls help'),
-    },
-    测试目标: {
-      tip: t('本轮测试只聚焦 1 个最想验证的核心假设。', 'Focus this test round on 1 key hypothesis you want to validate.'),
-      example: t('例：验证老人在湿手状态下能否 3 秒内盲按触发求助键', 'e.g., Verify whether seniors can trigger the SOS button with wet hands in < 3s'),
-    },
-    测试发现: {
-      tip: t('记录测试中真实发生的卡点、惊喜与用户原话反馈。', 'Record real friction points, delights, and quotes observed during testing.'),
-      example: t('例：老人担心误触报警，希望增加 5 秒语音倒计时取消机制', 'e.g., Users feared false alarms and asked for a 5-second voice cancel window'),
-    },
-    优先改进项: {
-      tip: t('列出下一轮迭代最优先要改的 1–3 个具体设计动作。', 'List the top 1–3 concrete design changes for the next iteration.'),
-      example: t('例：1. 增大防误触护圈；2. 增加 5 秒语音取消播报', 'e.g., 1. Add tactile button guard; 2. Add 5s voice cancel confirmation'),
-    },
+  interface StepSubtaskItem {
+    id: string;
+    label: string;
+    done: boolean;
+    action: string;
+    showTimer?: boolean;
+    timerLabel?: string;
+  }
+
+  const buildStepSubtasks = (): StepSubtaskItem[] => {
+    if (idx === 0) {
+      const hasPain = Boolean(
+        st.candidates?.length ||
+          st.chosen ||
+          (st.fields['目标用户'] && st.fields['具体场景'] && st.fields['遇到的问题'])
+      );
+      return [
+        {
+          id: 's1-pain',
+          label: t('梳理痛点背景', 'Frame Problem'),
+          done: hasPain,
+          action: t(
+            '先讨论并输入「目标用户」「具体场景」和「遇到的问题」，AI 将帮你们提炼 3 个候选命题。',
+            'Share Target User, Context, and Core Problem so AI can craft 3 candidate propositions.'
+          ),
+          showTimer: true,
+          timerLabel: t('⏱ 5 分钟小组讨论 · 梳理痛点', '⏱ 5-Min Discussion · Frame Problem'),
+        },
+        {
+          id: 's1-choose',
+          label: t('选定设计命题', 'Pick Proposition'),
+          done: Boolean(st.chosen),
+          action: t(
+            '对比下方 3 个候选命题，可语音补充想法重新迭代，选定 1 个最聚焦的命题。',
+            'Compare the 3 candidate propositions below (iterate if needed) and pick the sharpest one.'
+          ),
+        },
+        {
+          id: 's1-confirm',
+          label: t('确认命题卡', 'Confirm Card'),
+          done: Boolean(st.confirmed),
+          action: t(
+            '核对右侧 1-1 设计命题卡无误后，点击下方「确认本步成果」进入第 02 步。',
+            'Review Card 1-1 on the right, then click Confirm below to enter Step 02.'
+          ),
+        },
+      ];
+    }
+    if (idx === 1) {
+      const interviews = st.interviews || [];
+      const hasInterviewData = interviews.some((r) =>
+        Boolean(r.transcript?.trim() || r.selectedQuote?.trim() || r.behavior?.trim())
+      );
+      const doneCards = interviews.filter((r) =>
+        Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim()))
+      ).length;
+      return [
+        {
+          id: 's2-guide',
+          label: t('确定访谈大纲', 'Interview Guide'),
+          done: Boolean(st.ready),
+          action: t(
+            '先明确采访对象与最想了解的问题，核对右侧 2-1 访谈提纲后点击「确认访谈提纲」。',
+            'Define who to interview and what to learn, then confirm Card 2-1 before interviewing.'
+          ),
+          showTimer: true,
+          timerLabel: t('⏱ 5 分钟小组讨论 · 制定访谈大纲', '⏱ 5-Min Brainstorm · Interview Guide'),
+        },
+        {
+          id: 's2-interview',
+          label: t('执行用户访谈', 'Run Interviews'),
+          done: hasInterviewData,
+          action: t(
+            '点击下方「+ 新建访谈对象」，为每位受访者现场录音或上传语音 / 文档记录。',
+            'Click "+ Add Participant" below to record live audio or upload interview transcripts/files.'
+          ),
+          showTimer: true,
+          timerLabel: t('🎙 8 分钟录音访谈（实时转录）', '🎙 8-Min Live Interview Recording'),
+        },
+        {
+          id: 's2-discovery',
+          label: t('制作用户发现卡', 'Discovery Cards'),
+          done: doneCards > 0,
+          action: t(
+            '为每位受访者提炼「用户引言」「学生观察」并配图，生成右侧 2-2 用户发现卡。',
+            'Fill in User Quote, Student Observation, and photo for each participant to build Card 2-2.'
+          ),
+        },
+        {
+          id: 's2-confirm',
+          label: t('确认进入定义', 'Confirm & Next'),
+          done: Boolean(st.confirmed),
+          action: t(
+            `右侧已汇总 ${doneCards} 张用户发现卡！可继续「+ 新建访谈对象」，或直接确认进入第 03 步。`,
+            `${doneCards} Discovery Card(s) ready on the right. Add more interviewees or confirm for Step 03.`
+          ),
+        },
+      ];
+    }
+    if (idx === 2) {
+      const candLen = (st.personaCandidates || []).length;
+      const isPersonaDone = Boolean(st.personaConfirmed || st.hmwChoice || st.confirmed);
+      return [
+        {
+          id: 's3-synth',
+          label: t('综合用户画像', 'Synthesize Personas'),
+          done: candLen > 0 || isPersonaDone,
+          action: t(
+            '基于第 02 步访谈洞察，一键综合出典型用户画像卡片（本阶段专注打磨用户画像）。',
+            'Generate typical user personas from your Step 02 interview findings first.'
+          ),
+        },
+        {
+          id: 's3-refine',
+          label: t('完善并确认画像', 'Refine Personas'),
+          done: isPersonaDone,
+          action: t(
+            `逐张审阅下方平铺的 ${candLen || ''} 位用户画像，生成或上传肖像、按需迭代，满意后再确认进入 HMW。`,
+            'Review all personas below, generate/upload portraits and iterate any details, then confirm.'
+          ),
+          showTimer: true,
+          timerLabel: t('🎙 5 分钟小组讨论 · 完善用户画像', '🎙 5-Min Discussion · Refine Personas'),
+        },
+        {
+          id: 's3-hmw',
+          label: t('定义 HMW 问题', 'Define HMW'),
+          done: Boolean(st.hmwChoice),
+          action: t(
+            '围绕已确认的用户画像，用「我们如何能够……」写出 HMW 原稿，AI 将提供 3 个开放式改写供定稿。',
+            'Draft an open-ended "How might we..." challenge grounded in your confirmed personas.'
+          ),
+          showTimer: true,
+          timerLabel: t('⏱ 5 分钟小组讨论 · 提炼 HMW', '⏱ 5-Min Discussion · Refine HMW'),
+        },
+        {
+          id: 's3-confirm',
+          label: t('确认定义成果', 'Confirm Step 03'),
+          done: Boolean(st.confirmed),
+          action: t(
+            '用户画像卡（3-1）与 HMW 问题定义卡（3-2）已齐备，核对右侧无误后确认进入第 04 步。',
+            'Persona Card (3-1) and HMW Card (3-2) are ready on the right. Confirm to enter Step 04.'
+          ),
+        },
+      ];
+    }
+    if (idx === 3) {
+      const hasSelected = Boolean(st.selectedTop3Id);
+      return [
+        {
+          id: 's4-crazy8',
+          label: t('Crazy 8s 草图', 'Crazy 8s'),
+          done: step4Stage !== 'crazy8',
+          action: t(
+            '8 分钟每人静默画出 8 个点子草图，再轮流讲解并上传本轮草图照片。',
+            '8 minutes silent sketching (8 ideas each), then share and upload your sketch photo.'
+          ),
+          showTimer: true,
+          timerLabel: t('⏱ 开启第 1 轮（8 分钟静默 + 10 分钟分享）', '⏱ Start Round 1 (8m Sketch + 10m Share)'),
+        },
+        {
+          id: 's4-brainstorm',
+          label: t('白板便利贴风暴', 'Brainstorm'),
+          done: step4Stage === 'scamper' || step4Stage === 'converge' || Boolean(st.confirmed),
+          action: t(
+            '30 分钟白板便利贴风暴（延迟评判、鼓励狂野、延伸他人点子），完成后拍照上传。',
+            '30-min whiteboard brainstorm (defer judgment, build on others), then upload photo.'
+          ),
+          showTimer: true,
+          timerLabel: t('🎙 开启第 2 轮 30 分钟风暴', '🎙 Start Round 2 Brainstorm (30m)'),
+        },
+        {
+          id: 's4-scamper',
+          label: t('SCAMPER 深化', 'SCAMPER'),
+          done: step4Stage === 'converge' || Boolean(st.confirmed),
+          action: t(
+            '用 SCAMPER 7 维度升级高潜力点子（可选），或直接跳过进入线下投票 Top 3。',
+            'Push top ideas further with SCAMPER (optional), or skip straight to Top-3 voting.'
+          ),
+          showTimer: true,
+          timerLabel: t('🎙 开启第 3 轮 SCAMPER（10 分钟）', '🎙 Start Round 3 SCAMPER (10m)'),
+        },
+        {
+          id: 's4-converge',
+          label: t('投票选定方案', 'Vote & Pick'),
+          done: Boolean(st.confirmed),
+          action: hasSelected
+            ? t(
+                '已选定推进原型的最佳点子！核对右侧点子卡片无误后，点击下方「确认本步成果」进入第 05 步。',
+                'Top idea selected! Review on the right and click Confirm below to enter Step 05.'
+              )
+            : t(
+                '把票数最多的 3 个最佳点子摆在一起拍 1 张合照上传，生成 3 张点子卡片并选定 1 个。',
+                'Upload 1 photo of your top 3 voted ideas to generate 3 Idea Cards, then pick 1.'
+              ),
+          showTimer: !hasSelected,
+          timerLabel: t('🔊 语音提醒小组线下投票 Top 3', '🔊 Speak Top-3 Voting Reminder'),
+        },
+      ];
+    }
+    if (idx === 4) {
+      const hasPlan = Boolean(
+        (st.storyboardFrames?.length || 0) > 0 ||
+          (st.storyboardGallery?.length || 0) > 0 ||
+          (st.prototypeGallery?.length || 0) > 0 ||
+          (st.forma3dGallery?.length || 0) > 0 ||
+          st.customPrototypeImage
+      );
+      const hasVisual = Boolean(
+        st.storyboardFrames?.some((f) => f.dataUrl) ||
+          st.storyboardGallery?.some((d) => d.frames?.some((f) => f.dataUrl)) ||
+          (st.prototypeGallery?.length || 0) > 0 ||
+          (st.forma3dGallery?.length || 0) > 0 ||
+          st.customPrototypeImage
+      );
+      return [
+        {
+          id: 's5-plan',
+          label: t('选择原型形态', 'Choose Format'),
+          done: hasPlan,
+          action: t(
+            '选择 Storyboard 故事板、UI 界面或 3D 实体原型，并先生成首版故事线 / 原型方案。',
+            'Choose Storyboard, UI Prototype, or 3D Product Prototype and generate your first draft.'
+          ),
+        },
+        {
+          id: 's5-build',
+          label: t('生成原型画面', 'Build Visuals'),
+          done: hasVisual,
+          action: t(
+            '一键生成单色铅笔速写分镜、UI 界面或 3D 实体模型（支持多类型、多版本同步展示在右侧）。',
+            'Generate pencil sketch panels, UI screens, or 3D models — multiple prototypes sync on the right.'
+          ),
+          showTimer: true,
+          timerLabel: t('⏱ 开始 15 分钟原型制作计时', '⏱ Start 15-Min Prototyping Timer'),
+        },
+        {
+          id: 's5-confirm',
+          label: t('确认原型展示板', 'Confirm Board'),
+          done: Boolean(st.confirmed),
+          action: t(
+            '核对右侧原型展示板（支持单图语音优化与分页预览打印），确认后进入第 06 步测试。',
+            'Review your Prototype Board on the right (voice-refine images or print per page), then confirm.'
+          ),
+        },
+      ];
+    }
+    // idx === 5 (Test)
+    return [
+      {
+        id: 's6-goal',
+        label: t('设定测试目标', 'Set Test Goal'),
+        done: Boolean(st.fields['测试目标']),
+        action: t(
+          '先在下方写下本轮用户测试最想验证的 1 个核心问题或假设。',
+          'State the 1 core assumption or question you want real users to validate.'
+        ),
+      },
+      {
+        id: 's6-feedback',
+        label: t('现场测试记反馈', 'Run User Test'),
+        done: Boolean(st.feedbackGrid || st.fields['测试发现']),
+        action: t(
+          '邀请真实用户操作原型，如实记录有效之处、卡点、疑问与新点子，生成四象限反馈表（6-2）。',
+          'Observe real users testing your prototype and capture feedback for the 4-quadrant grid.'
+        ),
+        showTimer: true,
+        timerLabel: t('🎙 10 分钟用户测试录音', '🎙 10-Min User Test Recording'),
+      },
+      {
+        id: 's6-confirm',
+        label: t('定改进并确认', 'Confirm & Improve'),
+        done: Boolean(st.confirmed),
+        action: t(
+          '核对右侧测试清单与四象限反馈表，定下优先改进措施即可确认完成进入第 07 步。',
+          'Review your Feedback Grid on the right, lock in priority improvements, and confirm.'
+        ),
+      },
+    ];
   };
-  const firstMissingKey = pillFields.find((k) => !st.fields[k]);
-  const doneFieldCount = pillFields.filter((k) => Boolean(st.fields[k])).length;
-  const fieldPillsHtml = pillFields.length
-    ? `<div class="task-strip-wrap">
-        <div class="field-pills" role="group" aria-label="${t('本步待完成任务', 'Step tasks')}">
-          <span class="task-strip-badge ${doneFieldCount === pillFields.length ? 'is-all-done' : ''}">${t('本步任务', 'Tasks')} ${doneFieldCount}/${pillFields.length}</span>
-          ${pillFields
-            .map((key) => {
-              const filled = Boolean(st.fields[key]);
-              const isFirstMissing = !filled && key === firstMissingKey;
-              const guide = fieldGuideMap[key] || {
-                tip: t(`点击查看「${key}」的填写指引并直接补充内容。`, `Click to view guidance for "${tField(key)}" and edit.`),
-                example: '',
-              };
-              const valPreview = (st.fields[key] || '').trim();
-              const hoverTitle = `${tField(key)} · ${guide.tip}${valPreview ? `\n${t('当前内容：', 'Current: ')}${valPreview.slice(0, 60)}` : ''}`;
-              return `<button type="button" class="field-pill ${filled ? 'done' : isFirstMissing ? 'current' : 'todo'}" data-field-key="${escapeHtml(key)}" title="${escapeHtml(hoverTitle)}" ${busy ? 'disabled' : ''}>
-                <span class="fp-dot">${filled ? '✓' : isFirstMissing ? '●' : '○'}</span>
-                <span>${escapeHtml(tField(key))}</span>
-                <span class="fp-hint-icon" aria-hidden="true">${filled ? '' : '▸'}</span>
-              </button>`;
-            })
-            .join('')}
+
+  const subtasks = buildStepSubtasks();
+  const doneSubtaskCount = subtasks.filter((s) => s.done).length;
+  const activeSubtask = subtasks.find((s) => !s.done) || null;
+  const showPinByDefault = Boolean(activeSubtask && !st.confirmed);
+  const initialPinTask = activeSubtask || subtasks[subtasks.length - 1];
+
+  const taskFlowDockHtml = `
+    <div class="task-strip-wrap task-flow-dock" id="task-flow-dock">
+      <div class="field-pills" role="group" aria-label="${t('本步子任务进度', 'Step subtasks')}">
+        <span class="task-strip-badge ${doneSubtaskCount === subtasks.length ? 'is-all-done' : ''}">${t('本步任务', 'Tasks')} ${doneSubtaskCount}/${subtasks.length}</span>
+        ${subtasks
+          .map((item, sIdx) => {
+            const isCurrent = activeSubtask?.id === item.id;
+            const cls = item.done ? 'done' : isCurrent ? 'current' : 'todo';
+            const chevron = sIdx < subtasks.length - 1 ? '<span class="fp-flow-sep" aria-hidden="true">›</span>' : '';
+            return `<button type="button" class="field-pill ${cls} ${showPinByDefault && isCurrent ? 'is-pin-target' : ''}" data-subtask-id="${escapeHtml(item.id)}" data-subtask-idx="${sIdx}" title="${escapeHtml(item.action)}">
+              <span class="fp-dot">${item.done ? '✓' : isCurrent ? '●' : '○'}</span>
+              <span>${escapeHtml(item.label)}</span>
+            </button>${chevron}`;
+          })
+          .join('')}
+      </div>
+      <div class="linked-pin-card" id="step-table-action-card" ${showPinByDefault ? '' : 'hidden'} data-pin-subtask="${escapeHtml(initialPinTask?.id || '')}">
+        <span class="linked-pin-arrow" aria-hidden="true"></span>
+        <div class="linked-pin-head">
+          <div class="linked-pin-text" id="linked-pin-text">
+            <span class="linked-pin-tag">${initialPinTask?.done ? t('✓ 已完成', '✓ Done') : t('📌 下一步', '📌 Next')} · ${escapeHtml(initialPinTask?.label || '')}</span>
+            <span class="linked-pin-desc">${escapeHtml(initialPinTask?.action || '')}</span>
+          </div>
+          <button type="button" class="linked-pin-close" id="btn-close-linked-pin" title="${t('收起提示', 'Hide tip')}" aria-label="${t('收起提示', 'Hide tip')}">✕</button>
         </div>
-        <div class="task-guide-popover" id="task-guide-popover" hidden></div>
-      </div>`
-    : '';
+        <div class="linked-pin-actions" id="linked-pin-actions">
+          <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer" ${initialPinTask?.showTimer ? '' : 'hidden'}>
+            ${escapeHtml(initialPinTask?.timerLabel || t('⏱ 开始小组讨论计时', '⏱ Start Team Timer'))}${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}
+          </button>
+          <button type="button" class="table-act-btn subtle-guide" id="btn-step-method-guide">
+            ${t('💡 本步方法微课', '💡 Method Guide')}
+          </button>
+        </div>
+        ${
+          st.boardPhotos?.length
+            ? `<div class="board-photo-strip">
+                ${st.boardPhotos
+                  .map(
+                    (p) => `
+                  <div class="board-photo-chip" title="${escapeHtml(p.name)}">
+                    <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" />
+                    <button type="button" class="board-photo-del" data-del-board-photo="${escapeHtml(p.id)}" title="${t('移除照片', 'Remove photo')}">×</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+      </div>
+    </div>`;
 
   const chatPanelInnerHtml = `
         <div class="facilitator-bar is-apple ${voiceLive ? 'is-live' : ''}">
@@ -3723,185 +3984,8 @@ function renderStage() {
             </div>
           </div>
         </div>
-        ${idx === 3 || (idx === 2 && !(st.personaConfirmed || st.hmwChoice || st.confirmed)) ? '' : fieldPillsHtml}
+        ${taskFlowDockHtml}
         <div class="conversation" id="conversation">
-          <div class="table-action-card" id="step-table-action-card">
-            <div class="table-action-text">${escapeHtml(
-              (() => {
-                if (idx === 0) {
-                  if (st.chosen) {
-                    return t(
-                      '📌 当前阶段 · 核对并确认命题：本轮命题已同步至右侧 1-1 卡片，核对无误后点击下方「确认本步成果」即可进入第 02 步。',
-                      '📌 Current Stage · Review Proposition: Your chosen proposition is synced to Card 1-1 on the right. Confirm below to proceed to Step 02.'
-                    );
-                  }
-                  if (st.candidates?.length) {
-                    return t(
-                      '📌 当前阶段 · 讨论并定题：请小组对比下方 3 个候选命题，可语音补充想法重新迭代，选定 1 个最聚焦的命题。',
-                      '📌 Current Stage · Compare & Pick: Discuss the 3 candidate propositions below (iterate with new ideas if needed) and pick the sharpest one.'
-                    );
-                  }
-                  return t(
-                    '📌 当前阶段 · 收集真实痛点：请小组讨论并分享「目标用户」「具体场景」和「遇到的问题」，AI 将帮你们提炼 3 个候选命题。',
-                    '📌 Current Stage · Capture Pain Points: Share Target User, Context, and Core Problem so AI can craft 3 candidate propositions.'
-                  );
-                }
-                if (idx === 1) {
-                  if (!st.ready) {
-                    return t(
-                      '📌 当前阶段 · 拟定访谈提纲：先讨论明确你们打算采访哪类用户、最想了解什么，确认访谈提纲（2-1）后再去采访用户。',
-                      '📌 Current Stage · Draft Interview Guide: Define who to interview and what to learn, then confirm Card 2-1 before interviewing.'
-                    );
-                  }
-                  const doneCnt = (st.interviews || []).filter((r) => Boolean(r.selectedQuote?.trim() && (r.behavior?.trim() || r.context?.trim()))).length;
-                  if (doneCnt > 0) {
-                    return t(
-                      `📌 当前阶段 · 汇总用户发现卡：右侧已展示全部 ${doneCnt} 张用户发现卡！可继续「+ 新建访谈对象」，或直接确认进入第 03 步。`,
-                      `📌 Current Stage · Review Discovery Cards: ${doneCnt} Discovery Card(s) shown on the right. Add more participants or confirm to enter Step 03.`
-                    );
-                  }
-                  return t(
-                    '📌 当前阶段 · 采访用户与制作发现卡：点击「+ 新建访谈对象」为每位受访者录音或上传资料，并填好他的用户发现卡（2-2）。',
-                    '📌 Current Stage · Interview & Capture: Add participants, record or upload audio/docs, and complete 1 Discovery Card per interviewee.'
-                  );
-                }
-                if (idx === 2) {
-                  const isHmwPhase = Boolean(st.personaConfirmed || st.hmwChoice || st.confirmed);
-                  const candLen = (st.personaCandidates || []).length;
-                  if (!isHmwPhase) {
-                    if (candLen === 0) {
-                      return t(
-                        '📌 当前阶段 · 综合用户画像：请先基于第 02 步访谈洞察，一键综合出典型用户画像卡片（本阶段专注讨论用户画像）。',
-                        '📌 Current Stage · Synthesize User Personas: Generate typical user personas from your Step 02 interviews first.'
-                      );
-                    }
-                    return t(
-                      `📌 当前阶段 · 完善用户画像（共 ${candLen} 位）：请逐张审阅下方平铺的用户画像，生成或上传肖像并按需点击「迭代此画像」打磨细节，全部满意后再确认进入下一阶段。`,
-                      `📌 Current Stage · Refine Personas (${candLen}): Review all personas below, generate/upload portraits and iterate any persona until ready.`
-                    );
-                  }
-                  if (!st.hmwChoice) {
-                    return t(
-                      '📌 当前阶段 · 定义 HMW 问题：用户画像已确认！现在围绕画像用「我们如何能够……」写出 HMW 原稿，AI 将提供 3 个开放式改写供定稿。',
-                      '📌 Current Stage · Define HMW Question: Personas confirmed! Now draft an open-ended "How might we..." challenge below.'
-                    );
-                  }
-                  return t(
-                    '📌 当前阶段 · 核对并确认本步：用户画像卡（3-1）与 HMW 问题定义卡（3-2）已齐备，核对右侧无误后即可确认进入第 04 步。',
-                    '📌 Current Stage · Finalize Step 03: Persona Card (3-1) and HMW Card (3-2) are ready on the right. Confirm to enter Step 04.'
-                  );
-                }
-                if (idx === 3) {
-                  if (step4Stage === 'brainstorm') {
-                    return t(
-                      '📌 第 2 轮 · 30 分钟白板便利贴风暴（IDEO 原则）：基于 Crazy 8s 贴满白板、延迟评判、鼓励狂野、延伸他人点子。',
-                      '📌 Round 2 · 30-Min Whiteboard Brainstorm (IDEO Rules): Defer judgment, build on others’ ideas, go for quantity.'
-                    );
-                  }
-                  if (step4Stage === 'scamper') {
-                    return t(
-                      '📌 第 3 轮 · SCAMPER 深化（可选）：用替代 / 合并 / 改造 / 修改 / 他用 / 消除 / 重排升级高潜力点子，或跳过直接投票 Top 3。',
-                      '📌 Round 3 · SCAMPER (Optional): Push your best ideas further across 7 lenses, or skip straight to Top-3 voting.'
-                    );
-                  }
-                  if (step4Stage === 'converge') {
-                    return t(
-                      '📌 第 4 环 · 线下投票 Top 3：把票数最多的 3 个最佳点子摆在一起拍 1 张合照上传，AI 生成 3 张独立点子卡片，挑选 1 个即进入原型制作。',
-                      '📌 Stage 4 · Offline Vote Top 3: Place your top 3 voted ideas together in 1 photo to generate 3 Idea Cards, then pick 1 for Step 05.'
-                    );
-                  }
-                  return stepTableAction;
-                }
-                if (idx === 4) {
-                  if (st.prototypeScenario === '3d-forma') {
-                    return t(
-                      '📌 第 05 步 · 3D 实体产品原型：搜索或选用最匹配的 3D 产品模板，一键生成可 360° 交互预览、支持导出 GLB 与 3D 打印 STL 的实体原型。',
-                      '📌 Step 05 · 3D Product Prototype: Search or select a matching 3D template to generate interactive GLB + 3D-printable STL models.'
-                    );
-                  }
-                  if (st.prototypeScenario === 'ppt') {
-                    return t(
-                      '📌 第 05 步 · PPT 演示文稿原型：先由 AI 推理生成每页大纲与要点，再逐页调用本地图片模型生成 16:9 幻灯片配图，并自动汇总至右侧多原型展示板。',
-                      '📌 Step 05 · PPT Pitch Deck: Let AI reason the slide outline & key bullets, then generate 16:9 slide visuals with local image models.'
-                    );
-                  }
-                  if (st.prototypeScenario === 'app') {
-                    return t(
-                      '📌 第 05 步 · UI 界面原型：选择极简 UI 或手绘线框风格，一键生成可展示的界面原型图，并与小组讨论迭代。',
-                      '📌 Step 05 · UI Prototype: Pick Minimal UI or Wireframe style and generate interface screens for testing.'
-                    );
-                  }
-                  return t(
-                    '📌 第 05 步 · Storyboard 故事板：先确认 6 格或 9 格戏剧故事线，再一键逐格生成高清单场景分镜图（也可上传手绘草图替换任意一格）。',
-                    '📌 Step 05 · Storyboard: Choose 6 or 9 dramatic scenes, then generate each panel cleanly (or upload hand-drawn sketches).'
-                  );
-                }
-                if (idx === 5) {
-                  if (!st.fields['测试目标']) {
-                    return t(
-                      '📌 当前阶段 · 设定测试目标：先在下方写下你们最想通过本次用户测试验证的 1 个核心问题或假设。',
-                      '📌 Current Stage · Set Test Goal: State the key assumption or question you want real users to validate.'
-                    );
-                  }
-                  if (!st.feedbackGrid) {
-                    return t(
-                      '📌 当前阶段 · 现场测试与记录反馈：请真实用户操作原型，如实记录有效之处、卡点、疑问与新点子，生成四象限反馈表（6-2）。',
-                      '📌 Current Stage · Run User Test & Capture Feedback: Observe real users testing your prototype and capture notes for the 4-quadrant grid.'
-                    );
-                  }
-                  return t(
-                    '📌 当前阶段 · 确定本轮改进项：核对右侧测试清单与四象限反馈表，定下优先改进措施即可确认完成！',
-                    '📌 Current Stage · Decide Priority Improvements: Review your Feedback Grid on the right and confirm key improvements.'
-                  );
-                }
-                return stepTableAction;
-              })()
-            )}</div>
-            <div class="table-action-btns">
-              <button type="button" class="table-act-btn primary-soft" id="btn-step-activity-timer">
-                ${
-                  idx === 1 && !st.ready
-                    ? t('⏱ 5 分钟小组讨论 · 制定访谈问题', '⏱ 5-Min Team Brainstorm · Interview Guide')
-                    : idx === 1 && st.ready
-                      ? t('🎙 8 分钟录音访谈（实时转录保存）', '🎙 8-Min Live Interview Recording')
-                      : idx === 2
-                        ? st.personaConfirmed || st.hmwChoice || st.confirmed
-                          ? t('⏱ 5 分钟小组讨论 · 提炼 HMW 问题', '⏱ 5-Min Discussion · Refine HMW')
-                          : t('🎙 5 分钟小组讨论 · 完善用户画像', '🎙 5-Min Discussion · Refine Personas')
-                        : idx === 3
-                          ? step4Stage === 'brainstorm'
-                            ? t('🎙 开启第 2 轮 30 分钟风暴（全新录音）', '🎙 Start Round 2 Brainstorm (30m · Fresh)')
-                            : step4Stage === 'scamper'
-                              ? t('🎙 开启第 3 轮 SCAMPER（10 分钟 · 全新录音）', '🎙 Start Round 3 SCAMPER (10m · Fresh)')
-                              : step4Stage === 'converge'
-                                ? t('🔊 语音提醒小组线下投票 Top 3', '🔊 Speak Top-3 Voting Reminder')
-                                : t('⏱ 开启第 1 轮（8 分钟静默 + 10 分钟分享录音）', '⏱ Start Round 1 (8m Sketch + 10m Share)')
-                          : t(
-                              `⏱ 开始 ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)} 分钟计时 + 自动录音`,
-                              `⏱ Start ${Math.round((STEP_ACTIVITIES[idx]?.defaultSeconds || 300) / 60)}-Min Timer + Auto-Record`
-                            )
-                }${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}
-              </button>
-              <button type="button" class="table-act-btn" id="btn-step-method-guide">
-                ${t('💡 本步方法微课', '💡 Method Guide')}
-              </button>
-            </div>
-            ${
-              st.boardPhotos?.length
-                ? `<div class="board-photo-strip">
-                    ${st.boardPhotos
-                      .map(
-                        (p) => `
-                      <div class="board-photo-chip" title="${escapeHtml(p.name)}">
-                        <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" />
-                        <button type="button" class="board-photo-del" data-del-board-photo="${escapeHtml(p.id)}" title="${t('移除照片', 'Remove photo')}">×</button>
-                      </div>`
-                      )
-                      .join('')}
-                  </div>`
-                : ''
-            }
-          </div>
           <div class="turn">
             <div class="turn-head">
               <span class="avatar">AI</span>
@@ -4332,114 +4416,82 @@ function renderStage() {
   });
   bindStageResizer();
 
-  // Interactive task pills: clicking opens an inline guided popover with tips, example, edit & voice fill!
-  const taskPopover = appEl.querySelector('#task-guide-popover') as HTMLElement | null;
-  let activeGuideKey = '';
-  let pillVoiceRec: LiveRecorderHandle | null = null;
-  appEl.querySelectorAll<HTMLButtonElement>('.field-pill[data-field-key]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.dataset.fieldKey;
-      if (!key || busy || !taskPopover) return;
-      if (activeGuideKey === key && !taskPopover.hidden) {
-        taskPopover.hidden = true;
-        activeGuideKey = '';
+  // Linked Task Strip <-> Contextual Pin Callout with dynamic upward pointer arrow
+  const taskDockEl = appEl.querySelector('#task-flow-dock') as HTMLElement | null;
+  const linkedPinCard = appEl.querySelector('#step-table-action-card') as HTMLElement | null;
+  const linkedPinText = appEl.querySelector('#linked-pin-text') as HTMLElement | null;
+  const linkedTimerBtn = appEl.querySelector('#btn-step-activity-timer') as HTMLButtonElement | null;
+  const subtaskPills = Array.from(appEl.querySelectorAll<HTMLButtonElement>('.field-pill[data-subtask-id]'));
+
+  const positionLinkedPinArrow = (targetPill: HTMLElement | null) => {
+    if (!linkedPinCard || !targetPill || linkedPinCard.hidden) return;
+    const cardRect = linkedPinCard.getBoundingClientRect();
+    const pillRect = targetPill.getBoundingClientRect();
+    if (cardRect.width <= 0 || pillRect.width <= 0) return;
+    const rawX = pillRect.left + pillRect.width / 2 - cardRect.left;
+    const clampedX = Math.max(18, Math.min(cardRect.width - 18, rawX));
+    linkedPinCard.style.setProperty('--pin-arrow-x', `${Math.round(clampedX)}px`);
+  };
+
+  let focusedSubtaskId = showPinByDefault ? initialPinTask?.id || '' : '';
+
+  const syncLinkedPinToSubtask = (targetId: string) => {
+    if (!linkedPinCard || !linkedPinText) return;
+    const task = subtasks.find((s) => s.id === targetId);
+    const pill = subtaskPills.find((p) => p.dataset.subtaskId === targetId) || null;
+    if (!task || !pill) return;
+    focusedSubtaskId = targetId;
+    linkedPinCard.hidden = false;
+    linkedPinCard.dataset.pinSubtask = targetId;
+    subtaskPills.forEach((p) => p.classList.toggle('is-pin-target', p === pill));
+    linkedPinText.innerHTML = `
+      <span class="linked-pin-tag">${task.done ? t('✓ 已完成', '✓ Done') : t('📌 下一步', '📌 Next')} · ${escapeHtml(task.label)}</span>
+      <span class="linked-pin-desc">${escapeHtml(task.action)}</span>
+    `;
+    if (linkedTimerBtn) {
+      if (task.showTimer) {
+        linkedTimerBtn.hidden = false;
+        linkedTimerBtn.textContent = `${task.timerLabel || t('⏱ 开始小组讨论计时', '⏱ Start Team Timer')}${st.boardPhotos?.length ? ` · 📷 ${st.boardPhotos.length}` : ''}`;
+      } else {
+        linkedTimerBtn.hidden = true;
+      }
+    }
+    requestAnimationFrame(() => positionLinkedPinArrow(pill));
+  };
+
+  subtaskPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const id = pill.dataset.subtaskId || '';
+      if (!id || !linkedPinCard) return;
+      if (!linkedPinCard.hidden && focusedSubtaskId === id) {
+        linkedPinCard.hidden = true;
+        focusedSubtaskId = '';
+        subtaskPills.forEach((p) => p.classList.remove('is-pin-target'));
         return;
       }
-      activeGuideKey = key;
-      const guide = fieldGuideMap[key] || {
-        tip: t(`请补充「${key}」的具体内容。`, `Provide clear details for "${tField(key)}".`),
-        example: '',
-      };
-      const curVal = (st.fields[key] || '').trim();
-      taskPopover.hidden = false;
-      taskPopover.innerHTML = `
-        <div class="tgp-head">
-          <strong>${curVal ? '✓' : '●'} ${escapeHtml(tField(key))}</strong>
-          <button type="button" class="tgp-close" aria-label="${t('关闭', 'Close')}">✕</button>
-        </div>
-        <p class="tgp-tip">${escapeHtml(guide.tip)}</p>
-        ${guide.example ? `<div class="tgp-example">${escapeHtml(guide.example)}</div>` : ''}
-        ${curVal ? `<div class="tgp-current"><span>${t('当前内容：', 'Current: ')}</span>${escapeHtml(curVal)}</div>` : ''}
-        <div class="tgp-actions">
-          <button type="button" class="tgp-btn-edit">✏️ ${curVal ? t('编辑此项', 'Edit') : t('立即填写', 'Fill In')}</button>
-          <button type="button" class="tgp-btn-voice">🎙 ${t('语音直接说', 'Speak to Fill')}</button>
-          <button type="button" class="tgp-btn-chat">💬 ${t('带入下方输入框', 'Insert to Input')}</button>
-        </div>
-      `;
-      taskPopover.querySelector('.tgp-close')?.addEventListener('click', () => {
-        if (pillVoiceRec) {
-          void pillVoiceRec.stop();
-          pillVoiceRec = null;
-        }
-        taskPopover.hidden = true;
-        activeGuideKey = '';
-      });
-      taskPopover.querySelector('.tgp-btn-edit')?.addEventListener('click', async () => {
-        const value = await showPromptDialog(
-          t(`填写「${key}」`, `Edit "${tField(key)}"`),
-          guide.tip,
-          st.fields[key] || ''
-        );
-        if (value === null) return;
-        taskPopover.hidden = true;
-        activeGuideKey = '';
-        await runStepAction(idx, { action: 'update_field', key, value }, savedIndexes);
-      });
-      taskPopover.querySelector('.tgp-btn-chat')?.addEventListener('click', () => {
-        const chatTa = appEl.querySelector('#chat-input') as HTMLTextAreaElement | null;
-        if (chatTa) {
-          const prefix = `${key}：`;
-          chatTa.value = chatTa.value.trim() ? `${chatTa.value.trim()}\n${prefix}` : prefix;
-          chatTa.focus();
-          chatTa.setSelectionRange(chatTa.value.length, chatTa.value.length);
-        }
-        taskPopover.hidden = true;
-        activeGuideKey = '';
-      });
-      const vBtn = taskPopover.querySelector('.tgp-btn-voice') as HTMLButtonElement | null;
-      let spokenBuf = '';
-      vBtn?.addEventListener('click', async () => {
-        if (pillVoiceRec) {
-          vBtn.disabled = true;
-          vBtn.textContent = t('⏳ 转写中…', '⏳ Transcribing…');
-          const h = pillVoiceRec;
-          pillVoiceRec = null;
-          try { await h.stop(); } catch {}
-          vBtn.disabled = false;
-          vBtn.classList.remove('is-recording');
-          vBtn.textContent = `🎙 ${t('语音直接说', 'Speak to Fill')}`;
-          const finalTxt = spokenBuf.trim();
-          spokenBuf = '';
-          if (finalTxt) {
-            const merged = curVal ? `${curVal}；${finalTxt}` : finalTxt;
-            taskPopover.hidden = true;
-            activeGuideKey = '';
-            await runStepAction(idx, { action: 'update_field', key, value: merged }, savedIndexes);
-          } else {
-            showToast(t('未识别到语音，请靠近麦克风重试', 'No speech detected — try again'), 'warn');
-          }
-          return;
-        }
-        voiceController.stopSpeaking();
-        if (voiceController.isActive()) voiceController.stop();
-        spokenBuf = '';
-        vBtn.classList.add('is-recording');
-        vBtn.textContent = `⏹ ${t('说完点此保存', 'Stop & Save')}`;
-        pillVoiceRec = startSenseVoiceLiveRecorder({
-          onText: (chunk) => {
-            const c = chunk.trim();
-            if (c) spokenBuf = spokenBuf ? `${spokenBuf}${c}` : c;
-          },
-          onError: (err) => {
-            pillVoiceRec = null;
-            vBtn.classList.remove('is-recording');
-            vBtn.textContent = `🎙 ${t('语音直接说', 'Speak to Fill')}`;
-            showToast(err || t('录音失败', 'Recording failed'), 'error');
-          },
-        });
-      });
+      syncLinkedPinToSubtask(id);
     });
   });
+
+  appEl.querySelector('#btn-close-linked-pin')?.addEventListener('click', () => {
+    if (!linkedPinCard) return;
+    linkedPinCard.hidden = true;
+    focusedSubtaskId = '';
+    subtaskPills.forEach((p) => p.classList.remove('is-pin-target'));
+  });
+
+  if (showPinByDefault && initialPinTask) {
+    const initPill = subtaskPills.find((p) => p.dataset.subtaskId === initialPinTask.id) || subtaskPills[0] || null;
+    requestAnimationFrame(() => positionLinkedPinArrow(initPill));
+  }
+  if (taskDockEl && typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!focusedSubtaskId || !linkedPinCard || linkedPinCard.hidden) return;
+      const pill = subtaskPills.find((p) => p.dataset.subtaskId === focusedSubtaskId) || null;
+      positionLinkedPinArrow(pill);
+    });
+    ro.observe(taskDockEl);
+  }
   appEl.querySelector('#btn-voice-toggle')?.addEventListener('click', async () => {
     if (voiceController.isActive()) {
       voiceController.stop();
@@ -8617,6 +8669,39 @@ function renderReportPage() {
   const nextFactLabel = nextFact ? t(nextFact[1], nextFact[2]) : '';
 
   const reportWordCount = rep.markdown ? rep.markdown.replace(/\s+/g, '').length : 0;
+  const repSubtasks = [
+    {
+      id: 's7-facts',
+      label: t('补充报告资料', 'Add Details'),
+      done: Boolean(!nextFact || rep.markdown),
+      action: t(
+        '回顾前 6 步成果，补充团队分工、实施进展或成效证据（暂无可点「标为待补」）。',
+        'Review Steps 01–06 and add team roles, pilot progress, or evidence (or mark TBD).'
+      ),
+    },
+    {
+      id: 's7-gen',
+      label: t('生成六章图文报告', 'Generate Report'),
+      done: Boolean(rep.markdown),
+      action: t(
+        '点击下方「本地模型生成图文报告」或「快速整合全部产物」，一键汇总全流程成果。',
+        'Click Generate AI Illustrated Report or Fast Assemble below to synthesize all 6 chapters.'
+      ),
+    },
+    {
+      id: 's7-export',
+      label: t('审阅并导出 PDF', 'Export PDF'),
+      done: Boolean(rep.confirmed),
+      action: t(
+        '核对右侧六章图文报告（支持在线编辑微调），点击右上角「导出 PDF」保存或打印。',
+        'Review the 6-chapter report on the right and click Download PDF to save or print.'
+      ),
+    },
+  ];
+  const repDoneCount = repSubtasks.filter((s) => s.done).length;
+  const repActiveTask = repSubtasks.find((s) => !s.done) || null;
+  const repShowPin = Boolean(repActiveTask);
+  const repInitTask = repActiveTask || repSubtasks[repSubtasks.length - 1];
 
   appEl.className = 'stage';
   appEl.innerHTML = `
@@ -8646,8 +8731,33 @@ function renderReportPage() {
             </div>
           </div>
         </div>
+        <div class="task-strip-wrap task-flow-dock" id="report-task-dock">
+          <div class="field-pills" role="group" aria-label="${t('本步子任务进度', 'Report subtasks')}">
+            <span class="task-strip-badge ${repDoneCount === repSubtasks.length ? 'is-all-done' : ''}">${t('本步任务', 'Tasks')} ${repDoneCount}/${repSubtasks.length}</span>
+            ${repSubtasks
+              .map((item, sIdx) => {
+                const isCur = repActiveTask?.id === item.id;
+                const cls = item.done ? 'done' : isCur ? 'current' : 'todo';
+                const chevron = sIdx < repSubtasks.length - 1 ? '<span class="fp-flow-sep" aria-hidden="true">›</span>' : '';
+                return `<button type="button" class="field-pill ${cls} ${repShowPin && isCur ? 'is-pin-target' : ''}" data-rep-subtask-id="${escapeHtml(item.id)}" title="${escapeHtml(item.action)}">
+                  <span class="fp-dot">${item.done ? '✓' : isCur ? '●' : '○'}</span>
+                  <span>${escapeHtml(item.label)}</span>
+                </button>${chevron}`;
+              })
+              .join('')}
+          </div>
+          <div class="linked-pin-card" id="report-linked-pin" ${repShowPin ? '' : 'hidden'}>
+            <span class="linked-pin-arrow" aria-hidden="true"></span>
+            <div class="linked-pin-head">
+              <div class="linked-pin-text" id="report-pin-text">
+                <span class="linked-pin-tag">${repInitTask.done ? t('✓ 已完成', '✓ Done') : t('📌 下一步', '📌 Next')} · ${escapeHtml(repInitTask.label)}</span>
+                <span class="linked-pin-desc">${escapeHtml(repInitTask.action)}</span>
+              </div>
+              <button type="button" class="linked-pin-close" id="btn-close-report-pin" title="${t('收起提示', 'Hide tip')}" aria-label="${t('收起提示', 'Hide tip')}">✕</button>
+            </div>
+          </div>
+        </div>
         <div class="conversation" id="conversation">
-          <div class="table-action-card">${t('📌 桌面白板动作：请小组一起回顾白板上的全部成果便利贴，补充团队分工、实施进展或成效证据，由引导师整合成六章项目报告并导出 PDF。', '📌 Tabletop Activity: Review all sticky notes on your whiteboard together, add team roles, pilot progress, or evidence, then synthesize into a 6-chapter PDF report.')}</div>
           <div class="turn">
             <div class="turn-head">
               <span class="avatar">AI</span>
@@ -8785,6 +8895,59 @@ function renderReportPage() {
 
   appEl.querySelector('#btn-gen-ai')?.addEventListener('click', () => triggerGen(true));
   appEl.querySelector('#btn-gen-fast')?.addEventListener('click', () => triggerGen(false));
+
+  // Step 07 linked pin arrow & pill interaction
+  const repDock = appEl.querySelector('#report-task-dock') as HTMLElement | null;
+  const repPinCard = appEl.querySelector('#report-linked-pin') as HTMLElement | null;
+  const repPinText = appEl.querySelector('#report-pin-text') as HTMLElement | null;
+  const repPills = Array.from(appEl.querySelectorAll<HTMLButtonElement>('.field-pill[data-rep-subtask-id]'));
+  const posRepArrow = (pill: HTMLElement | null) => {
+    if (!repPinCard || !pill || repPinCard.hidden) return;
+    const cRect = repPinCard.getBoundingClientRect();
+    const pRect = pill.getBoundingClientRect();
+    if (cRect.width <= 0 || pRect.width <= 0) return;
+    const x = Math.max(18, Math.min(cRect.width - 18, pRect.left + pRect.width / 2 - cRect.left));
+    repPinCard.style.setProperty('--pin-arrow-x', `${Math.round(x)}px`);
+  };
+  let repFocusedId = repShowPin ? repInitTask.id : '';
+  repPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const id = pill.dataset.repSubtaskId || '';
+      const task = repSubtasks.find((s) => s.id === id);
+      if (!task || !repPinCard || !repPinText) return;
+      if (!repPinCard.hidden && repFocusedId === id) {
+        repPinCard.hidden = true;
+        repFocusedId = '';
+        repPills.forEach((p) => p.classList.remove('is-pin-target'));
+        return;
+      }
+      repFocusedId = id;
+      repPinCard.hidden = false;
+      repPills.forEach((p) => p.classList.toggle('is-pin-target', p === pill));
+      repPinText.innerHTML = `
+        <span class="linked-pin-tag">${task.done ? t('✓ 已完成', '✓ Done') : t('📌 下一步', '📌 Next')} · ${escapeHtml(task.label)}</span>
+        <span class="linked-pin-desc">${escapeHtml(task.action)}</span>
+      `;
+      requestAnimationFrame(() => posRepArrow(pill));
+    });
+  });
+  appEl.querySelector('#btn-close-report-pin')?.addEventListener('click', () => {
+    if (!repPinCard) return;
+    repPinCard.hidden = true;
+    repFocusedId = '';
+    repPills.forEach((p) => p.classList.remove('is-pin-target'));
+  });
+  if (repShowPin) {
+    const p = repPills.find((el) => el.dataset.repSubtaskId === repInitTask.id) || repPills[0] || null;
+    requestAnimationFrame(() => posRepArrow(p));
+  }
+  if (repDock && typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!repFocusedId || !repPinCard || repPinCard.hidden) return;
+      posRepArrow(repPills.find((el) => el.dataset.repSubtaskId === repFocusedId) || null);
+    });
+    ro.observe(repDock);
+  }
 
   const body = appEl.querySelector('#report-body') as HTMLElement;
   const actions = document.createElement('div');
