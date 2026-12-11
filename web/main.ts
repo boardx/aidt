@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.43';
+let appVersion = '2.2.44';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;

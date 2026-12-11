@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::Store;
 
@@ -6247,6 +6247,116 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
+fn active_web_dist_dir(data_dir: &Path) -> Option<PathBuf> {
+    let dir = data_dir.join("web-dist");
+    if !dir.join("index.html").is_file() {
+        return None;
+    }
+    let ver = fs::read_to_string(dir.join(".version")).ok()?;
+    let ver = ver.trim();
+    if ver.is_empty() {
+        return None;
+    }
+    let app_ver = env!("CARGO_PKG_VERSION");
+    let newer_semver = parse_semver(ver) > parse_semver(app_ver);
+    let same_base_hotfix = ver.starts_with(&format!("{app_ver}-web."));
+    if newer_semver || same_base_hotfix {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
+async fn sync_web_bundle_if_needed(data_dir: PathBuf) -> Value {
+    let app_ver = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent(format!("AIDT/{app_ver}"))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let manifest_url = format!(
+        "https://files.workspacex.cn/aidt/latest.json?t={}",
+        chrono::Utc::now().timestamp()
+    );
+    let resp = match client.get(&manifest_url).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return json!({ "updated": false, "reason": "manifest_unreachable" }),
+    };
+    let m = match resp.json::<Value>().await {
+        Ok(v) => v,
+        Err(_) => return json!({ "updated": false, "reason": "manifest_invalid" }),
+    };
+    let Some(wb) = m.get("webBundle") else {
+        return json!({ "updated": false, "reason": "no_web_bundle" });
+    };
+    let web_ver = wb.get("version").and_then(|x| x.as_str()).unwrap_or("").trim();
+    let web_url = wb.get("url").and_then(|x| x.as_str()).unwrap_or("").trim();
+    let min_app = wb.get("minAppVersion").and_then(|x| x.as_str()).unwrap_or(app_ver).trim();
+    if web_ver.is_empty() || web_url.is_empty() {
+        return json!({ "updated": false, "reason": "incomplete_web_bundle" });
+    }
+    if parse_semver(app_ver) < parse_semver(min_app) {
+        return json!({ "updated": false, "reason": "requires_full_installer", "minAppVersion": min_app });
+    }
+    let eligible = parse_semver(web_ver) > parse_semver(app_ver)
+        || web_ver.starts_with(&format!("{app_ver}-web."));
+    if !eligible {
+        return json!({ "updated": false, "reason": "already_bundled" });
+    }
+    let current_hot = fs::read_to_string(data_dir.join("web-dist").join(".version"))
+        .unwrap_or_default();
+    if current_hot.trim() == web_ver {
+        return json!({ "updated": false, "reason": "already_synced", "webVersion": web_ver });
+    }
+
+    let dl_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent(format!("AIDT/{app_ver}"))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let bytes = match dl_client.get(web_url).send().await {
+        Ok(r) if r.status().is_success() => match r.bytes().await {
+            Ok(b) if !b.is_empty() => b,
+            _ => return json!({ "updated": false, "reason": "download_read_failed" }),
+        },
+        _ => return json!({ "updated": false, "reason": "download_failed" }),
+    };
+
+    let archive_path = data_dir.join("web-dist-staging.tar.gz");
+    let staging_dir = data_dir.join("web-dist-staging");
+    let target_dir = data_dir.join("web-dist");
+    let _ = fs::remove_dir_all(&staging_dir);
+    if fs::create_dir_all(&staging_dir).is_err() || fs::write(&archive_path, &bytes).is_err() {
+        return json!({ "updated": false, "reason": "io_write_failed" });
+    }
+
+    let status = tokio::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(&staging_dir)
+        .status()
+        .await;
+    let _ = fs::remove_file(&archive_path);
+    if !matches!(status, Ok(s) if s.success()) || !staging_dir.join("index.html").is_file() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return json!({ "updated": false, "reason": "extract_failed" });
+    }
+    let _ = fs::write(staging_dir.join(".version"), web_ver);
+    let _ = fs::remove_dir_all(&target_dir);
+    if fs::rename(&staging_dir, &target_dir).is_err() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return json!({ "updated": false, "reason": "swap_failed" });
+    }
+    println!("[web-hot-update] 前端热更新已就绪: {web_ver}");
+    json!({ "updated": true, "webVersion": web_ver })
+}
+
+async fn api_update_web_sync(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(sync_web_bundle_if_needed(state.store.data_dir.clone()).await)
+}
+
 async fn static_handler(
     State(state): State<Arc<AppState>>,
     req_headers: HeaderMap,
@@ -6257,10 +6367,13 @@ async fn static_handler(
     if rel.contains("..") {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let candidates = [
-        state.store.root_dir.join("dist").join(rel),
-        state.store.root_dir.join("public").join(rel),
-    ];
+    let hot_dist = active_web_dist_dir(&state.store.data_dir);
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
+    if let Some(ref hd) = hot_dist {
+        candidates.push(hd.join(rel));
+    }
+    candidates.push(state.store.root_dir.join("dist").join(rel));
+    candidates.push(state.store.root_dir.join("public").join(rel));
     for p in candidates {
         if p.is_file() {
             if let Ok(bytes) = fs::read(&p) {
@@ -6323,7 +6436,10 @@ async fn static_handler(
     {
         return (StatusCode::NOT_FOUND, "Asset Not Found").into_response();
     }
-    let index_html = state.store.root_dir.join("dist").join("index.html");
+    let index_html = hot_dist
+        .map(|d| d.join("index.html"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| state.store.root_dir.join("dist").join("index.html"));
     if let Ok(bytes) = fs::read(&index_html) {
         let mut headers = HeaderMap::new();
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
@@ -6388,6 +6504,10 @@ async fn main() {
                 let _ = voice::start_minicpm_voice(&root_for_voice, 8088).await;
             }
         });
+        let data_for_web_sync = state.store.data_dir.clone();
+        tokio::spawn(async move {
+            let _ = sync_web_bundle_if_needed(data_for_web_sync).await;
+        });
     }
 
     let app = Router::new()
@@ -6396,6 +6516,7 @@ async fn main() {
         .route("/api/update/status", get(api_update_status))
         .route("/api/update/download", post(api_update_download))
         .route("/api/update/install", post(api_update_install))
+        .route("/api/update/web-sync", post(api_update_web_sync))
         .route("/api/engine/status", get(api_engine_status))
         .route("/api/engine/start", post(api_engine_start))
         .route("/api/engine/test", post(api_engine_test))

@@ -29,6 +29,11 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-server
+
       - name: Build Rust server (release)
         shell: pwsh
         working-directory: rust-server
@@ -179,36 +184,6 @@ jobs:
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
           "$hash  AIDT-Setup-$v-x64.exe" | Set-Content -Path "$exe.sha256" -Encoding Ascii -NoNewline
           Get-Content "$exe.sha256"
-
-      - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aidt-windows-installer
-          path: |
-            output/aidt-windows/AIDT-Setup-${{ steps.ver.outputs.version }}-x64.exe
-            output/aidt-windows/AIDT-Setup-${{ steps.ver.outputs.version }}-x64.exe.sha256
-          if-no-files-found: error
-
-      - name: Attach installer to GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APP_VER: ${{ steps.ver.outputs.version }}
-        run: |
-          $v = $env:APP_VER
-          $files = @(
-            "output/aidt-windows/AIDT-Setup-$v-x64.exe",
-            "output/aidt-windows/AIDT-Setup-$v-x64.exe.sha256"
-          )
-          gh release view "v$v" *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload "v$v" @files --clobber
-          } else {
-            gh release create "v$v" @files --title "AIDT v$v" --notes "AIDT v$v Windows x64 installer"
-          }
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
 
       - name: Upload Windows installer directly to Aliyun OSS (Hangzhou)
         shell: pwsh
