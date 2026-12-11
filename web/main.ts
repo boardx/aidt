@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.45';
+let appVersion = '2.2.46';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -3016,16 +3016,19 @@ function createPerImageVoiceOptimizeButton(opts: {
   let captured = '';
   let recording = false;
 
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     if (recording) {
       recording = false;
       btn.classList.remove('is-recording');
-      btn.textContent = idleLabel;
+      btn.disabled = true;
+      btn.textContent = t('⏳ 转写中…', '⏳ Transcribing…');
       const h = recHandle;
       recHandle = null;
       try {
-        h?.stop();
+        await h?.stop();
       } catch {}
+      btn.disabled = false;
+      btn.textContent = idleLabel;
       const finalText = captured.trim();
       captured = '';
       if (finalText) {
@@ -3037,6 +3040,8 @@ function createPerImageVoiceOptimizeButton(opts: {
       return;
     }
 
+    voiceController.stopSpeaking();
+    if (voiceController.isActive()) voiceController.stop();
     captured = '';
     recording = true;
     btn.classList.add('is-recording');
@@ -4182,41 +4187,26 @@ function createOptionIterationPanel(opts: {
   micBtn.disabled = Boolean(opts.disabled);
 
   let localRec = false;
-  let webRec: any = null;
-  let prevNativeCb: any = null;
+  let liveHandle: LiveRecorderHandle | null = null;
   let baseText = '';
 
-  const stopLocalSpeech = () => {
+  const stopLocalSpeech = async () => {
     if (!localRec) return;
     localRec = false;
     micBtn.classList.remove('is-recording');
-    micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
+    micBtn.textContent = t('⏳ 转写中…', '⏳ Transcribing…');
     if (activeIterSpeechStop === stopLocalSpeech) activeIterSpeechStop = null;
-    if ((window as any).webkit?.messageHandlers?.aidtSpeech) {
-      try {
-        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'stop' });
-      } catch {}
-      if (prevNativeCb) {
-        (window as any).__aidtNativeSpeechEvent = prevNativeCb;
-      } else {
-        try {
-          delete (window as any).__aidtNativeSpeechEvent;
-        } catch {}
-      }
-      prevNativeCb = null;
-    }
-    if (webRec) {
-      try {
-        webRec.onend = null;
-        webRec.stop();
-      } catch {}
-      webRec = null;
-    }
+    const h = liveHandle;
+    liveHandle = null;
+    try {
+      await h?.stop();
+    } catch {}
+    micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
   };
 
   micBtn.addEventListener('click', () => {
     if (localRec) {
-      stopLocalSpeech();
+      void stopLocalSpeech();
       return;
     }
     activeIterSpeechStop?.();
@@ -4224,78 +4214,32 @@ function createOptionIterationPanel(opts: {
     if (voiceController.isActive()) voiceController.stop();
 
     baseText = ta.value.trim();
-    const hasNative = Boolean((window as any).webkit?.messageHandlers?.aidtSpeech);
-    if (hasNative) {
-      localRec = true;
-      activeIterSpeechStop = stopLocalSpeech;
-      micBtn.classList.add('is-recording');
-      micBtn.textContent = t('⏹ 停止录音', '⏹ Stop');
-      prevNativeCb = (window as any).__aidtNativeSpeechEvent || null;
-      (window as any).__aidtNativeSpeechEvent = (ev: { type: string; text?: string; message?: string }) => {
-        if (!localRec) return;
-        if (ev.type === 'interim' && typeof ev.text === 'string') {
-          const joined = baseText ? `${baseText} ${ev.text.trim()}` : ev.text.trim();
-          ta.value = joined;
-          iterDraftByKey.set(opts.draftKey, joined);
-        } else if (ev.type === 'final' && typeof ev.text === 'string') {
-          const clean = ev.text.trim();
-          if (clean) {
-            baseText = baseText ? `${baseText} ${clean}` : clean;
-            ta.value = baseText;
-            iterDraftByKey.set(opts.draftKey, baseText);
-          }
-        } else if (ev.type === 'error') {
-          showToast(ev.message || t('语音识别未就绪，可直接打字输入', 'Speech unavailable, please type instead'), 'error');
-          stopLocalSpeech();
+    localRec = true;
+    activeIterSpeechStop = stopLocalSpeech;
+    micBtn.classList.add('is-recording');
+    micBtn.textContent = t('⏹ 停止录音（离线识别中）', '⏹ Stop (Listening)');
+    liveHandle = startSenseVoiceLiveRecorder({
+      onText: (chunk) => {
+        const clean = chunk.trim();
+        if (!clean) return;
+        baseText = baseText ? `${baseText} ${clean}` : clean;
+        ta.value = baseText;
+        iterDraftByKey.set(opts.draftKey, baseText);
+      },
+      onStatus: (stMsg) => {
+        if (localRec) {
+          micBtn.textContent = `⏹ ${t('停止录音', 'Stop')} · ${stMsg}`;
         }
-      };
-      try {
-        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'start', locale: getSpeechLocale() });
-        (window as any).webkit.messageHandlers.aidtSpeech.postMessage({ action: 'setMuted', muted: false });
-      } catch {
-        stopLocalSpeech();
-      }
-      return;
-    }
-
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      showToast(t('当前浏览器不支持语音输入，请直接打字补充想法', 'Speech input not supported here; please type your idea'), 'warn');
-      return;
-    }
-    try {
-      const rec = new SR();
-      rec.lang = getSpeechLocale();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onresult = (event: any) => {
-        if (!localRec) return;
-        let interim = '';
-        let finalStr = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const r = event.results[i];
-          const txt = String(r?.[0]?.transcript || '');
-          if (r.isFinal) finalStr += txt;
-          else interim += txt;
-        }
-        if (finalStr.trim()) {
-          baseText = baseText ? `${baseText} ${finalStr.trim()}` : finalStr.trim();
-        }
-        const combined = interim.trim() ? (baseText ? `${baseText} ${interim.trim()}` : interim.trim()) : baseText;
-        ta.value = combined;
-        iterDraftByKey.set(opts.draftKey, combined);
-      };
-      rec.onerror = () => stopLocalSpeech();
-      rec.onend = () => stopLocalSpeech();
-      rec.start();
-      webRec = rec;
-      localRec = true;
-      activeIterSpeechStop = stopLocalSpeech;
-      micBtn.classList.add('is-recording');
-      micBtn.textContent = t('⏹ 停止录音', '⏹ Stop');
-    } catch {
-      showToast(t('无法启动语音录音，请检查麦克风权限', 'Unable to start voice recording'), 'error');
-    }
+      },
+      onError: (errMsg) => {
+        localRec = false;
+        liveHandle = null;
+        if (activeIterSpeechStop === stopLocalSpeech) activeIterSpeechStop = null;
+        micBtn.classList.remove('is-recording');
+        micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
+        showToast(errMsg || t('无法启动语音录音，请检查麦克风权限或点击右上角测麦克风', 'Unable to start voice recording'), 'error');
+      },
+    });
   });
 
   const submitBtn = document.createElement('button');
@@ -4303,8 +4247,12 @@ function createOptionIterationPanel(opts: {
   submitBtn.className = 'primary';
   submitBtn.textContent = opts.buttonLabel;
   submitBtn.disabled = Boolean(opts.disabled);
-  submitBtn.addEventListener('click', () => {
-    stopLocalSpeech();
+  submitBtn.addEventListener('click', async () => {
+    if (localRec) {
+      submitBtn.disabled = true;
+      await stopLocalSpeech();
+      submitBtn.disabled = false;
+    }
     const feedback = ta.value.trim();
     iterDraftByKey.delete(opts.draftKey);
     void opts.onSubmit(feedback);
