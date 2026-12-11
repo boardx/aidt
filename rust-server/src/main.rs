@@ -388,6 +388,37 @@ async fn api_image_test(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> Response {
+    if body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        set_async_job(&job_id, json!({ "status": "running", "stage": "正在加载本地生图模型并生成 512×512 测试图…" }));
+        let job_id_bg = job_id.clone();
+        tokio::spawn(async move {
+            let resp = api_image_test_sync(state, body).await;
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 40 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            if status.is_success() {
+                set_async_job(&job_id_bg, json!({ "status": "done", "result": parsed }));
+            } else {
+                let err_msg = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("生图测试失败")
+                    .to_string();
+                set_async_job(&job_id_bg, json!({ "status": "error", "error": err_msg }));
+            }
+        });
+        return Json(json!({ "async": true, "jobId": job_id })).into_response();
+    }
+    api_image_test_sync(state, body).await
+}
+
+async fn api_image_test_sync(
+    state: Arc<AppState>,
+    body: Value,
+) -> Response {
     let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
     let backend = body
         .get("imageBackend")
@@ -405,7 +436,7 @@ async fn api_image_test(
         let res = if use_flux2 {
             image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, Some(424242), None, 0.75).await
         } else {
-            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 8, 1.0, Some(424242), None, 0.75).await
+            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, Some(424242), None, 0.75).await
         };
         match res {
             Ok(val) => {

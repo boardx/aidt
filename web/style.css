@@ -5676,12 +5676,25 @@ select[data-narrator] {
   pointer-events: none;
 }
 
-.dt-hex-btn.hex-understand { background: linear-gradient(135deg, #4338ca 0%, #6366f1 100%); }
-.dt-hex-btn.hex-empathize  { background: linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%); }
-.dt-hex-btn.hex-define     { background: linear-gradient(135deg, #15803d 0%, #22c55e 100%); }
-.dt-hex-btn.hex-ideate     { background: linear-gradient(135deg, #ea580c 0%, #f59e0b 100%); }
-.dt-hex-btn.hex-prototype  { background: linear-gradient(135deg, #e11d48 0%, #f97316 100%); }
-.dt-hex-btn.hex-test       { background: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 100%); }
+.dt-hex-btn.hex-understand,
+.dt-hex-btn.hex-understand:hover,
+.dt-hex-btn.hex-understand:active { background: linear-gradient(135deg, #4338ca 0%, #6366f1 100%) !important; color: #ffffff !important; }
+.dt-hex-btn.hex-empathize,
+.dt-hex-btn.hex-empathize:hover,
+.dt-hex-btn.hex-empathize:active  { background: linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%) !important; color: #ffffff !important; }
+.dt-hex-btn.hex-define,
+.dt-hex-btn.hex-define:hover,
+.dt-hex-btn.hex-define:active     { background: linear-gradient(135deg, #15803d 0%, #22c55e 100%) !important; color: #ffffff !important; }
+.dt-hex-btn.hex-ideate,
+.dt-hex-btn.hex-ideate:hover,
+.dt-hex-btn.hex-ideate:active     { background: linear-gradient(135deg, #ea580c 0%, #f59e0b 100%) !important; color: #ffffff !important; }
+.dt-hex-btn.hex-prototype,
+.dt-hex-btn.hex-prototype:hover,
+.dt-hex-btn.hex-prototype:active  { background: linear-gradient(135deg, #e11d48 0%, #f97316 100%) !important; color: #ffffff !important; }
+.dt-hex-btn.hex-test,
+.dt-hex-btn.hex-test:hover,
+.dt-hex-btn.hex-test:active       { background: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 100%) !important; color: #ffffff !important; }
+.dt-hex-btn:hover { filter: brightness(1.07); }
 
 .dt-hex-num {
   font-size: 11px;
@@ -6030,11 +6043,12 @@ select[data-narrator] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: #e4e4e7;
-  color: #52525b;
+  background: #e5e7eb;
+  color: #9ca3af;
   font-size: 10px;
   font-weight: 800;
-  transition: transform 0.2s ease, background 0.2s ease;
+  opacity: 0.78;
+  transition: transform 0.2s ease, background 0.2s ease, opacity 0.2s ease;
 }
 
 .dt-mini-hex-shape i {
@@ -6048,42 +6062,42 @@ select[data-narrator] {
   white-space: nowrap;
 }
 
+/* Completed steps: unmistakable vivid emerald green with crisp white ✓ */
 .dt-mini-hex.is-done .dt-mini-hex-shape {
-  color: #ffffff;
-  opacity: 0.72;
+  background: linear-gradient(135deg, #15803d 0%, #22c55e 100%) !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  box-shadow: 0 1px 4px rgba(22, 163, 74, 0.35);
 }
 
-.dt-mini-hex.is-done.hex-understand .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-understand .dt-mini-hex-shape { background: linear-gradient(135deg, #4338ca, #6366f1); }
-.dt-mini-hex.is-done.hex-empathize .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-empathize .dt-mini-hex-shape { background: linear-gradient(135deg, #2563eb, #60a5fa); }
-.dt-mini-hex.is-done.hex-define .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-define .dt-mini-hex-shape { background: linear-gradient(135deg, #15803d, #22c55e); }
-.dt-mini-hex.is-done.hex-ideate .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-ideate .dt-mini-hex-shape { background: linear-gradient(135deg, #ea580c, #f59e0b); }
-.dt-mini-hex.is-done.hex-prototype .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-prototype .dt-mini-hex-shape { background: linear-gradient(135deg, #e11d48, #f97316); }
-.dt-mini-hex.is-done.hex-test .dt-mini-hex-shape,
-.dt-mini-hex.is-current.hex-test .dt-mini-hex-shape { background: linear-gradient(135deg, #7f1d1d, #b91c1c); }
+/* Current active step: bold dark capsule + illuminated signature step color */
+.dt-mini-hex.is-current.hex-understand .dt-mini-hex-shape { background: linear-gradient(135deg, #4338ca, #6366f1) !important; }
+.dt-mini-hex.is-current.hex-empathize .dt-mini-hex-shape  { background: linear-gradient(135deg, #2563eb, #60a5fa) !important; }
+.dt-mini-hex.is-current.hex-define .dt-mini-hex-shape     { background: linear-gradient(135deg, #15803d, #22c55e) !important; }
+.dt-mini-hex.is-current.hex-ideate .dt-mini-hex-shape     { background: linear-gradient(135deg, #ea580c, #f59e0b) !important; }
+.dt-mini-hex.is-current.hex-prototype .dt-mini-hex-shape  { background: linear-gradient(135deg, #e11d48, #f97316) !important; }
+.dt-mini-hex.is-current.hex-test .dt-mini-hex-shape       { background: linear-gradient(135deg, #7f1d1d, #b91c1c) !important; }
 
-.dt-mini-hex.is-current {
-  background: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  padding: 2px 10px 2px 3px !important;
-  color: #18181b !important;
+.dt-mini-hex.is-current,
+.dt-mini-hex.is-current:hover {
+  background: #18181b !important;
+  box-shadow: 0 2px 10px rgba(24, 24, 27, 0.22);
+  padding: 2px 11px 2px 3px !important;
+  color: #ffffff !important;
 }
 
 .dt-mini-hex.is-current .dt-mini-hex-shape {
   width: 28px;
   height: 25px;
-  color: #ffffff;
-  opacity: 1;
-  transform: scale(1.06);
+  color: #ffffff !important;
+  opacity: 1 !important;
+  transform: scale(1.05);
 }
 
 .dt-mini-hex.is-current .dt-mini-hex-lbl {
   display: inline;
   font-weight: 700;
+  color: #ffffff !important;
 }
 
 .dt-mini-report {

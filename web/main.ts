@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.46';
+let appVersion = '2.2.47';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -2052,10 +2052,14 @@ function renderDrawer() {
     imageTestState = { testing: true, text: t('正在生成 512×512 测试图（4步）…', 'Generating 512×512 test image (4 steps)…') };
     renderDrawer();
     try {
-      const res = await api<{ ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string }>('/api/image/test', {
+      type ImageTestResult = { ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string; jobId?: string };
+      const initRes = await api<ImageTestResult>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port, imageBackend }),
+        body: JSON.stringify({ port, imageBackend, asyncJob: true }),
       });
+      const res = initRes.jobId
+        ? await pollAsyncJobWithProgress<ImageTestResult>(initRes.jobId, undefined, 300_000)
+        : initRes;
       imageTestState = {
         testing: false,
         ok: res.ok && !res.isBlack,
