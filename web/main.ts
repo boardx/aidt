@@ -2902,6 +2902,15 @@ function renderOverview() {
     `<button type="button" class="stepper-node ${step7Cls}" data-step="7" ${!step7Open ? 'disabled' : ''}><span>07</span><span>${t('生成项目报告', 'Project Report')}</span></button>`
   );
 
+  const DT_HEX_STAGES = [
+    { en: 'UNDERSTAND', zh: t('理解', 'Understand'), cls: 'hex-understand' },
+    { en: 'EMPATHIZE', zh: t('共情', 'Empathize'), cls: 'hex-empathize' },
+    { en: 'DEFINE', zh: t('定义', 'Define'), cls: 'hex-define' },
+    { en: 'IDEATE', zh: t('创意', 'Ideate'), cls: 'hex-ideate' },
+    { en: 'PROTOTYPE', zh: t('原型', 'Prototype'), cls: 'hex-prototype' },
+    { en: 'TEST', zh: t('测试', 'Test'), cls: 'hex-test' },
+  ];
+
   const overallPct = Math.round((completedTotalSteps / 7) * 100);
   appEl.className = 'overview';
   appEl.innerHTML = `
@@ -2914,7 +2923,7 @@ function renderOverview() {
           ${showProjectSub ? `<span class="overview-team-sep">·</span><span>${t('项目主题：', 'Topic: ')}${escapeHtml(workshop.title)}</span>` : ''}
           ${workshop.members ? `<span class="overview-team-sep">·</span><span>${t('成员：', 'Members: ')}${escapeHtml(workshop.members)}</span>` : ''}
         </div>
-        <p>${t(`由本机 Ollama 模型全程辅助，逐项收集材料、确认标准卡片产物，直至生成完整项目报告（已完成 ${completedTotalSteps} / 7 步）。`, `Guided end-to-end by your local Ollama model to collect inputs, confirm standard artifact cards, and generate a complete project report (${completedTotalSteps} / 7 steps completed).`)}</p>
+        <p>${t(`以「理解 · 共情 · 定义 · 创意 · 原型 · 测试」六步设计思维为核心，由本机 AI 全程辅助共创并沉淀完整项目报告（已完成 ${completedTotalSteps} / 7 步）。`, `Centered on the 6-stage Design Thinking flow (Understand → Empathize → Define → Ideate → Prototype → Test) with local AI co-creation (${completedTotalSteps} / 7 steps completed).`)}</p>
         <div class="overview-progress-wrap">
           <div class="team-progress-bar"><div class="team-progress-fill" style="width:${overallPct}%"></div></div>
           <span class="team-progress-pct tabular-nums">${overallPct}%</span>
@@ -2926,73 +2935,91 @@ function renderOverview() {
         <button class="primary" id="hero-review">${t('成果回顾 →', 'Artifacts →')}</button>
       </div>
     </div>
-    <nav class="stepper-bar" aria-label="${t('七步流程导航', '7-Step Process Navigation')}">
-      ${stepperNodes.join('<span class="stepper-arrow" aria-hidden="true">→</span>')}
-    </nav>
-    <div class="grid">
-      ${STEP_META.map((meta, i) => {
-        const st = workshop!.steps[i];
-        const open = isUnlocked(i);
-        const totalCards = meta.cardIndexes.length;
-        const savedCards = meta.cardIndexes.filter((ci) => Boolean(workshop!.artifacts.saved[ci])).length;
-        const photoCount = (st.boardPhotos || []).length;
-        const tileStateCls = st.confirmed
-          ? 'tile-done'
-          : st.needsReview
-            ? 'tile-warn'
-            : i === nextStepTarget
-              ? 'tile-next'
-              : !open
-                ? 'tile-locked'
-                : '';
-        const statusHtml = st.confirmed
-          ? `<span class="badge-ok">${t('✓ 已确认', '✓ Confirmed')}</span>`
-          : st.needsReview
-            ? `<span class="badge-warn">${t('⚠ 上游变更 · 待复核', '⚠ Upstream Changed · Review')}</span>`
-            : i === nextStepTarget
-              ? `<span class="badge-next">${t('● 推荐下一步', '● Next Up')}</span>`
-              : open
-                ? `<span class="badge-muted">${t('待确认', 'In Progress')}</span>`
-                : `<span class="badge-muted">🔒 ${t(`待第 0${i} 步解锁`, `Unlocks after 0${i}`)}</span>`;
-        return `
-          <button class="tile ${tileStateCls}" data-step="${i}" ${!open ? `disabled title="${t(`请先确认第 0${i} 步`, `Confirm Step 0${i} first`)}"` : ''}>
-            <div class="tile-top">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icons[i]}</svg>
-              <span class="tile-num">${!open ? '🔒 ' : ''}0${i + 1}</span>
-            </div>
-            <h2>${escapeHtml(stepTitleByIdx(i))}</h2>
-            <p>${escapeHtml(stepSubtitleByIdx(i))}</p>
-            <div class="tile-foot">
-              <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">${statusHtml}<span class="badge-muted">${savedCards}/${totalCards} ${t('卡片', 'cards')}</span>${photoCount ? `<span class="badge-muted">📷 ${photoCount}</span>` : ''}</span>
-              <span class="tile-arrow">→</span>
-            </div>
-          </button>
-        `;
-      }).join('')}
-      <button class="tile ${workshop.report.confirmed ? 'tile-done' : nextStepTarget === 7 ? 'tile-next' : !isUnlocked(7) ? 'tile-locked' : ''}" data-step="7" ${!isUnlocked(7) ? `disabled title="${t('请先完成前六步', 'Complete Steps 01–06 first')}"` : ''}>
-        <div class="tile-top">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          <span class="tile-num">${!isUnlocked(7) ? '🔒 ' : ''}07</span>
+
+    <section class="dt-honeycomb-stage" aria-label="${t('设计思维六步可视化流程', 'Design Thinking Visual Flow')}">
+      <div class="dt-honeycomb-head">
+        <div>
+          <span class="dt-honeycomb-eyebrow">${t('DESIGN THINKING PROCESS · 点击任意六边形直接进入该阶段', 'DESIGN THINKING PROCESS · CLICK ANY HEXAGON TO ENTER')}</span>
         </div>
-        <h2>${t('生成项目报告', 'Project Report')}</h2>
-        <p>${t('汇集前六步已确认成果，按六章大纲由本地模型撰写正文并导出 PDF。', 'Synthesize all 6 confirmed steps into a 6-chapter project report with your local LLM and export to PDF.')}</p>
-        <div class="tile-foot">
-          <span style="display:inline-flex;align-items:center;gap:8px">
-            ${
-              !isUnlocked(7)
-                ? `<span class="badge-muted">🔒 ${t('待前六步解锁', 'Unlocks after 01–06')}</span>`
-                : workshop.report.confirmed
-                  ? `<span class="badge-ok">${t('✓ 已确认 · 可导出 PDF', '✓ Confirmed · Ready for PDF')}</span>`
-                  : workshop.report.markdown
-                    ? `<span class="badge-warn">${t('草稿待确认', 'Draft · Pending Confirmation')}</span>`
-                    : `<span class="badge-next">${t('● 已解锁 · 生成报告', '● Ready to Generate')}</span>`
-            }
-            <span class="badge-muted">${workshop.report.markdown ? 1 : 0}/1 ${t('报告', 'report')}</span>
-          </span>
-          <span class="tile-arrow">→</span>
+        <span class="dt-honeycomb-legend">
+          <span class="dt-leg-item"><i class="dt-leg-dot is-done"></i>${t('已确认', 'Done')}</span>
+          <span class="dt-leg-item"><i class="dt-leg-dot is-next"></i>${t('推荐下一步', 'Next Up')}</span>
+          <span class="dt-leg-item"><i class="dt-leg-dot is-open"></i>${t('随时可进入', 'Available')}</span>
+        </span>
+      </div>
+
+      <div class="dt-honeycomb-flow">
+        ${STEP_META.map((meta, i) => {
+          const st = workshop!.steps[i];
+          const open = isUnlocked(i);
+          const hex = DT_HEX_STAGES[i] || DT_HEX_STAGES[0];
+          const totalCards = meta.cardIndexes.length;
+          const savedCards = meta.cardIndexes.filter((ci) => Boolean(workshop!.artifacts.saved[ci])).length;
+          const stateCls = st.confirmed
+            ? 'is-done'
+            : st.needsReview
+              ? 'is-warn'
+              : i === nextStepTarget
+                ? 'is-next'
+                : !open
+                  ? 'is-locked'
+                  : '';
+          const statusChip = st.confirmed
+            ? t('✓ 已完成', '✓ Done')
+            : st.needsReview
+              ? t('⚠ 待复核', '⚠ Review')
+              : i === nextStepTarget
+                ? t('● 推荐下一步', '● Next')
+                : open
+                  ? `${savedCards}/${totalCards} ${t('卡片', 'cards')}`
+                  : `🔒 0${i + 1}`;
+          return `
+            <div class="dt-hex-slot ${i % 2 === 1 ? 'is-low' : 'is-high'} ${stateCls}">
+              <button type="button" class="dt-hex-btn ${hex.cls} ${stateCls}" data-step="${i}" ${!open ? `disabled title="${t(`请先确认第 0${i} 步`, `Confirm Step 0${i} first`)}"` : `title="${escapeHtml(stepTitleByIdx(i))} — ${escapeHtml(stepSubtitleByIdx(i))}"`}>
+                <span class="dt-hex-num">0${i + 1}</span>
+                <span class="dt-hex-en">${hex.en}</span>
+                <span class="dt-hex-zh">${escapeHtml(stepTitleByIdx(i))}</span>
+                <span class="dt-hex-chip">${statusChip}</span>
+              </button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="dt-stage-summaries">
+        ${STEP_META.map((_meta, i) => {
+          const st = workshop!.steps[i];
+          const hex = DT_HEX_STAGES[i] || DT_HEX_STAGES[0];
+          return `
+            <button type="button" class="dt-stage-mini ${hex.cls} ${st.confirmed ? 'is-done' : i === nextStepTarget ? 'is-next' : ''}" data-step="${i}">
+              <div class="dt-stage-mini-top"><strong>0${i + 1} · ${hex.zh}</strong><span>${st.confirmed ? '✓' : '→'}</span></div>
+              <p>${escapeHtml(stepSubtitleByIdx(i))}</p>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+
+    <button type="button" class="dt-report-banner ${workshop.report.confirmed ? 'is-done' : nextStepTarget === 7 ? 'is-next' : ''}" data-step="7" ${!isUnlocked(7) ? `disabled title="${t('请先完成前六步', 'Complete Steps 01–06 first')}"` : ''}>
+      <div class="dt-report-banner-left">
+        <span class="dt-report-num">07</span>
+        <div>
+          <h2>${t('生成完整图文项目报告（PDF / Markdown）', 'Generate Illustrated Project Report (PDF / Markdown)')}</h2>
+          <p>${t('自动汇集 Understand → Test 全部六步产物卡片、用户发现、多类型原型与四象限测试反馈，一键生成印刷级 A4 图文报告。', 'Synthesize all 6 Design Thinking stages, user discoveries, multi-type prototypes, and test feedback into a print-ready A4 PDF report.')}</p>
         </div>
-      </button>
-    </div>
+      </div>
+      <div class="dt-report-banner-right">
+        <span class="${workshop.report.confirmed ? 'badge-ok' : workshop.report.markdown ? 'badge-warn' : 'badge-next'}">
+          ${
+            workshop.report.confirmed
+              ? t('✓ 已归档 · 导出 PDF', '✓ Archived · PDF Ready')
+              : workshop.report.markdown
+                ? t('草稿待确认', 'Draft Ready')
+                : t('进入生成报告 →', 'Open Report →')
+          }
+        </span>
+      </div>
+    </button>
   `;
 
   appEl.querySelector('#hero-switch-team')?.addEventListener('click', () => go(-2));
@@ -3001,6 +3028,69 @@ function renderOverview() {
   appEl.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
     btn.addEventListener('click', () => go(Number(btn.dataset.step)));
   });
+}
+
+function createPerImageVoiceOptimizeButton(opts: {
+  label?: string;
+  disabled?: boolean;
+  onSpoken: (text: string) => void;
+}): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ghost proto-voice-opt-btn';
+  const idleLabel = opts.label || t('🎤 语音优化', '🎤 Voice Tweak');
+  btn.textContent = idleLabel;
+  btn.disabled = Boolean(opts.disabled);
+  btn.title = t('点击开始语音说出这张图的修改意见，再点一次自动优化重绘', 'Click to speak tweaks for this image, click again to regenerate');
+
+  let recHandle: LiveRecorderHandle | null = null;
+  let captured = '';
+  let recording = false;
+
+  btn.addEventListener('click', () => {
+    if (recording) {
+      recording = false;
+      btn.classList.remove('is-recording');
+      btn.textContent = idleLabel;
+      const h = recHandle;
+      recHandle = null;
+      try {
+        h?.stop();
+      } catch {}
+      const finalText = captured.trim();
+      captured = '';
+      if (finalText) {
+        showToast(t(`🎙 已识别语音优化指令：「${finalText}」，正在重绘此图…`, `🎙 Spoken tweak: "${finalText}" — regenerating…`), 'ok');
+        opts.onSpoken(finalText);
+      } else {
+        showToast(t('未识别到语音内容，请靠近麦克风重试', 'No speech detected — please try again'), 'warn');
+      }
+      return;
+    }
+
+    captured = '';
+    recording = true;
+    btn.classList.add('is-recording');
+    btn.textContent = t('⏹ 说完点此优化', '⏹ Stop & Apply');
+    showToast(t('🎙 正在录音：请直接说出这张图的修改要求，说完再点一次按钮…', '🎙 Listening… speak your image tweak, then click Stop & Apply'), 'ok');
+    recHandle = startSenseVoiceLiveRecorder({
+      onText: (chunk) => {
+        const clean = chunk.trim();
+        if (clean) {
+          captured = captured ? `${captured}，${clean}` : clean;
+        }
+      },
+      onError: (errMsg) => {
+        recording = false;
+        btn.classList.remove('is-recording');
+        btn.textContent = idleLabel;
+        recHandle = null;
+        showToast(errMsg || t('麦克风录音启动失败', 'Microphone failed to start'), 'error');
+      },
+    });
+  });
+
+  return btn;
 }
 
 function openImageLightbox(src: string, title: string) {
@@ -5815,7 +5905,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const STYLES =
       curScenario === 'storyboard'
         ? [
-            { id: 'illustration', label: t('🖍️ 温暖手绘插画（场景分镜）', '🖍️ Warm Scene Illustration') },
+            { id: 'illustration', label: t('✏️ 手绘铅笔概念草图（工作坊手稿）', '✏️ Graphite Pencil Concept Sketch') },
             { id: 'photorealistic', label: t('🎬 电影感真实场景', '🎬 Cinematic Real Scene') },
           ]
         : curScenario === 'ppt'
@@ -5824,8 +5914,8 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               { id: 'editorial-warm', label: t('🎨 温暖人文插画风（16:9 配图）', '🎨 Warm Editorial Illustration') },
             ]
           : [
-              { id: 'modern-ui', label: t('🎨 现代极简 UI', '🎨 Modern Minimal UI') },
-              { id: 'wireframe', label: t('✏️ 手绘线框草图', '✏️ Wireframe Sketch') },
+              { id: 'modern-ui', label: t('✏️ 手绘铅笔概念草图（UI 交互手稿）', '✏️ Graphite Pencil UI Concept Sketch') },
+              { id: 'wireframe', label: t('📐 低保真线框流程手稿', '📐 Low-Fi Pencil Wireframe Sketch') },
             ];
     const curStyle =
       curScenario === 'storyboard'
@@ -6327,7 +6417,15 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             : t(`✓ 确认为最终交付 3D 原型 V${ver.version}（同步 5-1）`, `✓ Confirm 3D V${ver.version} as Final Deliverable (5-1)`);
           pickBtn.disabled = busy;
           pickBtn.onclick = () => runStepAction(4, { action: 'select_forma_version', versionId: ver.id }, [6]);
-          card.append(pickBtn);
+          const voice3dBtn = createPerImageVoiceOptimizeButton({
+            label: t('🎤 语音优化此 3D 模型', '🎤 Voice Tweak 3D'),
+            disabled: busy,
+            onSpoken: (spoken) => {
+              void triggerStep5FormaGenerate(spoken, ver.templateId || '', '');
+            },
+          });
+          voice3dBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
+          card.append(voice3dBtn, pickBtn);
           grid3d.append(card);
         });
         sec3d.append(grid3d);
@@ -6750,7 +6848,22 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         uploadBtn.textContent = t('📷 上传照片', '📷 Upload');
         uploadBtn.onclick = () => uploadInput.click();
 
-        cardBtnRow.append(regenBtn, uploadBtn, uploadInput);
+        const voiceSbBtn = createPerImageVoiceOptimizeButton({
+          label: t('🎤 语音优化', '🎤 Voice'),
+          disabled: busy,
+          onSpoken: (spoken) => {
+            const titleVal = (card.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frame.title;
+            const descVal = (card.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frame.desc;
+            const promptEl = card.querySelector('.sb-frame-prompt') as HTMLTextAreaElement | null;
+            const curPrompt = promptEl?.value.trim() || frame.imagePrompt || '';
+            const mergedPrompt = curPrompt ? `${curPrompt}；${spoken}` : spoken;
+            if (promptEl) promptEl.value = mergedPrompt;
+            void triggerStep5StoryboardFrame(fIdx, frames.length, titleVal, descVal, spoken, mergedPrompt);
+          },
+        });
+        voiceSbBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
+
+        cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
         card.append(cardBtnRow);
         framesGrid.append(card);
       });
@@ -7096,7 +7209,22 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           upBtn.textContent = t('📷 上传配图', '📷 Upload');
           upBtn.onclick = () => upInput.click();
 
-          btnRow.append(genOneBtn, upBtn, upInput);
+          const voicePptBtn = createPerImageVoiceOptimizeButton({
+            label: t('🎤 语音优化', '🎤 Voice'),
+            disabled: busy,
+            onSpoken: (spoken) => {
+              const live = collectLiveSlides();
+              const cur = live[sIdx] || slide;
+              const promptEl = card.querySelector('.ppt-slide-prompt-input') as HTMLTextAreaElement | null;
+              const curPrompt = promptEl?.value.trim() || cur.imagePrompt || '';
+              const mergedPrompt = curPrompt ? `${curPrompt}；${spoken}` : spoken;
+              if (promptEl) promptEl.value = mergedPrompt;
+              void triggerStep5PptSlide(sIdx, live.length, { ...cur, imagePrompt: mergedPrompt });
+            },
+          });
+          voicePptBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
+
+          btnRow.append(genOneBtn, voicePptBtn, upBtn, upInput);
           card.append(btnRow);
           slidesGrid.append(card);
         });
@@ -7194,7 +7322,15 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             : t(`选用 V${ver.version} 到产物卡片`, `Use V${ver.version} for Card 5-1`);
           pickBtn.disabled = busy || isSelected;
           pickBtn.onclick = () => runStepAction(4, { action: 'select_prototype_version', versionId: ver.id }, [6]);
-          card.append(pickBtn);
+          const voiceUiBtn = createPerImageVoiceOptimizeButton({
+            label: t('🎤 语音优化此图（生成新版）', '🎤 Voice Optimize UI'),
+            disabled: busy,
+            onSpoken: (spoken) => {
+              void triggerStep5SdGenerate(spoken);
+            },
+          });
+          voiceUiBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
+          card.append(voiceUiBtn, pickBtn);
           grid.append(card);
         });
         secGal.append(grid);

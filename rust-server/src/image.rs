@@ -1353,6 +1353,26 @@ fn clamp_dim(v: i64) -> i64 {
     (v.clamp(256, 1024) / 8) * 8
 }
 
+fn build_design_thinking_pencil_sketch_prompt(concept: &str, extra_context: &str) -> String {
+    let clean_concept = concept.trim();
+    let extra = extra_context.trim();
+    let extra_line = if extra.is_empty() {
+        String::new()
+    } else {
+        format!("\nContext & visual continuity: {extra}.")
+    };
+    format!(
+        "Flat direct top-down scan of a beautiful, artistic, hand-drawn graphite pencil concept sketch of {clean_concept}, as if drawn by a professional design thinking practitioner during an innovation workshop.{extra_line}\n\
+        Use expressive dark graphite pencil strokes on warm off-white textured paper. Include natural hand-drawn imperfections, loose construction lines, varied pencil pressure, delicate cross-hatching, soft graphite shading, subtle smudges, and confident yet spontaneous contours.\n\
+        Present the concept through a thoughtful visual composition that clearly communicates its function, user interaction, and intended experience. Use simplified human figures, contextual environments, and small hand-drawn arrows where appropriate.\n\
+        The sketch should feel authentic, imaginative, elegant, human-centered, and handcrafted. Balance artistic expression with the simplicity of an early-stage design prototype. Leave generous negative space and preserve the unfinished exploratory character of a designer's sketchbook page.\n\
+        Monochromatic black-and-white graphite pencil drawing, crisp dark charcoal linework on warm cream paper, traditional analog illustration, organic linework, refined artistic composition, authentic handmade aesthetic, low-fidelity conceptual prototype. Full-bleed flat drawing page only, no hands, no pens, no pencils, no desk."
+    )
+}
+
+const PENCIL_SKETCH_SD15_STYLE: &str = "(monochromatic graphite pencil sketch:1.45), (black graphite line art on warm off-white paper:1.4), expressive hand-drawn pencil strokes, loose construction lines, delicate cross-hatching, simplified human figures, small hand-drawn arrows, generous white negative space, flat scanned drawing";
+const PENCIL_SKETCH_SD15_NEG: &str = "(photorealism:1.5), (photorealistic:1.5), (photograph:1.5), (photo:1.5), (3D rendering:1.45), (hand:1.5), (hands:1.5), (fingers:1.5), (pencil in hand:1.5), (pen:1.5), (desk:1.45), (table:1.4), (sketchbook cover:1.4), (foggy:1.4), (hazy:1.4), (washed out:1.4), digital gradients, vector graphics, polished commercial illustration, colorful, vibrant colors, (close-up:1.45), (portrait:1.45), (headshot:1.45), dark background, grid, split screen, multi-panel, collage, watermark, signature, blurry, lowres";
+
 pub async fn generate_prototype_image(
     root_dir: &Path,
     models_dir: &Path,
@@ -1374,27 +1394,48 @@ pub async fn generate_prototype_image(
     let want_flux2 = sd_params.backend == "flux2-klein-4b"
         || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
     if want_zimg || want_flux2 {
-        let style_zh = match style {
-            "wireframe" => "手绘黑白线框草图原型，清晰墨线与网格布局，纸面质感",
-            "photorealistic" => "电影感真实生活广角摄影，24mm自然光，丰富真实场景细节",
-            "illustration" => "全画幅温暖手绘水彩插画分镜，吉卜力风格完整场景构图，柔和自然光",
-            _ => "现代极简产品界面设计稿，高对比清爽卡片布局，干净留白与柔和阴影",
+        let mut concept_parts: Vec<String> = Vec::new();
+        if !sd_params.prompt_prefix.trim().is_empty() {
+            concept_parts.push(sd_params.prompt_prefix.trim().to_string());
+        }
+        if !idea.trim().is_empty() {
+            concept_parts.push(idea.trim().to_string());
+        }
+        if !purpose.trim().is_empty() {
+            concept_parts.push(purpose.trim().to_string());
+        }
+        if !description.trim().is_empty() {
+            concept_parts.push(description.trim().to_string());
+        }
+        if !iteration_note.trim().is_empty() {
+            concept_parts.push(iteration_note.trim().to_string());
+        }
+        let ui_concept = if concept_parts.is_empty() {
+            "a human-centered interactive UI prototype interface and user flow".to_string()
+        } else {
+            format!("an interactive UI interface prototype and user interaction flow for: {}", concept_parts.join("；"))
         };
-        let zh_prompt = format!(
-            "{}；核心方案：{}；原型用途：{}；补充说明：{}；修改要求：{}；{}",
-            if sd_params.prompt_prefix.trim().is_empty() { "高清产品设计原型展示" } else { sd_params.prompt_prefix.trim() },
-            idea.trim(),
-            purpose.trim(),
-            description.trim(),
-            iteration_note.trim(),
-            style_zh
-        );
+        let prompt_str = if style == "photorealistic" {
+            format!(
+                "{}；电影感真实生活广角摄影，24mm自然光，丰富真实场景细节",
+                concept_parts.join("；")
+            )
+        } else {
+            build_design_thinking_pencil_sketch_prompt(&ui_concept, "")
+        };
+        let neg_str = if want_flux2 {
+            String::new()
+        } else if sd_params.negative_prompt.trim().is_empty() && style != "photorealistic" {
+            "photorealism, 3D rendering, hand, pen, desk, digital gradients, vector graphics, polished commercial illustrations, mechanically perfect lines".to_string()
+        } else {
+            sd_params.negative_prompt.clone()
+        };
         if want_flux2 {
             return generate_with_flux2_klein(
                 root_dir,
                 models_dir,
-                &zh_prompt,
-                &sd_params.negative_prompt,
+                &prompt_str,
+                &neg_str,
                 sd_params.width.unwrap_or(768),
                 sd_params.height.unwrap_or(512),
                 4,
@@ -1408,8 +1449,8 @@ pub async fn generate_prototype_image(
         return generate_with_z_image_turbo(
             root_dir,
             models_dir,
-            &zh_prompt,
-            &sd_params.negative_prompt,
+            &prompt_str,
+            &neg_str,
             sd_params.width.unwrap_or(768),
             sd_params.height.unwrap_or(512),
             sd_params.steps.clamp(6, 12),
@@ -1432,36 +1473,6 @@ pub async fn generate_prototype_image(
     };
 
     let (style_prefix, style_negative, width, height) = match style {
-        "wireframe" => (
-            "detailed architectural UX wireframe blueprint illustration, bold crisp dark ink UI layout cards and icons, vibrant warm coral and cobalt highlighter accents, clear focal interface diagram, high contrast, crisp clean details",
-            "blank paper, empty page, monochrome gray, washed out, dark background, black background, 3d render, monitor, laptop, desk, hand, mouse, gloomy, vignette, blurry, messy, photo, watermark",
-            768,
-            512,
-        ),
-        "modern-ui" => (
-            "flat 2D UI UX interface design screenshot, full-bleed bright white light-mode screen, Dribbble Behance featured SaaS web and app design, crisp rounded white cards, vibrant indigo and warm coral accent buttons, clean vector charts and avatars, ultra bright clean layout",
-            "3d render, computer monitor, screen bezel, laptop, desk, table, hand, mouse, keyboard, dark mode, dark background, black theme, gloomy, vignette, shadow, moody lighting, photograph, blurry, low contrast, watermark",
-            768,
-            512,
-        ),
-        "industrial" => (
-            "bright high-key white seamless studio product photography, Dieter Rams minimalist industrial design, matte warm white and brushed aluminum materials, subtle coral accent button, soft studio softbox lighting, crisp clean silhouette",
-            "dark background, black background, gloomy, cluttered room, blurry, low quality, distorted, watermark, text",
-            768,
-            512,
-        ),
-        "storyboard" => (
-            "vibrant Studio Ghibli and Pixar concept art illustration, warm golden lighting, crisp clean details, rich colors, expressive character, clear focal point, masterpiece, high detail",
-            "grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, comic strip, borders, frames, blank paper, empty page, monochrome gray, washed out, blurry, low contrast, text, watermark, speech bubbles, deformed hands, extra limbs, duplicate face",
-            640,
-            448,
-        ),
-        "illustration" => (
-            "vibrant modern editorial concept art illustration, Studio Ghibli and Pixar inspired art style, warm golden sunlit palette, friendly expressive characters collaborating, rich detailed environment, crisp clean details, clear focal point, masterpiece, high detail",
-            "blank paper, empty page, monochrome gray, washed out, dark background, black background, 3d render, gloomy, moody, blurry, low contrast, distorted faces, extra limbs, watermark, text",
-            640,
-            448,
-        ),
         "photorealistic" => (
             "bright natural daylight documentary lifestyle photography, airy sunlit modern campus or community space, smiling people naturally interacting together, clean Fujifilm colors, sharp focus, high brightness",
             "dark, gloomy, night, neon, moody shadow, blurry, deformed hands, ugly, watermark, text",
@@ -1469,8 +1480,8 @@ pub async fn generate_prototype_image(
             512,
         ),
         _ => (
-            "flat 2D UI UX interface design screenshot, bright white light-mode screen, Dribbble featured clean layout, crisp cards and colorful accent buttons, flat vector design",
-            "3d render, monitor, desk, hand, dark background, gloomy, vignette, blurry, watermark",
+            PENCIL_SKETCH_SD15_STYLE,
+            PENCIL_SKETCH_SD15_NEG,
             768,
             512,
         ),
@@ -1500,9 +1511,9 @@ pub async fn generate_prototype_image(
     };
 
     let prefix_clean = sd_params.prompt_prefix.trim();
-    let subject_first = matches!(style, "storyboard" | "illustration" | "wireframe") || scenario == "storyboard";
-    let base_prompt = if subject_first {
-        format!("{subject_tags}, {scenario_subject}, {style_prefix}")
+    // For pencil sketch style on SD 1.5, put the strongly weighted graphite pencil style FIRST so CLIP never drifts into photorealism!
+    let base_prompt = if style != "photorealistic" {
+        format!("{style_prefix}, {subject_tags}, {scenario_subject}")
     } else {
         format!("{style_prefix}, {scenario_subject}, {subject_tags}")
     };
@@ -1733,37 +1744,61 @@ pub async fn generate_storyboard_frame_image(
         || (sd_params.backend == "auto" && is_z_image_ready(root_dir, models_dir));
     let want_flux2 = sd_params.backend == "flux2-klein-4b"
         || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
+    let is_ppt_visual = iteration_note.contains("presentation slide key visual");
     if want_zimg || want_flux2 {
-        let style_zh = match style {
-            "photorealistic" => "电影感真实生活广角实拍镜头，24mm电影镜头景深，真实建筑环境与自然光线，完整交代空间与人物动作，绝非大头照",
-            _ => "全画幅温暖手绘水彩水粉场景插画（吉卜力动画电影背景质感），丰富真实室内外建筑与道具细节，暖色调自然光影，人物全身或半身融入环境，无白边，绝非大头照",
-        };
         let scene_body = if !explicit_image_prompt.trim().is_empty() {
             explicit_image_prompt.trim().to_string()
         } else {
             format!("{frame_title}，{frame_desc}")
         };
-        let mut zh_parts: Vec<String> = Vec::new();
-        if !sd_params.prompt_prefix.trim().is_empty() {
-            zh_parts.push(sd_params.prompt_prefix.trim().to_string());
-        }
-        zh_parts.push(format!("单格宽屏电影故事板画面（第{step_num}幕/共{total}幕），广角或中全景环境镜头，画面中完整展现真实场景与道具：{scene_body}"));
-        if !story_anchor.trim().is_empty() {
-            zh_parts.push(format!("固定主角与场景设定：{}", story_anchor.trim()));
-        }
-        if !iteration_note.trim().is_empty() {
-            zh_parts.push(format!("微调要求：{}", iteration_note.trim()));
-        }
-        zh_parts.push(style_zh.to_string());
-        let zh_prompt = zh_parts.join("。");
+        let (final_prompt, final_neg) = if !is_ppt_visual && style != "photorealistic" {
+            let mut extra_ctx: Vec<String> = Vec::new();
+            if !sd_params.prompt_prefix.trim().is_empty() {
+                extra_ctx.push(sd_params.prompt_prefix.trim().to_string());
+            }
+            extra_ctx.push(format!("Storyboard panel {step_num} of {total}"));
+            if !story_anchor.trim().is_empty() {
+                extra_ctx.push(story_anchor.trim().to_string());
+            }
+            if !iteration_note.trim().is_empty() {
+                extra_ctx.push(iteration_note.trim().to_string());
+            }
+            let p = build_design_thinking_pencil_sketch_prompt(&scene_body, &extra_ctx.join(" | "));
+            let n = if want_flux2 {
+                String::new()
+            } else if sd_params.negative_prompt.trim().is_empty() {
+                "photorealism, 3D rendering, hand, pen, desk, digital gradients, vector graphics, polished commercial illustrations, mechanically perfect lines".to_string()
+            } else {
+                sd_params.negative_prompt.clone()
+            };
+            (p, n)
+        } else {
+            let style_zh = match style {
+                "photorealistic" => "电影感真实生活广角实拍镜头，24mm电影镜头景深，真实建筑环境与自然光线，完整交代空间与人物动作，绝非大头照",
+                _ => "全画幅温暖手绘水彩水粉场景插画，丰富真实室内外建筑与道具细节，暖色调自然光影，人物全身或半身融入环境，无白边，绝非大头照",
+            };
+            let mut zh_parts: Vec<String> = Vec::new();
+            if !sd_params.prompt_prefix.trim().is_empty() {
+                zh_parts.push(sd_params.prompt_prefix.trim().to_string());
+            }
+            zh_parts.push(format!("单格宽屏画面（第{step_num}幕/共{total}幕），广角或中全景环境镜头，画面中完整展现真实场景与道具：{scene_body}"));
+            if !story_anchor.trim().is_empty() {
+                zh_parts.push(format!("固定主角与场景设定：{}", story_anchor.trim()));
+            }
+            if !iteration_note.trim().is_empty() {
+                zh_parts.push(format!("微调要求：{}", iteration_note.trim()));
+            }
+            zh_parts.push(style_zh.to_string());
+            (zh_parts.join("。"), sd_params.negative_prompt.clone())
+        };
         let base_seed = sd_params.seed.filter(|&s| s >= 0).unwrap_or(424242);
         let frame_seed = base_seed + (frame_index as i64) * 137;
         let mut res = if want_flux2 {
             generate_with_flux2_klein(
                 root_dir,
                 models_dir,
-                &zh_prompt,
-                &sd_params.negative_prompt,
+                &final_prompt,
+                &final_neg,
                 sd_params.width.unwrap_or(832),
                 sd_params.height.unwrap_or(512),
                 4,
@@ -1777,8 +1812,8 @@ pub async fn generate_storyboard_frame_image(
             generate_with_z_image_turbo(
                 root_dir,
                 models_dir,
-                &zh_prompt,
-                &sd_params.negative_prompt,
+                &final_prompt,
+                &final_neg,
                 sd_params.width.unwrap_or(832),
                 sd_params.height.unwrap_or(512),
                 sd_params.steps.clamp(6, 12),
@@ -1795,7 +1830,7 @@ pub async fn generate_storyboard_frame_image(
         res["imagePrompt"] = json!(if !explicit_image_prompt.trim().is_empty() {
             explicit_image_prompt.trim()
         } else {
-            zh_prompt.as_str()
+            final_prompt.as_str()
         });
         return Ok(res);
     }
@@ -1806,8 +1841,8 @@ pub async fn generate_storyboard_frame_image(
             "24mm wide-angle realistic film still",
         ),
         _ => (
-            "full-bleed studio ghibli anime background painting, warm gouache illustration, crisp clean lines, detailed interior scenery, warm lighting",
-            "warm storybook gouache wide scene illustration",
+            PENCIL_SKETCH_SD15_STYLE,
+            "hand-drawn graphite pencil concept sketch on warm sketchbook paper",
         ),
     };
 
@@ -1825,7 +1860,11 @@ pub async fn generate_storyboard_frame_image(
 
     // SD 1.5 ignores negative words inside positive prompts ("no text" actually draws text!);
     // all portrait & artifact suppression must live strongly weighted in negative_prompt.
-    let base_negative = "(close-up:1.45), (portrait:1.45), (headshot:1.45), (face close-up:1.35), selfie, mugshot, cropped shoulders, looking at camera, shallow depth of field, bokeh, blurred background, studio backdrop, plain background, white border, paper border, margin, vignette, picture frame, grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, text, watermark, signature, speech bubbles, blurry, lowres, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers";
+    let base_negative = if style != "photorealistic" && !is_ppt_visual {
+        PENCIL_SKETCH_SD15_NEG
+    } else {
+        "(close-up:1.45), (portrait:1.45), (headshot:1.45), (face close-up:1.35), selfie, mugshot, cropped shoulders, looking at camera, shallow depth of field, bokeh, blurred background, studio backdrop, plain background, white border, paper border, margin, vignette, picture frame, grid, split screen, multi-panel, collage, 2x2, 3x3, comic panels, borders, frames, text, watermark, signature, speech bubbles, blurry, lowres, deformed hands, extra limbs, duplicate face, bad anatomy, mutated fingers"
+    };
 
     // Sanitize LLM output for SD 1.5: strip portrait triggers, strip negative-phrased tokens, enforce <= 38 words so total stays < 75 CLIP tokens!
     let sanitize_sd15_scene = |raw: &str| -> String {
@@ -1871,6 +1910,9 @@ pub async fn generate_storyboard_frame_image(
         if !prefix_clean.is_empty() {
             parts.push(prefix_clean.to_string());
         }
+        if style != "photorealistic" && !is_ppt_visual {
+            parts.push(style_prefix.to_string());
+        }
         parts.push(shot_directive.to_string());
         if !clean_scene.is_empty() {
             parts.push(clean_scene);
@@ -1878,7 +1920,9 @@ pub async fn generate_storyboard_frame_image(
         if !tweak.is_empty() {
             parts.push(sanitize_sd15_scene(tweak));
         }
-        parts.push(style_prefix.to_string());
+        if style == "photorealistic" || is_ppt_visual {
+            parts.push(style_prefix.to_string());
+        }
         parts.join(", ")
     } else {
         // Scene-first SD 1.5 fallback (concrete architecture & objects, small figure in room)
@@ -1934,10 +1978,15 @@ pub async fn generate_storyboard_frame_image(
             fallback_scene
         };
         let prefix_clean = sd_params.prompt_prefix.trim();
-        if prefix_clean.is_empty() {
-            format!("{shot_directive}, {subject_tags}, {style_prefix}")
+        let body = if style != "photorealistic" && !is_ppt_visual {
+            format!("{style_prefix}, {shot_directive}, {subject_tags}")
         } else {
-            format!("{prefix_clean}, {shot_directive}, {subject_tags}, {style_prefix}")
+            format!("{shot_directive}, {subject_tags}, {style_prefix}")
+        };
+        if prefix_clean.is_empty() {
+            body
+        } else {
+            format!("{prefix_clean}, {body}")
         }
     };
 

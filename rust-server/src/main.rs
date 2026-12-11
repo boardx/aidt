@@ -1875,7 +1875,7 @@ async fn generate_storyboard_frames_llm(
     let raw_style = ws.pointer("/steps/4/prototypeStyle").and_then(|v| v.as_str()).unwrap_or("illustration").trim();
     let visual_style = match raw_style {
         "photorealistic" => "电影感真实场景摄影风格（24mm/35mm 电影广角镜头，完整展现建筑/房间/街道等真实空间纵深、自然光影与人物动作互动，绝非大头照）",
-        _ => "温暖手绘场景分镜插画风格（绘本水彩与水粉质感，全景与中全景交替呈现真实生活环境、关键道具与人物全身动作互动，暖色调光影，绝非大头照）",
+        _ => "设计思维工作坊手绘铅笔概念草图风格（温暖米白纹理素描本纸面、单色石墨铅笔表达性笔触与排线阴影、简笔人物与真实环境构图、手绘交互箭头与充足留白，低保真概念手稿，绝非写实照片或大头照）",
     };
 
     let structure_guide = if target_count == 6 {
