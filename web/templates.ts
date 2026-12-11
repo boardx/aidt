@@ -73,7 +73,7 @@ export const STEP_META: Array<{
   {
     title: '制作原型',
     subtitle: '把选定的点子做成可测试的静态展示图或九宫格故事板。',
-    prompt: '请提交「原型用途」和「展示图说明」，然后选择 UI 示意、设施概念或九宫格故事板（可拍下白板草图上传）。',
+    prompt: '请选择下方 Storyboard 故事板、UI 界面或 3D 实体原型，一键生成可验证原型并同步至右侧展示板。',
     tableAction: '📌 桌面白板动作：用桌面卡纸、便利贴或白板快速画出界面草图或九宫格故事板，拍张照片上传，或直接口述画面让引导师帮你生成展示板。',
     spokenIntro: '进入第五步，制作原型！请大家利用桌上的纸笔、便利贴或白板，把刚才投票选出的点子画成别人一眼能看懂的草图。先告诉我这个原型准备给谁看、希望对方理解什么？',
     cardIndexes: [6],
@@ -184,7 +184,7 @@ main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-ro
 .persona-wall section{display:flex;flex-direction:column;border:1px solid #d8d3ca;border-radius:10px;padding:10px;min-height:0;background:#fff}
 .persona-wall h2{margin:0 0 8px;font-size:15px;color:#242220}
 .notes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:1;align-content:start}
-.notes-grid div{background:#fff2b2;border-radius:7px;padding:8px 9px;min-height:44px;font-size:12.5px;line-height:1.45;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,0.06);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.notes-grid div{background:#fff2b2;border-radius:7px;padding:7px 8px;min-height:42px;font-size:11.5px;line-height:1.45;word-break:keep-all;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,0.06);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .notes-grid div:empty::before{content:"—";color:rgba(90,85,80,0.35);pointer-events:none}
 .persona-wall section:nth-of-type(1) .notes-grid div{background:#fff2b2}
 .persona-wall section:nth-of-type(2) .notes-grid div{background:#dff5ea}

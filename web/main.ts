@@ -3051,12 +3051,15 @@ function renderLobby() {
       <span class="badge-next">${t('开始学习 →', 'Start Learning →')}</span>
     </div>
 
-    <section class="lobby-create-card">
-      <div class="lobby-section-head">
-        <h2>${t('创建新小组 / 项目', 'Create New Team / Project')}</h2>
-        <small>${t('创建后将自动为该小组初始化全新的设计思维工作坊进度', 'Automatically initializes a fresh Design Thinking workshop for this team')}</small>
-      </div>
-      <form id="lobby-create-form">
+    <details class="lobby-create-card" ${workshops.length === 0 ? 'open' : ''}>
+      <summary class="lobby-section-head lobby-create-summary">
+        <div>
+          <h2>${t('+ 创建新小组 / 项目', '+ Create New Team / Project')}</h2>
+          <small>${t('创建后将自动为该小组初始化全新的设计思维工作坊进度', 'Automatically initializes a fresh Design Thinking workshop for this team')}</small>
+        </div>
+        <span class="lobby-create-toggle">${t('展开 / 收起 ▾', 'Toggle ▾')}</span>
+      </summary>
+      <form id="lobby-create-form" style="margin-top:12px">
         <div class="lobby-form-grid">
           <label>
             <span>${t('小组名称 *', 'Team Name *')}</span>
@@ -3081,7 +3084,7 @@ function renderLobby() {
           <button type="submit" id="btn-lobby-create" class="accent">${t('+ 创建小组并进入工作坊 →', '+ Create Team & Enter Workshop →')}</button>
         </div>
       </form>
-    </section>
+    </details>
 
     <section class="lobby-teams-section">
       <div class="lobby-search-bar">
@@ -4387,9 +4390,9 @@ function renderStage() {
     const prevFields = workshop.steps[idx - 1].fields;
     const entries = Object.entries(prevFields).filter(([, v]) => Boolean(v));
     const details = document.createElement('details');
-    details.className = 'card-box';
-    details.open = true;
-    details.innerHTML = `<summary>${t(`上一步参考资料 · 第 0${idx} 步`, `Previous Step Reference · Step 0${idx}`)} ${escapeHtml(stepTitleByIdx(idx - 1))}</summary>${entries
+    details.className = 'card-box handoff-ref-details';
+    details.open = false;
+    details.innerHTML = `<summary>${t(`上一步参考资料 · 第 0${idx} 步`, `Previous Step Reference · Step 0${idx}`)} ${escapeHtml(stepTitleByIdx(idx - 1))} <span style="font-weight:400;color:var(--muted);font-size:11.5px">${t('（点击展开）', '(Click to expand)')}</span></summary>${entries
       .map(([k, v]) => `<p><strong>${escapeHtml(tField(k))}${t('：', ': ')}</strong>${escapeHtml(v)}</p>`)
       .join('')}`;
     handoffSlot.append(details);
@@ -6598,7 +6601,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
       </p>
     `;
-    box.querySelector('#btn-step5-tune-sd')?.addEventListener('click', () => void go(8));
+    box.querySelector('#btn-step5-tune-sd')?.addEventListener('click', () => {
+      drawerOpen = true;
+      renderDrawer();
+    });
     box.querySelector('#btn-step5-dl-zimg')?.addEventListener('click', () => void go(8));
     box.querySelector('#step5-image-backend')?.addEventListener('change', (ev) => {
       const val = (ev.target as HTMLSelectElement).value as 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm';
