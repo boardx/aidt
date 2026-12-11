@@ -251,72 +251,70 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
 
       <div class="activity-timer-banner" id="act-timer-banner">
         <div class="activity-timer-top-row">
-          <div class="activity-clock-wrap">
-            <div class="activity-sector-dial" id="act-sector-dial" title="${t('剩余时间扇形可视化', 'Remaining time radial sector')}">
-              <svg class="activity-sector-svg" viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                  <radialGradient id="act-sector-grad-cyan" cx="50%" cy="50%" r="55%">
-                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22" />
-                    <stop offset="68%" stop-color="#0ea5e9" stop-opacity="0.58" />
-                    <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0.92" />
-                  </radialGradient>
-                  <radialGradient id="act-sector-grad-amber" cx="50%" cy="50%" r="55%">
-                    <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.22" />
-                    <stop offset="68%" stop-color="#f59e0b" stop-opacity="0.62" />
-                    <stop offset="100%" stop-color="#fde68a" stop-opacity="0.94" />
-                  </radialGradient>
-                  <radialGradient id="act-sector-grad-red" cx="50%" cy="50%" r="55%">
-                    <stop offset="0%" stop-color="#fb7185" stop-opacity="0.25" />
-                    <stop offset="68%" stop-color="#f43f5e" stop-opacity="0.68" />
-                    <stop offset="100%" stop-color="#fda4af" stop-opacity="0.96" />
-                  </radialGradient>
-                  <filter id="act-sector-glow" x="-25%" y="-25%" width="150%" height="150%">
-                    <feGaussianBlur stdDeviation="2.2" result="blur" />
-                    <feMerge>
-                      <feMergeNode in="blur" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
-                </defs>
-                <circle cx="60" cy="60" r="54" fill="rgba(15,23,42,0.75)" stroke="rgba(56,189,248,0.22)" stroke-width="1.5" />
-                <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="1" stroke-dasharray="2 4" />
-                <circle cx="60" cy="60" r="30" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="1" />
-                <g class="activity-sector-ticks" stroke="rgba(148,163,184,0.38)" stroke-width="1.2">
-                  ${Array.from({ length: 24 }, (_, k) => {
-                    const ang = (k * 15 - 90) * (Math.PI / 180);
-                    const r1 = k % 6 === 0 ? 48 : 50.5;
-                    const r2 = 54;
-                    const x1 = (60 + r1 * Math.cos(ang)).toFixed(1);
-                    const y1 = (60 + r1 * Math.sin(ang)).toFixed(1);
-                    const x2 = (60 + r2 * Math.cos(ang)).toFixed(1);
-                    const y2 = (60 + r2 * Math.sin(ang)).toFixed(1);
-                    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${k % 6 === 0 ? 'stroke="rgba(125,211,252,0.78)" stroke-width="1.8"' : ''} />`;
-                  }).join('')}
-                </g>
-                <path id="act-pie-sector" d="M 60 60 L 60 12 A 48 48 0 1 1 59.99 12 Z" fill="url(#act-sector-grad-cyan)" filter="url(#act-sector-glow)" />
-                <path id="act-pie-arc" d="M 60 12 A 48 48 0 1 1 59.99 12" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" filter="url(#act-sector-glow)" />
-                <line id="act-pie-hand" x1="60" y1="60" x2="60" y2="12" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round" />
-                <circle cx="60" cy="60" r="16" fill="#0b1220" stroke="rgba(56,189,248,0.55)" stroke-width="1.5" />
-                <text id="act-pie-pct" x="60" y="64" text-anchor="middle" fill="#e0f2fe" font-size="11.5" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">100%</text>
-              </svg>
-            </div>
-            <div class="activity-clock-meta">
-              <div class="activity-clock-row">
-                <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
-                <span class="activity-hud-badge" id="act-hud-badge">${t('剩余倒计时', 'REMAINING')}</span>
-              </div>
-              <div class="activity-rec-status" id="act-rec-status">
-                <span class="rec-dot"></span>
-                <span id="act-rec-label">${t('启动语音中…', 'Starting ASR…')}</span>
-                <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
-              </div>
-            </div>
+          <div class="activity-sector-dial" id="act-sector-dial" title="${t('剩余时间扇形可视化', 'Remaining time radial sector')}">
+            <svg class="activity-sector-svg" viewBox="0 0 120 120" aria-hidden="true">
+              <defs>
+                <radialGradient id="act-sector-grad-red-main" cx="50%" cy="50%" r="58%">
+                  <stop offset="0%" stop-color="#991b1b" stop-opacity="0.88" />
+                  <stop offset="55%" stop-color="#dc2626" stop-opacity="0.96" />
+                  <stop offset="100%" stop-color="#ff2e4c" stop-opacity="1" />
+                </radialGradient>
+                <radialGradient id="act-sector-grad-red-warn" cx="50%" cy="50%" r="58%">
+                  <stop offset="0%" stop-color="#b91c1c" stop-opacity="0.92" />
+                  <stop offset="55%" stop-color="#ef4444" stop-opacity="0.98" />
+                  <stop offset="100%" stop-color="#ff4d6d" stop-opacity="1" />
+                </radialGradient>
+                <radialGradient id="act-sector-grad-red-urgent" cx="50%" cy="50%" r="58%">
+                  <stop offset="0%" stop-color="#dc2626" stop-opacity="0.96" />
+                  <stop offset="55%" stop-color="#ff1e42" stop-opacity="1" />
+                  <stop offset="100%" stop-color="#ff6b81" stop-opacity="1" />
+                </radialGradient>
+                <filter id="act-sector-glow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="1.8" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+              <circle cx="60" cy="60" r="56" fill="#090a0d" stroke="#ef4444" stroke-width="2" stroke-opacity="0.72" />
+              <circle cx="60" cy="60" r="48" fill="#14151a" stroke="rgba(255,255,255,0.18)" stroke-width="1" />
+              <circle cx="60" cy="60" r="32" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1" stroke-dasharray="2 3" />
+              <g class="activity-sector-ticks" stroke="rgba(255,255,255,0.45)" stroke-width="1.3">
+                ${Array.from({ length: 24 }, (_, k) => {
+                  const ang = (k * 15 - 90) * (Math.PI / 180);
+                  const r1 = k % 6 === 0 ? 48 : 51;
+                  const r2 = 55;
+                  const x1 = (60 + r1 * Math.cos(ang)).toFixed(1);
+                  const y1 = (60 + r1 * Math.sin(ang)).toFixed(1);
+                  const x2 = (60 + r2 * Math.cos(ang)).toFixed(1);
+                  const y2 = (60 + r2 * Math.sin(ang)).toFixed(1);
+                  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${k % 6 === 0 ? 'stroke="#ffffff" stroke-width="2.2"' : ''} />`;
+                }).join('')}
+              </g>
+              <path id="act-pie-sector" d="M 60 60 L 60 12 A 48 48 0 1 1 59.99 12 Z" fill="url(#act-sector-grad-red-main)" />
+              <path id="act-pie-arc" d="M 60 12 A 48 48 0 1 1 59.99 12" fill="none" stroke="#ff3b5c" stroke-width="3.6" stroke-linecap="round" filter="url(#act-sector-glow)" />
+              <line id="act-pie-hand" x1="60" y1="60" x2="60" y2="12" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" />
+              <circle cx="60" cy="60" r="18" fill="#090a0d" stroke="#ffffff" stroke-width="2" />
+              <text id="act-pie-pct" x="60" y="64.5" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">100%</text>
+            </svg>
           </div>
-          <div class="activity-timer-actions">
-            ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前分享', '🎙 Share Now')}</button>` : ''}
-            <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
-            <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1m')}</button>
-            <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并总结', '✨ Finish')}</button>
+          <div class="activity-clock-meta">
+            <div class="activity-clock-row">
+              <div class="activity-clock tabular-nums" id="act-clock">${formatClock(remainingSeconds)}</div>
+              <span class="activity-hud-badge" id="act-hud-badge">${t('剩余倒计时', 'REMAINING')}</span>
+            </div>
+            <div class="activity-rec-status" id="act-rec-status">
+              <span class="rec-dot"></span>
+              <span id="act-rec-label">${t('启动语音中…', 'Starting ASR…')}</span>
+              <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
+            </div>
+            <div class="activity-timer-actions">
+              ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前分享', '🎙 Share Now')}</button>` : ''}
+              <button type="button" id="act-btn-pause">${t('⏸ 暂停', '⏸ Pause')}</button>
+              <button type="button" id="act-btn-add-min">${t('+1 分钟', '+1m')}</button>
+              <button type="button" class="accent" id="act-btn-finish">${t('✨ 结束并总结', '✨ Finish')}</button>
+            </div>
           </div>
         </div>
         <div class="activity-progress-track">
@@ -922,8 +920,8 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     const r = 48;
     const isUrgent = remainingSeconds <= 60 && remainingSeconds > 0;
     const isWarn = !isUrgent && ratio <= 0.3 && remainingSeconds > 0;
-    const gradId = isUrgent ? 'url(#act-sector-grad-red)' : isWarn ? 'url(#act-sector-grad-amber)' : 'url(#act-sector-grad-cyan)';
-    const strokeCol = isUrgent ? '#fb7185' : isWarn ? '#fbbf24' : '#38bdf8';
+    const gradId = isUrgent ? 'url(#act-sector-grad-red-urgent)' : isWarn ? 'url(#act-sector-grad-red-warn)' : 'url(#act-sector-grad-red-main)';
+    const strokeCol = isUrgent ? '#ff1e42' : isWarn ? '#ff4d6d' : '#ef4444';
 
     if (timerBannerEl) {
       timerBannerEl.classList.toggle('is-warn', isWarn);
@@ -931,7 +929,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     }
     if (piePctEl) {
       piePctEl.textContent = `${pctInt}%`;
-      piePctEl.setAttribute('fill', isUrgent ? '#fecdd3' : isWarn ? '#fef3c7' : '#e0f2fe');
+      piePctEl.setAttribute('fill', '#ffffff');
     }
     if (hudBadgeEl) {
       hudBadgeEl.textContent = finished
@@ -945,7 +943,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     if (pieSectorEl && pieArcEl && pieHandEl) {
       pieSectorEl.setAttribute('fill', gradId);
       pieArcEl.setAttribute('stroke', strokeCol);
-      pieHandEl.setAttribute('stroke', isUrgent ? '#ffe4e6' : isWarn ? '#fef3c7' : '#e0f2fe');
+      pieHandEl.setAttribute('stroke', '#ffffff');
       if (ratio <= 0.001) {
         pieSectorEl.setAttribute('d', '');
         pieArcEl.setAttribute('d', '');

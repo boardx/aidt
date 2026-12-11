@@ -214,7 +214,7 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--muted);
-  max-width: 440px;
+  max-width: 560px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1888,75 +1888,68 @@ select[data-narrator] {
 
 .activity-modal-head h2 {
   margin: 0 0 4px;
-  font-size: 19px;
+  font-size: 16.5px;
+  line-height: 1.35;
+  color: #111827;
 }
 
 .activity-guide-tip {
   margin: 0;
   font-size: 13px;
-  color: var(--muted);
+  color: #3f3f46;
 }
 
 .activity-timer-banner {
-  background: radial-gradient(circle at 14% 50%, rgba(14, 165, 233, 0.22) 0%, rgba(15, 23, 42, 0.96) 46%, #0b1120 100%);
-  color: #fff;
-  padding: 14px 22px 12px;
+  background: #0b0c0f;
+  color: #ffffff;
+  padding: 18px 26px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-top: 1px solid rgba(56, 189, 248, 0.22);
-  border-bottom: 1px solid rgba(56, 189, 248, 0.24);
+  gap: 12px;
+  border-top: 2px solid #dc2626;
+  border-bottom: 2px solid #dc2626;
   position: relative;
 }
 
 .activity-timer-banner.is-warn {
-  background: radial-gradient(circle at 14% 50%, rgba(245, 158, 11, 0.24) 0%, rgba(24, 24, 27, 0.96) 48%, #0f172a 100%);
-  border-bottom-color: rgba(251, 191, 36, 0.35);
+  background: #100c0e;
+  border-bottom-color: #ef4444;
 }
 
 .activity-timer-banner.is-urgent {
-  background: radial-gradient(circle at 14% 50%, rgba(244, 63, 94, 0.28) 0%, rgba(24, 18, 28, 0.96) 48%, #110c14 100%);
-  border-bottom-color: rgba(251, 113, 133, 0.45);
+  background: #16090c;
+  border-bottom-color: #ff2e4c;
 }
 
 .activity-timer-top-row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  justify-content: flex-start;
+  gap: 28px;
   min-width: 0;
   width: 100%;
 }
 
-.activity-clock-wrap {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: nowrap;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
 .activity-sector-dial {
-  width: 108px;
-  height: 108px;
+  width: 188px;
+  height: 188px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(14, 165, 233, 0.14) 0%, rgba(2, 6, 23, 0.65) 75%);
-  box-shadow: 0 0 24px rgba(56, 189, 248, 0.22), inset 0 0 12px rgba(56, 189, 248, 0.16);
+  background: #090a0d;
+  box-shadow: 0 0 28px rgba(220, 38, 38, 0.34), inset 0 0 12px rgba(239, 68, 68, 0.18);
 }
 
 .activity-timer-banner.is-warn .activity-sector-dial {
-  box-shadow: 0 0 24px rgba(245, 158, 11, 0.28), inset 0 0 12px rgba(245, 158, 11, 0.18);
+  box-shadow: 0 0 32px rgba(239, 68, 68, 0.48), inset 0 0 14px rgba(239, 68, 68, 0.25);
 }
 
 .activity-timer-banner.is-urgent .activity-sector-dial {
-  box-shadow: 0 0 28px rgba(244, 63, 94, 0.42), inset 0 0 14px rgba(244, 63, 94, 0.25);
-  animation: act-dial-pulse 1.4s ease-in-out infinite;
+  box-shadow: 0 0 38px rgba(255, 30, 66, 0.62), inset 0 0 16px rgba(255, 30, 66, 0.32);
+  animation: act-dial-pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes act-dial-pulse {
@@ -1965,122 +1958,139 @@ select[data-narrator] {
 }
 
 .activity-sector-svg {
-  width: 108px;
-  height: 108px;
+  width: 188px;
+  height: 188px;
   display: block;
 }
 
 .activity-clock-meta {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 .activity-clock-row {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: nowrap;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
 .activity-clock {
-  font-size: 44px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 1;
+  font-size: 76px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 0.95;
   white-space: nowrap;
   flex-shrink: 0;
-  color: #f8fafc;
-  text-shadow: 0 0 18px rgba(56, 189, 248, 0.42);
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(220, 38, 38, 0.45);
 }
 
 .activity-timer-banner.is-warn .activity-clock {
-  color: #fef3c7;
-  text-shadow: 0 0 18px rgba(251, 191, 36, 0.45);
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(239, 68, 68, 0.65);
 }
 
 .activity-timer-banner.is-urgent .activity-clock {
-  color: #ffe4e6;
-  text-shadow: 0 0 20px rgba(251, 113, 133, 0.65);
+  color: #ff4d6d;
+  text-shadow: 0 2px 22px rgba(255, 46, 76, 0.78);
 }
 
 .activity-hud-badge {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 5px 12px;
   border-radius: 999px;
-  color: #7dd3fc;
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #ffffff;
+  background: #dc2626;
+  border: 1.5px solid #ff6b81;
   white-space: nowrap;
 }
 
 .activity-timer-banner.is-warn .activity-hud-badge {
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(251, 191, 36, 0.4);
+  color: #ffffff;
+  background: #ef4444;
+  border-color: #fda4af;
 }
 
 .activity-timer-banner.is-urgent .activity-hud-badge {
-  color: #fecdd3;
-  background: rgba(244, 63, 94, 0.22);
-  border-color: rgba(251, 113, 133, 0.52);
+  color: #ffffff;
+  background: #ff1e42;
+  border-color: #ffffff;
 }
 
 .activity-rec-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   white-space: nowrap;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
-  color: rgba(226, 232, 240, 0.9);
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
 }
 
 .activity-timer-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
+  gap: 10px;
+  flex-wrap: wrap;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .activity-rec-status .rec-dot {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: #64748b;
+  background: #a1a1aa;
   flex-shrink: 0;
 }
 
 .activity-rec-status.is-recording .rec-dot {
-  background: #ef4444;
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.32);
+  background: #ff2e4c;
+  box-shadow: 0 0 0 4px rgba(255, 46, 76, 0.38);
+}
+
+.activity-timer-actions button {
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 9px;
 }
 
 .activity-timer-actions button:not(.accent) {
-  background: rgba(148, 163, 184, 0.14);
-  border-color: rgba(148, 163, 184, 0.3);
-  color: #f8fafc;
-  backdrop-filter: blur(6px);
+  background: #1f2128;
+  border: 1.5px solid #71717a;
+  color: #ffffff;
 }
 
 .activity-timer-actions button:not(.accent):hover {
-  background: rgba(56, 189, 248, 0.2);
-  border-color: rgba(56, 189, 248, 0.5);
+  background: #2c2f3a;
+  border-color: #ffffff;
+}
+
+.activity-timer-actions button.accent {
+  background: #dc2626;
+  border: 1.5px solid #f87171;
+  color: #ffffff;
+}
+
+.activity-timer-actions button.accent:hover {
+  background: #ef4444;
 }
 
 .activity-progress-track {
   width: 100%;
-  height: 4px;
+  height: 6px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.18);
+  background: #27272a;
   overflow: hidden;
 }
 
@@ -2406,7 +2416,8 @@ select[data-narrator] {
 
 .activity-foot-hint {
   font-size: 12.5px;
-  color: var(--muted);
+  font-weight: 500;
+  color: #3f3f46;
 }
 
 /* --- Step 02 3-Stage Stepper --- */
@@ -2827,13 +2838,13 @@ select[data-narrator] {
 }
 
 .table-action-card {
-  position: sticky;
-  top: 0;
-  z-index: 20;
+  position: relative;
+  z-index: 2;
   border-left: 3.5px solid #d9822b;
   background: linear-gradient(90deg, #fffaf0 0%, #fffdf8 100%);
   border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(43, 36, 18, 0.08);
+  box-shadow: 0 2px 8px rgba(43, 36, 18, 0.06);
+  margin-bottom: 10px;
   transition: box-shadow 0.15s ease, background 0.15s ease, outline-color 0.15s ease;
 }
 
@@ -3364,6 +3375,7 @@ select[data-narrator] {
 }
 
 .proto-studio-box {
+  padding-bottom: 18px !important;
   background: linear-gradient(180deg, #fffdfa 0%, #ffffff 30%);
 }
 
@@ -5102,9 +5114,17 @@ select[data-narrator] {
 }
 
 .facilitator-bar.is-compact .facilitator-status {
-  min-width: 0;
-  gap: 8px;
-  font-size: 12.5px;
+  display: none;
+}
+
+.facilitator-bar.is-compact .facilitator-top {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.facilitator-bar.is-compact .voice-speaker-select {
+  max-width: 155px;
 }
 
 .facilitator-bar.is-compact .facilitator-status strong {
@@ -5128,6 +5148,10 @@ select[data-narrator] {
 
 .conversation > .table-action-card {
   margin: 0 0 14px;
+}
+
+.partner-tag {
+  white-space: nowrap;
 }
 
 /* Keep topbar cleanly single-row on 1180px–1480px laptops */
@@ -5165,8 +5189,8 @@ select[data-narrator] {
   }
 
   .breadcrumb-trail {
-    max-width: 210px;
-    padding: 3px 9px;
+    max-width: 380px;
+    padding: 3px 10px;
     font-size: 12px;
   }
 }

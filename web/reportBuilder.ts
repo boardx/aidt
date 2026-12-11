@@ -58,12 +58,16 @@ export function computeReportStats(ws: Workshop) {
     (ws.steps[4]?.customPrototypeImage && !gallery.length ? 1 : 0) +
     boardPhotos.length;
   const forma3d = ws.steps[4]?.forma3dGallery || [];
+  const sbDecks = ws.steps[4]?.storyboardGallery?.length || (ws.steps[4]?.storyboardFrames?.length ? 1 : 0);
+  const pptDecks = ws.steps[4]?.pptGallery?.length || (ws.steps[4]?.pptSlides?.length ? 1 : 0);
+  const pptImgCount = (ws.steps[4]?.pptSlides || []).filter((s) => Boolean(s.dataUrl)).length;
   const prototypeCount =
     gallery.length +
     forma3d.length +
-    (sbFrameImageCount > 0 ? 1 : 0) +
-    (gallery.length === 0 && forma3d.length === 0 && sbFrameImageCount === 0 && ws.steps[4]?.customPrototypeImage ? 1 : 0);
-  return { confirmedSteps, savedCards, prototypeCount, photoCount: boardPhotos.length, imageCount };
+    sbDecks +
+    pptDecks +
+    (gallery.length === 0 && forma3d.length === 0 && sbDecks === 0 && pptDecks === 0 && ws.steps[4]?.customPrototypeImage ? 1 : 0);
+  return { confirmedSteps, savedCards, prototypeCount, photoCount: boardPhotos.length, imageCount: imageCount + pptImgCount };
 }
 
 export const REPORT_PDF_CSS = `
@@ -566,10 +570,10 @@ export function buildIllustratedReportBodyHtml(ws: Workshop): string {
           </div>
 
           <div class="rep-kpi-grid">
-            <div class="rep-kpi"><strong>${stats.confirmedSteps + (ws.report?.confirmed || ws.report?.markdown ? 1 : 0)}/7</strong><span>${t('已完成工作坊步骤', 'Steps Completed')}</span></div>
-            <div class="rep-kpi"><strong>${Math.max(stats.savedCards, stats.confirmedSteps)}</strong><span>${t('整合标准产物', 'Artifacts Integrated')}</span></div>
-            <div class="rep-kpi"><strong>${stats.prototypeCount || (heroProtoImg ? 1 : 0)}</strong><span>${t('原型可视化版本', 'Prototype Versions')}</span></div>
-            <div class="rep-kpi"><strong>${stats.photoCount}</strong><span>${t('线下白板档案图', 'Whiteboard Photos')}</span></div>
+            <div class="rep-kpi"><strong>${stats.confirmedSteps + (ws.report?.confirmed || ws.report?.markdown ? 1 : 0)}/7</strong><span style="white-space:nowrap">${t('完成步骤', 'Steps Done')}</span></div>
+            <div class="rep-kpi"><strong>${Math.max(stats.savedCards, stats.confirmedSteps)}</strong><span style="white-space:nowrap">${t('标准产物', 'Artifacts')}</span></div>
+            <div class="rep-kpi"><strong>${stats.prototypeCount || (heroProtoImg ? 1 : 0)}</strong><span style="white-space:nowrap">${t('原型版本', 'Prototypes')}</span></div>
+            <div class="rep-kpi"><strong>${stats.photoCount}</strong><span style="white-space:nowrap">${t('白板档案', 'Board Photos')}</span></div>
           </div>
 
           <div class="rep-spotlight">

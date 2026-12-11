@@ -186,7 +186,9 @@ export class FacilitatorVoiceController {
       };
       audio.play().catch((error) => {
         if (this.currentAudio !== audio) { resolve(); return; }
-        this.callbacks.onError(error.name === "NotAllowedError" ? t("浏览器已暂停自动播放，请点击「重播本步引导」。", "Click Replay Intro to enable audio.") : t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
+        if (error.name !== "NotAllowedError") {
+          this.callbacks.onError(t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
+        }
         this.speaking = false;
         this.currentAudio = null;
         this.syncNativeMute();
@@ -222,7 +224,9 @@ export class FacilitatorVoiceController {
       };
       audio.play().catch((error) => {
         if (this.currentAudio !== audio) { resolve(); return; }
-        this.callbacks.onError(error.name === "NotAllowedError" ? t("浏览器已暂停自动播放，请点击「重播本步引导」。", "Click Replay Intro to enable audio.") : t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
+        if (error.name !== "NotAllowedError") {
+          this.callbacks.onError(t("音频播放失败，请重试。", "Audio playback failed. Please try again."));
+        }
         this.speaking = false;
         this.currentAudio = null;
         this.syncNativeMute();

@@ -175,7 +175,7 @@ main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:2fr 1fr 1fr}
 .discovery .quote div{font:700 22px "Songti SC",serif}
 main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto 1fr 1fr}
 .persona-hero{grid-column:1/-1;display:grid;grid-template-columns:168px minmax(0,1fr);gap:12px;align-items:stretch}
-.persona-portrait-box{border:1px solid #d8d3ca;border-radius:10px;background:#faf8f4;overflow:hidden;display:flex;flex-direction:column;align-items:stretch;justify-content:center;min-height:176px;position:relative}
+.persona-portrait-box{border:1px solid #d8d3ca;border-radius:10px;background:linear-gradient(160deg,#fbf9f4 0%,#f2eee6 100%);overflow:hidden;display:flex;flex-direction:column;align-items:stretch;justify-content:center;min-height:176px;position:relative}
 .persona-portrait-box img{width:100%;height:100%;flex:1 1 auto;min-height:176px;object-fit:cover;object-position:center 20%;display:block}
 .persona-portrait-cap{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.68));color:#fff;font-size:11.5px;font-weight:600;padding:14px 8px 6px;text-align:center}
 .persona-portrait-empty{padding:12px;text-align:center;font-size:11.5px;color:#8a847b;line-height:1.4}
@@ -183,8 +183,8 @@ main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-ro
 .identity-grid .field{padding:8px}
 .persona-wall section{display:flex;flex-direction:column;border:1px solid #d8d3ca;border-radius:10px;padding:10px;min-height:0;background:#fff}
 .persona-wall h2{margin:0 0 8px;font-size:15px;color:#242220}
-.notes-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:6px;flex:1}
-.notes-grid div{background:#fff2b2;border-radius:6px;padding:6px;min-height:40px;font-size:12px;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,0.06);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.notes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:1;align-content:start}
+.notes-grid div{background:#fff2b2;border-radius:7px;padding:8px 9px;min-height:44px;font-size:12.5px;line-height:1.45;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,0.06);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .notes-grid div:empty::before{content:"—";color:rgba(90,85,80,0.35);pointer-events:none}
 .persona-wall section:nth-of-type(1) .notes-grid div{background:#fff2b2}
 .persona-wall section:nth-of-type(2) .notes-grid div{background:#dff5ea}
@@ -218,17 +218,20 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
 .clean-grid figcaption span{display:block;font:inherit;opacity:.94}
 .storyboard-frames-grid{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .storyboard-frame-card{margin:0;border:1px solid #dfd9cf;border-radius:10px;overflow:hidden;background:#faf9f6;display:flex;flex-direction:column;break-inside:avoid;page-break-inside:avoid}
-.storyboard-frame-media{position:relative;width:100%;min-height:140px;background:#f1eee8;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.storyboard-frame-media{position:relative;width:100%;min-height:96px;background:#f1eee8;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .storyboard-frame-media img{width:100%;height:auto;max-height:260px;object-fit:contain;display:block}
 .storyboard-frame-placeholder{font-size:12px;color:#8a847b;padding:12px;text-align:center}
 .storyboard-frame-badge{position:absolute;top:6px;left:6px;background:rgba(24,24,27,0.82);color:#fff;font:700 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:999px;letter-spacing:.04em;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .storyboard-frame-cap{padding:7px 10px;border-top:1px solid #ece7df;background:#fff;display:flex;flex-direction:column;gap:2px}
 .storyboard-frame-cap b{font-size:12.5px;color:#1b1d1f;line-height:1.3}
 .storyboard-frame-cap span{font-size:11.5px;color:#5a5550;line-height:1.35}
-.proto-board-filter-bar{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:#f7f5f0;border:1px solid #e6e1d8;margin-bottom:6px}
-.proto-board-filter-chips{display:flex;gap:6px;flex-wrap:wrap}
-.proto-filter-chip{appearance:none;border:1px solid #d6d0c5;background:#fff;color:#3f3b36;font:600 12px/1.2 system-ui,"PingFang SC",sans-serif;padding:5px 10px;border-radius:999px;cursor:pointer;transition:all .15s ease}
+.proto-board-filter-bar{width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:7px 10px;border-radius:10px;background:#f7f5f0;border:1px solid #e6e1d8;margin-bottom:6px}
+.proto-board-filter-chips{display:flex;gap:5px;flex-wrap:wrap}
+.proto-filter-chip{appearance:none;border:1px solid #d6d0c5;background:#fff;color:#3f3b36;font:600 11.5px/1.2 system-ui,"PingFang SC",sans-serif;padding:4px 8px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:all .15s ease}
 .proto-filter-chip.is-active{background:#1b1d1f;color:#fff;border-color:#1b1d1f}
+.proto-ver-pill-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.proto-ver-pill{display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;background:#f3f0ea;border:1px solid #e0dad0;font-size:12px;font-weight:600;color:#2c2925;white-space:nowrap}
+#card4 h1{font-size:clamp(18px,2.1vw,23px);line-height:1.25}
 .proto-section{width:100%;border:1px solid #e5e0d7;border-radius:12px;background:#fff;padding:12px;display:flex;flex-direction:column;gap:10px;break-inside:avoid}
 .proto-section.is-hidden{display:none!important}
 .proto-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #efeae2;padding-bottom:8px}
@@ -692,14 +695,13 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
 
   // Card 5-1: Multi-Type Prototype Board (supports multiple Storyboards, PPTs, UIs, and 3D models simultaneously!)
   if (cardIndex === 6) {
+    const purposeEl = getFieldEl('原型用途');
+    if (purposeEl && !purposeEl.textContent?.trim()) {
+      const s4Idea = ws.steps[3]?.fields['一句话点子']?.trim() || ws.title?.trim();
+      if (s4Idea) purposeEl.textContent = t(`围绕「${s4Idea}」构建多类型可验证原型`, `Multi-type prototype validating "${s4Idea}"`);
+    }
     const gallery = doc.querySelector('.gallery-images');
     if (gallery) {
-      if (st.fields['展示图说明']) {
-        const desc = doc.createElement('p');
-        desc.style.cssText = 'margin:0;font-size:13.5px;color:#555;align-self:flex-start';
-        desc.textContent = st.fields['展示图说明'] || '';
-        gallery.append(desc);
-      }
 
       // 1. Collect all Storyboard decks
       const rawSbGallery = Array.isArray(st.storyboardGallery) ? st.storyboardGallery.filter((d) => Array.isArray(d.frames) && d.frames.length > 0) : [];
@@ -747,7 +749,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
         const filterBar = doc.createElement('div');
         filterBar.className = 'proto-board-filter-bar';
         const chipsHtml: string[] = [
-          `<button type="button" class="proto-filter-chip is-active" data-proto-filter="all">${t(`全部原型 (${totalCount})`, `All (${totalCount})`)}</button>`,
+          `<button type="button" class="proto-filter-chip is-active" data-proto-filter="all">${t(`全部 (${totalCount})`, `All (${totalCount})`)}</button>`,
         ];
         if (sbDecks.length > 0) {
           chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="storyboard">🎬 ${t(`故事板 (${sbDecks.length})`, `Storyboard (${sbDecks.length})`)}</button>`);
@@ -756,10 +758,10 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="ppt">📊 ${t(`PPT (${pptDecks.length})`, `PPT (${pptDecks.length})`)}</button>`);
         }
         if (uiItems.length > 0) {
-          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="ui">📱 ${t(`UI 界面 (${uiItems.length})`, `UI (${uiItems.length})`)}</button>`);
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="ui">📱 ${t(`UI (${uiItems.length})`, `UI (${uiItems.length})`)}</button>`);
         }
         if (formaList.length > 0) {
-          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="3d">🧊 ${t(`3D 实体 (${formaList.length})`, `3D (${formaList.length})`)}</button>`);
+          chipsHtml.push(`<button type="button" class="proto-filter-chip" data-proto-filter="3d">🧊 ${t(`3D (${formaList.length})`, `3D (${formaList.length})`)}</button>`);
         }
         filterBar.innerHTML = `<div class="proto-board-filter-chips">${chipsHtml.join('')}</div><span class="proto-section-sub">${t('支持多类型、多版本同时浏览，点击图片可放大查看', 'Browse all prototype types & versions · click any image to zoom')}</span>`;
         gallery.append(filterBar);
@@ -896,24 +898,24 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
     }
   }
 
-  // Card 6-1: Test Checklist (dynamic prototype version label)
+  // Card 6-1: Test Checklist (dynamic prototype version label across all 4 prototype types)
   if (cardIndex === 7) {
     const st5 = ws.steps[4];
-    const sbCount = Array.isArray(st5?.storyboardFrames) ? st5.storyboardFrames.length : 0;
+    const sbDecks = Array.isArray(st5?.storyboardGallery) ? st5.storyboardGallery.length : (Array.isArray(st5?.storyboardFrames) && st5.storyboardFrames.length > 0 ? 1 : 0);
+    const pptDecks = Array.isArray(st5?.pptGallery) ? st5.pptGallery.length : (Array.isArray(st5?.pptSlides) && st5.pptSlides.length > 0 ? 1 : 0);
+    const uiCount = Array.isArray(st5?.prototypeGallery) ? st5.prototypeGallery.length : (st5?.customPrototypeImage ? 1 : 0);
     const formaList = Array.isArray(st5?.forma3dGallery) ? st5.forma3dGallery : [];
-    const selForma = formaList.find((v) => v.id === st5?.selectedForma3dId) || formaList[formaList.length - 1];
-    const protoNames = isEn()
-      ? ['UI Wireframe', 'Facility Concept', `${sbCount || 6}-Panel Storyboard`]
-      : ['UI 界面示意', '设施概念示意', `${sbCount || 6} 格故事板原型`];
-    const pIdx = st5?.prototypeImage;
+    const parts: string[] = [];
+    if (sbDecks > 0) parts.push(t(`🎬 故事板 (${sbDecks})`, `🎬 Storyboard (${sbDecks})`));
+    if (pptDecks > 0) parts.push(t(`📊 PPT (${pptDecks})`, `📊 PPT (${pptDecks})`));
+    if (uiCount > 0) parts.push(t(`📱 UI (${uiCount})`, `📱 UI (${uiCount})`));
+    if (formaList.length > 0) parts.push(t(`🧊 3D (${formaList.length})`, `🧊 3D (${formaList.length})`));
     const srcEl = getFieldEl('使用的原型版本');
     if (srcEl) {
-      if (st5?.prototypeScenario === '3d-forma' && selForma) {
-        srcEl.textContent = t(`3D 实体建模原型（V${selForma.version} · GLB/STL）`, `3D Prototype (V${selForma.version} · GLB/STL)`);
-      } else if (st5?.prototypeScenario === 'storyboard' && sbCount > 0) {
-        srcEl.textContent = t(`分镜故事板原型（共 ${sbCount} 步）`, `Storyboard Prototype (${sbCount} Frames)`);
+      if (parts.length > 0) {
+        srcEl.innerHTML = `<div class="proto-ver-pill-list">${parts.map((p) => `<span class="proto-ver-pill">${escapeHtml(p)}</span>`).join('')}</div>`;
       } else {
-        srcEl.textContent = pIdx !== null && pIdx !== undefined ? protoNames[pIdx] : t('本轮已确认原型', 'Confirmed Prototype');
+        srcEl.textContent = t('本轮已确认原型', 'Confirmed Prototype');
       }
     }
     const taskEl = getFieldEl('要请参与者做什么');

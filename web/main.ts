@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.40';
+let appVersion = '2.2.41';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -7155,13 +7155,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       secGen.append(uploadLabel);
       box.append(secGen);
 
-      if (st.storyboardAnchor) {
-        const anchorBar = document.createElement('div');
-        anchorBar.style.cssText = 'margin-top:8px;padding:7px 10px;border-radius:8px;background:#f4f7fb;border:1px solid #d7e3f4;font-size:11.5px;color:#1e3a5f';
-        anchorBar.innerHTML = `<strong>${t('🎯 统一角色与场景锚点：', '🎯 Shared Character & Scene Anchor: ')}</strong>${escapeHtml(st.storyboardAnchor)}`;
-        box.append(anchorBar);
-      }
-
       // ④ Prototype Version Gallery
       if (gallery.length > 0) {
         const secGal = document.createElement('div');
@@ -8040,7 +8033,7 @@ function renderReportPage() {
             <div class="facilitator-status">
               <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
               <div>
-                <strong>${t('现场引导师 · Qwen3-TTS Q5_K 开源神经音色', 'Live Facilitator · Qwen3-TTS Q5_K Neural Voice')}</strong>
+                <strong>${t('现场引导师 · SenseVoice 中英离线语音', 'Live Facilitator · SenseVoice Offline Bilingual')}</strong>
                 ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
               </div>
             </div>
@@ -8102,7 +8095,7 @@ function renderReportPage() {
           <span>${t('◇ 项目图文总结报告（默认 PDF 格式）', '◇ Illustrated Project Report (PDF Default)')}</span>
           ${(() => {
             const st = computeReportStats(workshop!);
-            const completedTotal = st.confirmedSteps + (rep.confirmed ? 1 : 0);
+            const completedTotal = st.confirmedSteps + (rep.confirmed || rep.markdown ? 1 : 0);
             return `<span id="report-word-count" class="badge-muted">${t(
               `已完成 ${completedTotal}/7 步 · ${st.imageCount} 张图${rep.markdown ? ` · ${reportWordCount} 字` : ''}`,
               `${completedTotal}/7 steps · ${st.imageCount} visuals${rep.markdown ? ` · ${reportWordCount} chars` : ''}`
@@ -8189,13 +8182,13 @@ function renderReportPage() {
   const body = appEl.querySelector('#report-body') as HTMLElement;
   const actions = document.createElement('div');
   actions.className = 'actions';
-  actions.style.marginBottom = '10px';
+  actions.style.cssText = 'margin-bottom:10px;gap:6px;flex-wrap:wrap';
   actions.innerHTML = `
-    <button id="rep-pdf" class="accent" type="button">${t('⬇ 下载完整图文 PDF 报告', '⬇ Download Illustrated PDF Report')}</button>
-    ${rep.markdown ? `<button id="rep-confirm" class="primary" ${rep.confirmed ? 'disabled' : ''}>${rep.confirmed ? t('✓ 已确认归档', '✓ Confirmed & Archived') : t('确认并归档', 'Confirm & Archive')}</button>` : ''}
-    ${rep.markdown ? `<button id="rep-toggle">${reportEditing ? t('切换图文 PDF 预览', 'Illustrated PDF Preview') : t('编辑正文 Markdown', 'Edit Narrative Markdown')}</button>` : ''}
-    ${rep.markdown ? `<button id="rep-md" type="button">${t('导出 Markdown (.md)', 'Export Markdown (.md)')}</button>` : ''}
-    ${rep.confirmed ? `<button id="rep-home">${t('返回工作坊总览', 'Back to Overview')}</button>` : ''}
+    <button id="rep-pdf" class="accent" type="button" style="padding:6px 11px;font-size:12.5px">${t('⬇ 下载图文 PDF', '⬇ Download PDF')}</button>
+    ${rep.markdown ? `<button id="rep-confirm" class="primary" style="padding:6px 11px;font-size:12.5px" ${rep.confirmed ? 'disabled' : ''}>${rep.confirmed ? t('✓ 已归档', '✓ Archived') : t('确认并归档', 'Confirm')}</button>` : ''}
+    ${rep.markdown ? `<button id="rep-toggle" style="padding:6px 11px;font-size:12.5px">${reportEditing ? t('切换 PDF 预览', 'PDF Preview') : t('编辑 Markdown', 'Edit MD')}</button>` : ''}
+    ${rep.markdown ? `<button id="rep-md" type="button" style="padding:6px 11px;font-size:12.5px">${t('导出 .md', 'Export .md')}</button>` : ''}
+    ${rep.confirmed ? `<button id="rep-home" style="padding:6px 11px;font-size:12.5px">${t('返回总览', 'Overview')}</button>` : ''}
   `;
   body.append(actions);
 

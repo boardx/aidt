@@ -2518,6 +2518,16 @@ async fn generate_ppt_slides_llm(
                             }));
                         }
                         if !out.is_empty() {
+                            // If LLM returned fewer than target_count slides, pad cleanly from structured fallback
+                            while out.len() < target_count {
+                                let idx_pad = out.len();
+                                if let Some(mut fb_slide) = fallback.2.get(idx_pad).cloned() {
+                                    fb_slide["index"] = json!(idx_pad);
+                                    out.push(fb_slide);
+                                } else {
+                                    break;
+                                }
+                            }
                             return (deck_title, deck_subtitle, out);
                         }
                     }
@@ -3524,7 +3534,13 @@ async fn api_step_action(
         }
         ("save_discovery_card", 1) => {
             let quote = body.get("quote").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let observation = body.get("observation").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let observation = body
+                .get("observation")
+                .or_else(|| body.get("context"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let interviewee = body
                 .get("interviewee")
                 .and_then(|v| v.as_str())
@@ -3689,8 +3705,24 @@ async fn api_step_action(
             if ws["steps"][1].get("interviews").and_then(|v| v.as_array()).is_none() {
                 ws["steps"][1]["interviews"] = json!([]);
             }
+            // If the only existing entry is an untouched blank default "受访者 1", replace it cleanly
+            let replace_blank = ws["steps"][1]["interviews"]
+                .as_array()
+                .map(|a| {
+                    a.len() == 1
+                        && a[0].get("transcript").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
+                        && a[0].get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
+                        && a[0].get("context").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
+                })
+                .unwrap_or(false);
             if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
-                arr.push(new_rec);
+                if replace_blank {
+                    let mut first_rec = new_rec;
+                    first_rec["index"] = json!(1);
+                    arr[0] = first_rec;
+                } else {
+                    arr.push(new_rec);
+                }
             }
             load_interview_into_step2(&mut ws, &new_id);
             ws["steps"][1]["liveTranscript"] = json!("");
@@ -4337,7 +4369,25 @@ async fn api_step_action(
             }
         }
         ("choose_hmw", 2) => {
-            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let raw_text = body
+                .get("text")
+                .or_else(|| body.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let text = if !raw_text.is_empty() {
+                raw_text
+            } else {
+                ws.pointer("/steps/2/hmwRewrites/0")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            if text.is_empty() {
+                return json_err(StatusCode::BAD_REQUEST, "请先选择或输入一条有效的 HMW 问题定义");
+            }
             ws["steps"][2]["hmwChoice"] = json!(text);
             let has_persona = ws.pointer("/steps/2/personaChosen").and_then(|v| v.as_str()).is_some();
             if has_persona && !text.is_empty() {
@@ -4966,11 +5016,20 @@ async fn api_step_action(
             }
         }
         ("generate_top3_idea_cards", 3) => {
-            let raw_inputs: Vec<String> = body
+            let mut raw_inputs: Vec<String> = body
                 .get("rawInputs")
                 .and_then(|v| v.as_array())
                 .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").trim().to_string()).collect())
                 .unwrap_or_default();
+            if raw_inputs.is_empty() {
+                if let Some(single) = body.get("rawInput").and_then(|v| v.as_str()) {
+                    raw_inputs = single
+                        .lines()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
             let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
             if async_job {
                 let job_id = uuid::Uuid::new_v4().to_string();
