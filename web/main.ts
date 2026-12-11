@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.51';
+let appVersion = '2.2.52';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -3338,6 +3338,19 @@ function renderOverview() {
   appEl.querySelectorAll<HTMLButtonElement>('.dt-hex-btn').forEach((btn) => {
     btn.addEventListener('mouseenter', () => {
       if (whisperEl && btn.dataset.whisper) whisperEl.textContent = btn.dataset.whisper;
+    });
+    btn.addEventListener('mousemove', (ev) => {
+      const rect = btn.getBoundingClientRect();
+      const x = (ev.clientX - rect.left) / rect.width;
+      const y = (ev.clientY - rect.top) / rect.height;
+      btn.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+      btn.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+      btn.style.setProperty('--rx', `${((0.5 - y) * 11).toFixed(2)}deg`);
+      btn.style.setProperty('--ry', `${((x - 0.5) * 13).toFixed(2)}deg`);
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.setProperty('--rx', '0deg');
+      btn.style.setProperty('--ry', '0deg');
     });
   });
 

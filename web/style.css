@@ -5672,14 +5672,34 @@ select[data-narrator] {
 .dt-leg-dot.is-next { background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.22); }
 .dt-leg-dot.is-open { background: #a8a29e; }
 
-/* Interlocking Staggered 6-Hexagon Wave */
+/* Interlocking Staggered 6-Hexagon Kinetic Sculpture (v2.2.52) */
 .dt-honeycomb-flow {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 14px 8px 26px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 30px 28px 38px;
+  overflow: visible;
+  perspective: 1100px;
+}
+
+@keyframes hex-wave-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hex-zen-breathe {
+  0%, 100% {
+    filter: drop-shadow(0 14px 24px rgba(24, 24, 27, 0.16));
+  }
+  50% {
+    filter: drop-shadow(0 20px 32px rgba(220, 38, 38, 0.30));
+  }
 }
 
 .dt-hex-slot {
@@ -5688,12 +5708,21 @@ select[data-narrator] {
   width: 212px;
   height: 188px;
   margin-left: -34px;
-  filter: drop-shadow(0 12px 22px rgba(24, 24, 27, 0.16));
+  filter: drop-shadow(0 12px 20px rgba(24, 24, 27, 0.14));
   transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.28s ease;
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.35s ease;
+  animation: hex-wave-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  will-change: transform;
 }
+
+.dt-hex-slot:nth-child(1) { animation-delay: 0.02s; }
+.dt-hex-slot:nth-child(2) { animation-delay: 0.08s; }
+.dt-hex-slot:nth-child(3) { animation-delay: 0.14s; }
+.dt-hex-slot:nth-child(4) { animation-delay: 0.20s; }
+.dt-hex-slot:nth-child(5) { animation-delay: 0.26s; }
+.dt-hex-slot:nth-child(6) { animation-delay: 0.32s; }
 
 .dt-hex-slot:first-child {
   margin-left: 0;
@@ -5707,33 +5736,44 @@ select[data-narrator] {
   margin-top: 96px;
 }
 
-/* Gentle sibling focus dimming so the hovered hexagon becomes the clear focal hero */
+/* Neighbor ripple: adjacent tiles gently make room when a tile is hovered */
+.dt-hex-slot:has(+ .dt-hex-slot:hover) {
+  transform: translateX(-6px) scale(0.985);
+}
+
+.dt-hex-slot:hover + .dt-hex-slot {
+  transform: translateX(6px) scale(0.985);
+}
+
 .dt-honeycomb-flow:hover .dt-hex-slot:not(:hover) {
-  opacity: 0.84;
-  filter: saturate(0.92) drop-shadow(0 10px 16px rgba(24, 24, 27, 0.12));
+  opacity: 0.86;
 }
 
 .dt-hex-slot:hover {
-  z-index: 8;
+  z-index: 10;
   opacity: 1 !important;
-  transform: translateY(-10px) scale(1.055);
-  filter: drop-shadow(0 22px 34px rgba(24, 24, 27, 0.24));
+  transform: translateY(-10px) scale(1.045);
+  animation: none;
 }
 
-/* Color-matched ambient halo glow per Design Thinking phase */
-.dt-hex-slot:has(.hex-understand):hover { filter: drop-shadow(0 22px 36px rgba(79, 70, 229, 0.42)); }
-.dt-hex-slot:has(.hex-empathize):hover  { filter: drop-shadow(0 22px 36px rgba(59, 130, 246, 0.42)); }
-.dt-hex-slot:has(.hex-define):hover     { filter: drop-shadow(0 22px 36px rgba(22, 163, 74, 0.42)); }
-.dt-hex-slot:has(.hex-ideate):hover     { filter: drop-shadow(0 22px 36px rgba(234, 88, 12, 0.44)); }
-.dt-hex-slot:has(.hex-prototype):hover  { filter: drop-shadow(0 22px 36px rgba(225, 29, 72, 0.42)); }
-.dt-hex-slot:has(.hex-test):hover       { filter: drop-shadow(0 22px 36px rgba(153, 27, 27, 0.45)); }
+/* Subtle museum-grade tinted shadow per phase */
+.dt-hex-slot:has(.hex-understand):hover { filter: drop-shadow(0 24px 32px rgba(79, 70, 229, 0.30)); }
+.dt-hex-slot:has(.hex-empathize):hover  { filter: drop-shadow(0 24px 32px rgba(59, 130, 246, 0.30)); }
+.dt-hex-slot:has(.hex-define):hover     { filter: drop-shadow(0 24px 32px rgba(22, 163, 74, 0.30)); }
+.dt-hex-slot:has(.hex-ideate):hover     { filter: drop-shadow(0 24px 32px rgba(234, 88, 12, 0.32)); }
+.dt-hex-slot:has(.hex-prototype):hover  { filter: drop-shadow(0 24px 32px rgba(225, 29, 72, 0.30)); }
+.dt-hex-slot:has(.hex-test):hover       { filter: drop-shadow(0 24px 32px rgba(153, 27, 27, 0.32)); }
 
 .dt-hex-slot.is-next {
   z-index: 4;
-  filter: drop-shadow(0 16px 28px rgba(220, 38, 38, 0.32));
+  animation: hex-wave-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards, hex-zen-breathe 3.8s ease-in-out 0.6s infinite;
 }
 
 .dt-hex-btn {
+  --mx: 50%;
+  --my: 50%;
+  --rx: 0deg;
+  --ry: 0deg;
   width: 100%;
   height: 100%;
   border: 0 !important;
@@ -5749,41 +5789,59 @@ select[data-narrator] {
   gap: 4px;
   position: relative;
   overflow: hidden;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
+  transform: perspective(700px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease;
+  transform-style: preserve-3d;
 }
 
 .dt-hex-btn:active:not(:disabled) {
-  transform: scale(0.975) !important;
+  transform: perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) scale(0.965) !important;
 }
 
+/* Soft ceramic top-light bevel */
 .dt-hex-btn::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(0, 0, 0, 0.14) 100%);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(0, 0, 0, 0.14) 100%);
   pointer-events: none;
   z-index: 1;
 }
 
-/* Silky diagonal glass sheen sweep on hover */
+/* Cursor-following soft radial studio light spot */
 .dt-hex-btn::after {
   content: "";
   position: absolute;
-  inset: -20%;
-  background: linear-gradient(115deg, transparent 34%, rgba(255, 255, 255, 0.38) 50%, transparent 66%);
-  transform: translateX(-135%) skewX(-12deg);
-  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  inset: 0;
+  background: radial-gradient(circle 110px at var(--mx) var(--my), rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.06) 45%, transparent 72%);
+  opacity: 0;
+  transition: opacity 0.28s ease;
   pointer-events: none;
   z-index: 2;
 }
 
 .dt-hex-btn:hover:not(:disabled)::after {
-  transform: translateX(135%) skewX(-12deg);
+  opacity: 1;
 }
 
 .dt-hex-btn > * {
   position: relative;
   z-index: 3;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), letter-spacing 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-hex-btn:hover:not(:disabled) .dt-hex-en {
+  transform: translateY(-2px);
+  letter-spacing: 0.08em;
+}
+
+.dt-hex-btn:hover:not(:disabled) .dt-hex-num {
+  transform: translateY(-1px);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.dt-hex-btn:hover:not(:disabled) .dt-hex-zh {
+  transform: translateY(1px);
 }
 
 .dt-hex-btn.hex-understand,
@@ -5804,7 +5862,7 @@ select[data-narrator] {
 .dt-hex-btn.hex-test,
 .dt-hex-btn.hex-test:hover:not(:disabled),
 .dt-hex-btn.hex-test:active:not(:disabled)       { background: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 100%) !important; color: #ffffff !important; }
-.dt-hex-btn:hover:not(:disabled) { filter: saturate(1.08) brightness(1.04); }
+.dt-hex-btn:hover:not(:disabled) { filter: saturate(1.06) brightness(1.03); }
 
 .dt-hex-num {
   font-size: 11px;
