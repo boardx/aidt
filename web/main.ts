@@ -497,7 +497,19 @@ function activeImageEngineMeta(): {
   hiSteps: number;
 } {
   const m = (imageStatus.model || '').toLowerCase();
-  if (imageBackend === 'flux2-klein-4b' || m.includes('flux.2') || m.includes('flux2') || m.includes('klein')) {
+  const effectiveKind: 'flux2' | 'zimage' | 'sd15' =
+    imageBackend === 'flux2-klein-4b'
+      ? 'flux2'
+      : imageBackend === 'z-image-turbo'
+        ? 'zimage'
+        : imageBackend === 'sd15-lcm'
+          ? 'sd15'
+          : imageStatus.zImageReady || m.includes('z-image') || m.includes('z_image')
+            ? 'zimage'
+            : imageStatus.flux2Ready || m.includes('flux.2') || m.includes('flux2') || m.includes('klein')
+              ? 'flux2'
+              : 'sd15';
+  if (effectiveKind === 'flux2') {
     return {
       kind: 'flux2',
       title: t('FLUX.2 Klein 4B Q4 (Metal 加速)', 'FLUX.2 Klein 4B Q4 (Metal)'),
@@ -516,7 +528,7 @@ function activeImageEngineMeta(): {
       hiSteps: 6,
     };
   }
-  if (imageBackend === 'z-image-turbo' || m.includes('z-image') || m.includes('z_image')) {
+  if (effectiveKind === 'zimage') {
     return {
       kind: 'zimage',
       title: t('Z-Image-Turbo Q4 (Metal 加速)', 'Z-Image-Turbo Q4 (Metal)'),
@@ -2016,8 +2028,13 @@ function renderDrawer() {
         </h3>
         <div class="form-row">
           <label>
-            ${t('本地文生图模型', 'Local Image Model')}
-            <input type="text" value="${escapeHtml(imageStatus.model || 'SD 1.5 + LCM-LoRA')}" readonly style="min-width:220px;background:var(--surface)" />
+            ${t('当前生图引擎（可自由切换）', 'Active Image Engine')}
+            <select id="drawer-image-backend" style="min-width:240px">
+              <option value="auto" ${imageBackend === 'auto' ? 'selected' : ''}>${t('⚡ 自动优先（优先已装高清模型）', '⚡ Auto (Best Installed)')}</option>
+              <option value="z-image-turbo" ${imageBackend === 'z-image-turbo' ? 'selected' : ''}>${t(`🚀 Z-Image-Turbo Q4（${imageStatus.zImageReady ? '✓ 已安装' : '未下载'}）`, `🚀 Z-Image-Turbo Q4 (${imageStatus.zImageReady ? '✓ Ready' : 'Not downloaded'})`)}</option>
+              <option value="flux2-klein-4b" ${imageBackend === 'flux2-klein-4b' ? 'selected' : ''}>${t(`⚡ FLUX.2 Klein 4B Q4（${imageStatus.flux2Ready ? '✓ 已安装' : '未下载'}）`, `⚡ FLUX.2 Klein 4B Q4 (${imageStatus.flux2Ready ? '✓ Ready' : 'Not downloaded'})`)}</option>
+              <option value="sd15-lcm" ${imageBackend === 'sd15-lcm' ? 'selected' : ''}>${t(`🎨 SD 1.5 + LCM（${imageStatus.sd15Ready ?? imageStatus.ok ? '✓ 已就绪' : '轻量兼容'}）`, `🎨 SD 1.5 + LCM (${imageStatus.sd15Ready ?? imageStatus.ok ? '✓ Ready' : 'Lite'})`)}</option>
+            </select>
           </label>
           ${
             activeImageEngineMeta().isDistilled
@@ -2157,6 +2174,21 @@ function renderDrawer() {
       };
     }
     renderDrawer();
+  });
+
+  drawerEl.querySelector('#drawer-image-backend')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value as 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm';
+    saveImageBackend(val);
+    const meta = activeImageEngineMeta();
+    if (val === 'z-image-turbo' && !imageStatus.zImageReady) {
+      showToast(t('已切换为 Z-Image-Turbo Q4（请先在模型管理下载权重）。', 'Switched to Z-Image-Turbo Q4 (download weights in Model Manager first).'), 'warn', 4500);
+    } else if (val === 'flux2-klein-4b' && !imageStatus.flux2Ready) {
+      showToast(t('已切换为 FLUX.2 Klein 4B Q4（请先在模型管理下载权重）。', 'Switched to FLUX.2 Klein 4B Q4 (download weights in Model Manager first).'), 'warn', 4500);
+    } else {
+      showToast(t(`✓ 已切换当前图片引擎为：${meta.shortName}`, `✓ Switched active image engine to: ${meta.shortName}`), 'ok');
+    }
+    renderDrawer();
+    render();
   });
 
   drawerEl.querySelector('#image-test')?.addEventListener('click', async () => {
@@ -9327,6 +9359,33 @@ function renderModelCardHtml(m: ModelCatalogItem): string {
           ${t('删除模型', 'Delete')}
         </button>
       `;
+    } else if (classifyModelGroup(m) === 'image') {
+      const idLow = m.id.toLowerCase();
+      const targetBackend: 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm' | null =
+        idLow.includes('z-image') || idLow.includes('z_image')
+          ? 'z-image-turbo'
+          : idLow.includes('flux') || idLow.includes('klein')
+            ? 'flux2-klein-4b'
+            : idLow.includes('sd15') || idLow.includes('lcm') || idLow.includes('stable-diffusion')
+              ? 'sd15-lcm'
+              : null;
+      const effKind = activeImageEngineMeta().kind;
+      const isCurrentImg =
+        (targetBackend === 'z-image-turbo' && effKind === 'zimage') ||
+        (targetBackend === 'flux2-klein-4b' && effKind === 'flux2') ||
+        (targetBackend === 'sd15-lcm' && effKind === 'sd15');
+      actionsHtml = `
+        ${
+          targetBackend
+            ? `<button type="button" class="${isCurrentImg ? '' : 'primary'}" data-image-backend-use="${targetBackend}" ${isCurrentImg || isBusy ? 'disabled' : ''}>
+                ${isCurrentImg ? t('✓ 当前使用中', '✓ Active Engine') : t('设为当前生图引擎', 'Use This Engine')}
+              </button>`
+            : `<button type="button" disabled>${t('已就绪', 'Ready')}</button>`
+        }
+        <button type="button" data-model-action="delete" data-model-id="${escapeHtml(m.id)}" ${isBusy ? 'disabled' : ''}>
+          ${t('删除模型', 'Delete')}
+        </button>
+      `;
     } else {
       actionsHtml = `
         <button type="button" disabled>${t('已就绪', 'Ready')}</button>
@@ -9405,7 +9464,7 @@ function renderModelsCatalogBody(container: HTMLElement) {
       title: t('实时全双工语音 & 开源神经播报（MiniCPM-o 4.5 / Qwen3-TTS Q5_K）', 'Duplex Voice & Neural TTS (MiniCPM-o 4.5 / Qwen3-TTS Q5_K)'),
       items: [],
     },
-    { key: 'image', title: t('本地原型图片引擎（SD 1.5 + LCM）', 'Local Prototype Image Engine (SD 1.5 + LCM)'), items: [] },
+    { key: 'image', title: t('本地原型图片引擎（Z-Image-Turbo / FLUX.2 Klein / SD 1.5）', 'Local Prototype Image Engines (Z-Image-Turbo / FLUX.2 Klein / SD 1.5)'), items: [] },
   ];
 
   for (const m of modelCatalog) {
@@ -9524,6 +9583,18 @@ function renderModelsCatalogBody(container: HTMLElement) {
   });
 
   bindSdParamsControls(container, 'models-sd', () => renderModelsCatalogBody(container));
+
+  container.querySelectorAll<HTMLButtonElement>('[data-image-backend-use]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.imageBackendUse as 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm' | undefined;
+      if (!target) return;
+      saveImageBackend(target);
+      const meta = activeImageEngineMeta();
+      showToast(t(`✓ 已将默认图片引擎切换为：${meta.shortName}`, `✓ Default image engine switched to: ${meta.shortName}`), 'ok');
+      renderModelsCatalogBody(container);
+      renderDrawer();
+    });
+  });
 
   container.querySelector('#btn-hw-enter-workshop')?.addEventListener('click', () => {
     onboardingFirstLaunch = false;
