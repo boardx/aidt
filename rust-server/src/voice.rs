@@ -738,11 +738,76 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
         }
     };
     let _ = fs::remove_file(&wav);
-    let raw_bytes = bytes_result?;
+    let raw_bytes = normalize_wav_pcm16_loudness(bytes_result?);
     let encoded = base64::engine::general_purpose::STANDARD.encode(raw_bytes);
     if let Ok(mut g) = cache.lock() {
         if g.len() >= 128 { g.clear(); }
         g.insert(key, encoded.clone());
     }
     Ok(encoded)
+}
+
+/// Normalize 16-bit PCM WAV loudness to a consistent broadcast target (-16 dBFS active RMS)
+/// with smooth soft-clip limiting so Qwen3-TTS and macOS `say` never fluctuate loud/soft.
+fn normalize_wav_pcm16_loudness(mut wav: Vec<u8>) -> Vec<u8> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return wav;
+    }
+    let mut pos = 12usize;
+    let mut is_pcm16 = false;
+    let mut data_range: Option<(usize, usize)> = None;
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let size = u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
+        let payload_start = pos + 8;
+        let payload_end = (payload_start + size).min(wav.len());
+        if id == b"fmt " && payload_end >= payload_start + 16 {
+            let audio_fmt = u16::from_le_bytes([wav[payload_start], wav[payload_start + 1]]);
+            let bits = u16::from_le_bytes([wav[payload_start + 14], wav[payload_start + 15]]);
+            is_pcm16 = audio_fmt == 1 && bits == 16;
+        } else if id == b"data" {
+            data_range = Some((payload_start, payload_end));
+            break;
+        }
+        pos = payload_start + size + (size % 2);
+    }
+    let Some((start, end)) = data_range else { return wav; };
+    if !is_pcm16 || end <= start + 4 {
+        return wav;
+    }
+
+    let mut sum_sq = 0.0f64;
+    let mut active_count = 0u64;
+    let mut i = start;
+    while i + 1 < end {
+        let s = i16::from_le_bytes([wav[i], wav[i + 1]]) as f64 / 32768.0;
+        if s.abs() > 0.01 {
+            sum_sq += s * s;
+            active_count += 1;
+        }
+        i += 2;
+    }
+    if active_count < 64 {
+        return wav;
+    }
+    let rms = (sum_sq / active_count as f64).sqrt();
+    if rms < 1e-4 {
+        return wav;
+    }
+    let gain = (0.1585 / rms).clamp(0.25, 3.8);
+    let mut j = start;
+    while j + 1 < end {
+        let s = (i16::from_le_bytes([wav[j], wav[j + 1]]) as f64 / 32768.0) * gain;
+        let limited = if s.abs() <= 0.85 {
+            s
+        } else {
+            s.signum() * (0.85 + 0.13 * ((s.abs() - 0.85) / 0.13).tanh())
+        };
+        let out = (limited.clamp(-0.99, 0.99) * 32767.0).round() as i16;
+        let b = out.to_le_bytes();
+        wav[j] = b[0];
+        wav[j + 1] = b[1];
+        j += 2;
+    }
+    wav
 }

@@ -116,7 +116,7 @@ function buildCardTemplates(): string[] {
 
     `<article id="card2" data-title="${t('访谈提纲', 'Interview Guide')}"><header>${brand}<div><h1>${t('访谈提纲', 'Interview Guide')}</h1><p>Interview Guide</p></div></header><div class="rule"></div><main class="guide guide-columns"><label class="field primary"><span>${tField('主要问题')}</span><div contenteditable="true" role="textbox" data-field="主要问题" aria-label="${tField('主要问题')}"></div></label><label class="field secondary"><span>${tField('扩展问题')}</span><div contenteditable="true" role="textbox" data-field="扩展问题" aria-label="${tField('扩展问题')}"></div></label></main>${cardFooterHtml('2-1')}</article>`,
 
-    `<article id="card3" data-title="${t('人物发现卡', 'Participant Discovery Card')}"><header>${brand}<div><h1>${t('人物发现卡', 'Participant Discovery Card')}</h1><p>Participant Discovery</p></div></header><div class="rule"></div><main class="discovery"><label class="field photo"><span>${tField('现场照片或情境图')}</span><div contenteditable="true" role="textbox" data-field="现场照片或情境图" aria-label="${tField('现场照片或情境图')}" aria-multiline="true"></div></label><label class="field quote"><span>${tField('学生选出的一句原话')}</span><div contenteditable="true" role="textbox" data-field="学生选出的一句原话" aria-label="${tField('学生选出的一句原话')}" aria-multiline="true"></div></label><label class="field scene"><span>${tField('当时发生了什么')}</span><div contenteditable="true" role="textbox" data-field="当时发生了什么" aria-label="${tField('当时发生了什么')}" aria-multiline="true"></div></label><label class="field behavior"><span>${tField('观察到的行为')}</span><div contenteditable="true" role="textbox" data-field="观察到的行为" aria-label="${tField('观察到的行为')}" aria-multiline="true">${t('结合现场访谈补充受访者的关键行为与情绪细节。', 'Add key observed behaviors and emotional cues from the field interview.')}</div></label></main>${cardFooterHtml('2-2')}</article>`,
+    `<article id="card3" data-title="${t('人物发现卡', 'Participant Discovery Card')}"><header>${brand}<div><h1>${t('人物发现卡', 'Participant Discovery Card')}</h1><p>Participant Discovery</p></div></header><div class="rule"></div><main class="discovery"><label class="field photo"><span>${tField('现场照片或情境图')}</span><div contenteditable="true" role="textbox" data-field="现场照片或情境图" aria-label="${tField('现场照片或情境图')}" aria-multiline="true"></div></label><label class="field quote"><span>${tField('学生选出的一句原话')}</span><div contenteditable="true" role="textbox" data-field="学生选出的一句原话" aria-label="${tField('学生选出的一句原话')}" aria-multiline="true"></div></label><label class="field behavior"><span>${tField('观察到的行为')}</span><div contenteditable="true" role="textbox" data-field="观察到的行为" aria-label="${tField('观察到的行为')}" aria-multiline="true">${t('结合现场访谈补充受访者的关键行为与情绪细节。', 'Add key observed behaviors and emotional cues from the field interview.')}</div></label></main>${cardFooterHtml('2-2')}</article>`,
 
     `<article id="card4" data-title="${t('用户画像卡', 'User Persona Card')}"><header>${brand}<div><h1>${t('用户画像卡', 'User Persona Card')}</h1><p>Persona · A1 Landscape</p></div></header><div class="rule"></div><main class="persona-wall"><div class="persona-hero"><div class="persona-portrait-box" data-persona-portrait><div class="persona-portrait-empty">👤 ${t('用户肖像（AI 自动生成 / 支持上传替换）', 'User Portrait (AI / Upload)')}</div></div><div class="identity-grid"><label class="field"><span>${tField('姓名')}</span><div contenteditable="true" role="textbox" data-field="姓名" aria-label="${tField('姓名')}"></div></label><label class="field"><span>${tField('性别')}</span><div contenteditable="true" role="textbox" data-field="性别" aria-label="${tField('性别')}">${notSet}</div></label><label class="field"><span>${tField('年龄')}</span><div contenteditable="true" role="textbox" data-field="年龄" aria-label="${tField('年龄')}">${notSet}</div></label><label class="field"><span>${tField('职位')}</span><div contenteditable="true" role="textbox" data-field="职位" aria-label="${tField('职位')}"></div></label><label class="field"><span>${tField('行业')}</span><div contenteditable="true" role="textbox" data-field="行业" aria-label="${tField('行业')}"></div></label><label class="field"><span>${tField('区域')}</span><div contenteditable="true" role="textbox" data-field="区域" aria-label="${tField('区域')}"></div></label><label class="field"><span>${tField('教育水平')}</span><div contenteditable="true" role="textbox" data-field="教育水平" aria-label="${tField('教育水平')}">${notSet}</div></label><label class="field"><span>${tField('家庭情况')}</span><div contenteditable="true" role="textbox" data-field="家庭情况" aria-label="${tField('家庭情况')}">${notSet}</div></label><label class="field"><span>${tField('收入水平')}</span><div contenteditable="true" role="textbox" data-field="收入水平" aria-label="${tField('收入水平')}">${notSet}</div></label></div></div><section><h2>${tField('用户描述')}</h2><div class="notes-grid">${noteCells('用户描述')}</div></section><section><h2>${tField('目标和需求')}</h2><div class="notes-grid">${noteCells('目标和需求')}</div></section><section><h2>${tField('行为与偏好')}</h2><div class="notes-grid">${noteCells('行为与偏好')}</div></section><section><h2>${tField('痛点和挑战')}</h2><div class="notes-grid">${noteCells('痛点和挑战')}</div></section><section><h2>${tField('动机')}</h2><div class="notes-grid">${noteCells('动机')}</div></section><section><h2>${tField('影响因素')}</h2><div class="notes-grid">${noteCells('影响因素')}</div></section></main>${cardFooterHtml('3-1')}</article>`,
 
@@ -169,8 +169,8 @@ main.guide-columns{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) mi
 .guide .field:nth-of-type(2){border-left-color:#2e6b52}
 .guide .field span{font-size:14.5px;font-weight:700;color:#1f2225;padding-bottom:6px;border-bottom:1px solid #ece8df}
 .guide .field div{background:#ffffff;color:#1f2225;font-size:14.5px;line-height:1.95;white-space:pre-wrap;min-height:0}
-main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:2fr 1fr 1fr}
-.discovery .photo{grid-row:1/4;border:1px dashed #98928d;background:#f4f2ed}
+main.discovery{grid-template-columns:2fr 3fr;grid-template-rows:1fr 1.2fr}
+.discovery .photo{grid-row:1/3;border:1px dashed #98928d;background:#f4f2ed}
 .discovery .quote{border-left:5px solid #b83a3a;background:#fdf3f3}
 .discovery .quote div{font:700 22px "Songti SC",serif}
 main.persona-wall{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto 1fr 1fr}
@@ -273,15 +273,16 @@ main.iteration{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.6fr}
   .field div:empty::before,.notes-grid div:empty::before,.gallery-purpose[data-placeholder]:empty::before{content:""}
   .proto-board-filter-bar{display:none!important}
   .proto-section.is-hidden{display:flex!important}
-  #card4{page:persona-sheet;width:841mm;height:592mm;padding:28mm;gap:12mm;font-size:8mm}
-  #card4 .brand-pair{gap:8mm}
-  #card4 .brand-logo{height:24mm}
-  #card4 .brand-x{font-size:9mm}
-  #card4 .partner-wrap{gap:1.5mm}
-  #card4 .partner-logo{height:15mm}
-  #card4 .partner-tag{font-size:4.2mm;letter-spacing:.06em}
-  #card4 h1{font-size:18mm}
-  #card4 footer{font-size:5mm}
+  article[id^="card4"]{page:persona-sheet;width:841mm;height:592mm;padding:28mm;gap:12mm;font-size:8mm;break-inside:avoid;break-after:page;page-break-after:always}
+  article[id^="card4"]:last-child{break-after:auto;page-break-after:auto}
+  article[id^="card4"] .brand-pair{gap:8mm}
+  article[id^="card4"] .brand-logo{height:24mm}
+  article[id^="card4"] .brand-x{font-size:9mm}
+  article[id^="card4"] .partner-wrap{gap:1.5mm}
+  article[id^="card4"] .partner-logo{height:15mm}
+  article[id^="card4"] .partner-tag{font-size:4.2mm;letter-spacing:.06em}
+  article[id^="card4"] h1{font-size:18mm}
+  article[id^="card4"] footer{font-size:5mm}
   .clean-grid{width:min(100%,135mm)}
   .storyboard-frames-grid{width:min(100%,220mm);gap:3mm}
 }
@@ -525,8 +526,6 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
       if (firstRec) {
         const qEl = getFieldEl('学生选出的一句原话');
         if (qEl && firstRec.selectedQuote) qEl.textContent = firstRec.selectedQuote;
-        const sEl = getFieldEl('当时发生了什么');
-        if (sEl && firstRec.context) sEl.textContent = firstRec.context;
         const bEl = getFieldEl('观察到的行为');
         if (bEl && firstRec.behavior) bEl.textContent = firstRec.behavior;
         const h1 = doc.querySelector('header h1');
@@ -554,8 +553,6 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           if (pSlot) renderOnePhotoSlot(pSlot, rec.photoDataUrl, who);
           const qEl = clone.querySelector('[data-field="学生选出的一句原话"]');
           if (qEl) qEl.textContent = rec.selectedQuote || t('（待选定该受访者原话）', '(Quote pending)');
-          const sEl = clone.querySelector('[data-field="当时发生了什么"]');
-          if (sEl) sEl.textContent = rec.context || t('（待补充当时情境）', '(Context pending)');
           const bEl = clone.querySelector('[data-field="观察到的行为"]');
           if (bEl) bEl.textContent = rec.behavior || t('结合现场访谈补充受访者的关键行为与情绪细节。', 'Add key observed behaviors and emotional cues.');
           const foot = clone.querySelector('footer span:last-child');
@@ -1075,8 +1072,13 @@ export function buildCardPdfHtml(opts: {
   const format = getCardPdfFormat(cardIndex);
 
   let pdfViewportCss = '';
+  const oneCardPerPageCss = `
+      article{break-inside:avoid!important;page-break-inside:avoid!important;break-after:page!important;page-break-after:always!important}
+      article:last-child{break-after:auto!important;page-break-after:auto!important}
+  `;
   if (format === 'a1-landscape') {
     pdfViewportCss = `
+      ${oneCardPerPageCss}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:1684px!important}
       article{width:1684px!important;max-width:none!important;min-height:1190px!important;height:1190px!important;aspect-ratio:auto!important;margin:0!important;padding:36px 46px!important;background:#fff!important;gap:18px!important;overflow:hidden!important}
       .brand-logo{height:64px!important}.partner-logo{height:40px!important}h1{font-size:44px!important}
@@ -1084,9 +1086,11 @@ export function buildCardPdfHtml(opts: {
       .persona-wall section{padding:14px!important}.persona-wall h2{font-size:20px!important;margin-bottom:10px!important}
       .notes-grid{gap:10px!important}.notes-grid div{font-size:15px!important;padding:10px!important;line-height:1.45!important}
       footer{font-size:15px!important;padding-top:10px!important}
+      @page{size:841mm 594mm;margin:0}
     `;
   } else if (format === 'a4-portrait') {
     pdfViewportCss = `
+      ${oneCardPerPageCss}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:794px!important}
       article{width:794px!important;max-width:none!important;min-height:1080px!important;height:1080px!important;aspect-ratio:auto!important;margin:0!important;padding:24px 30px!important;background:#fff!important;gap:14px!important;overflow:hidden!important}
       main{flex:1!important;min-height:0!important}
@@ -1098,6 +1102,7 @@ export function buildCardPdfHtml(opts: {
     const cols = sbCount <= 4 ? 2 : sbCount <= 9 ? 3 : 4;
     const imgMaxH = sbCount <= 4 ? 220 : sbCount <= 6 ? 215 : 124;
     pdfViewportCss = `
+      ${oneCardPerPageCss}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
       article{width:1122px!important;max-width:none!important;min-height:794px!important;height:auto!important;aspect-ratio:auto!important;margin:0!important;padding:18px 24px!important;background:#fff!important;gap:8px!important}
       .brand-logo{height:36px!important}.partner-logo{height:24px!important}h1{font-size:24px!important}
@@ -1113,6 +1118,7 @@ export function buildCardPdfHtml(opts: {
     `;
   } else {
     pdfViewportCss = `
+      ${oneCardPerPageCss}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:1122px!important}
       article{width:1122px!important;max-width:none!important;min-height:794px!important;height:794px!important;aspect-ratio:auto!important;margin:0!important;padding:24px 32px!important;background:#fff!important;overflow:hidden!important}
       .sketch{min-height:0!important;overflow:hidden!important}

@@ -292,11 +292,11 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
                   return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${k % 6 === 0 ? 'stroke="#ffffff" stroke-width="2.2"' : ''} />`;
                 }).join('')}
               </g>
-              <path id="act-pie-sector" d="M 60 60 L 60 12 A 48 48 0 1 1 59.99 12 Z" fill="url(#act-sector-grad-red-main)" />
-              <path id="act-pie-arc" d="M 60 12 A 48 48 0 1 1 59.99 12" fill="none" stroke="#ff3b5c" stroke-width="3.6" stroke-linecap="round" filter="url(#act-sector-glow)" />
+              <path id="act-pie-sector" d="" fill="url(#act-sector-grad-red-main)" />
+              <path id="act-pie-arc" d="" fill="none" stroke="#ff3b5c" stroke-width="3.6" stroke-linecap="round" filter="url(#act-sector-glow)" />
               <line id="act-pie-hand" x1="60" y1="60" x2="60" y2="12" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" />
               <circle cx="60" cy="60" r="18" fill="#090a0d" stroke="#ffffff" stroke-width="2" />
-              <text id="act-pie-pct" x="60" y="64.5" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">100%</text>
+              <text id="act-pie-pct" x="60" y="64.5" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">0%</text>
             </svg>
           </div>
           <div class="activity-clock-meta">
@@ -910,15 +910,18 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const updateClockUI = () => {
     clockEl.textContent = formatClock(remainingSeconds);
     const ratio = totalSeconds > 0 ? Math.max(0, Math.min(1, remainingSeconds / totalSeconds)) : 0;
-    const pct = ratio * 100;
-    const pctInt = Math.round(pct);
-    progressFillEl.style.width = `${pct}%`;
+    const elapsedRatio = 1 - ratio;
+    const elapsedPct = elapsedRatio * 100;
+    const elapsedPctInt = Math.round(elapsedPct);
+    progressFillEl.style.width = `${elapsedPct}%`;
 
-    // Update high-tech radial pie / sector visualization
+    // Update high-tech radial pie / sector visualization:
+    // Starts 100% black (0° red); as time elapses, red fills clockwise; 360° red = TIME OUT!
     const cx = 60;
     const cy = 60;
     const r = 48;
-    const isUrgent = remainingSeconds <= 60 && remainingSeconds > 0;
+    const isTimedOut = remainingSeconds <= 0;
+    const isUrgent = remainingSeconds <= 60;
     const isWarn = !isUrgent && ratio <= 0.3 && remainingSeconds > 0;
     const gradId = isUrgent ? 'url(#act-sector-grad-red-urgent)' : isWarn ? 'url(#act-sector-grad-red-warn)' : 'url(#act-sector-grad-red-main)';
     const strokeCol = isUrgent ? '#ff1e42' : isWarn ? '#ff4d6d' : '#ef4444';
@@ -928,28 +931,30 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
       timerBannerEl.classList.toggle('is-urgent', isUrgent);
     }
     if (piePctEl) {
-      piePctEl.textContent = `${pctInt}%`;
+      piePctEl.textContent = isTimedOut ? 'OUT' : `${elapsedPctInt}%`;
       piePctEl.setAttribute('fill', '#ffffff');
     }
     if (hudBadgeEl) {
       hudBadgeEl.textContent = finished
         ? t('已完成', 'DONE')
-        : isUrgent
-          ? t('最后冲刺', 'FINAL')
-          : inSilentPhase
-            ? t('静默速写', 'SKETCH')
-            : t('剩余倒计时', 'REMAINING');
+        : isTimedOut
+          ? t('时间到', 'TIME OUT')
+          : isUrgent
+            ? t('最后冲刺', 'FINAL')
+            : inSilentPhase
+              ? t('静默速写', 'SKETCH')
+              : t('已用进度', 'ELAPSED');
     }
     if (pieSectorEl && pieArcEl && pieHandEl) {
       pieSectorEl.setAttribute('fill', gradId);
       pieArcEl.setAttribute('stroke', strokeCol);
       pieHandEl.setAttribute('stroke', '#ffffff');
-      if (ratio <= 0.001) {
+      if (elapsedRatio <= 0.001) {
         pieSectorEl.setAttribute('d', '');
         pieArcEl.setAttribute('d', '');
         pieHandEl.setAttribute('x2', String(cx));
         pieHandEl.setAttribute('y2', String(cy - r));
-      } else if (ratio >= 0.999) {
+      } else if (elapsedRatio >= 0.999) {
         const fullSector = `M ${cx} ${cy} L ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${(cx - 0.01).toFixed(2)} ${cy - r} Z`;
         const fullArc = `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${(cx - 0.01).toFixed(2)} ${cy - r}`;
         pieSectorEl.setAttribute('d', fullSector);
@@ -957,10 +962,10 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
         pieHandEl.setAttribute('x2', String(cx));
         pieHandEl.setAttribute('y2', String(cy - r));
       } else {
-        const angleRad = (ratio * 360 - 90) * (Math.PI / 180);
+        const angleRad = (elapsedRatio * 360 - 90) * (Math.PI / 180);
         const endX = (cx + r * Math.cos(angleRad)).toFixed(2);
         const endY = (cy + r * Math.sin(angleRad)).toFixed(2);
-        const largeArc = ratio > 0.5 ? 1 : 0;
+        const largeArc = elapsedRatio > 0.5 ? 1 : 0;
         pieSectorEl.setAttribute(
           'd',
           `M ${cx} ${cy} L ${cx} ${cy - r} A ${r} ${r} 0 ${largeArc} 1 ${endX} ${endY} Z`

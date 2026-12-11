@@ -140,7 +140,12 @@ func parseArguments() -> CLIOptions? {
 ///   1190.55x841.89 pt for A1 landscape) without clipping.
 /// - Portrait format scales width to A4 (595.28 pt) and preserves full multi-page content across A4 pages
 ///   (841.89 pt tall each) without clipping.
-func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
+struct ArticleSlice {
+    let topRatio: CGFloat
+    let heightRatio: CGFloat
+}
+
+func normalizePDFData(_ rawData: Data, format: ExportFormat, articleSlices: [ArticleSlice] = []) -> Data? {
     guard let provider = CGDataProvider(data: rawData as CFData),
           let cgDoc = CGPDFDocument(provider),
           cgDoc.numberOfPages >= 1,
@@ -157,6 +162,45 @@ func normalizePDFData(_ rawData: Data, format: ExportFormat) -> Data? {
     let outData = NSMutableData()
     guard let consumer = CGDataConsumer(data: outData as CFMutableData) else {
         return nil
+    }
+
+    if articleSlices.count >= 2 {
+        // Strict 1-card-per-page pagination for multi-card exports (Persona Cards, Discovery Cards, etc.)
+        var mediaBox = CGRect(origin: .zero, size: targetSize)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+
+        for slice in articleSlices {
+            let sliceH = max(1.0, srcBox.height * slice.heightRatio)
+            let sliceY = srcBox.origin.y + srcBox.height * (1.0 - slice.topRatio - slice.heightRatio)
+
+            let scaleX = targetSize.width / srcBox.width
+            let scaleY = targetSize.height / sliceH
+            let scale = min(scaleX, scaleY)
+
+            let drawWidth = srcBox.width * scale
+            let drawHeight = sliceH * scale
+            let xOffset = (targetSize.width - drawWidth) / 2.0
+            let yOffset = (targetSize.height - drawHeight) / 2.0
+            let clipRect = CGRect(x: xOffset, y: yOffset, width: drawWidth, height: drawHeight)
+
+            ctx.beginPDFPage(nil)
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.fill(mediaBox)
+
+            ctx.saveGState()
+            ctx.clip(to: clipRect)
+            ctx.translateBy(x: xOffset, y: yOffset)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -srcBox.origin.x, y: -sliceY)
+            ctx.drawPDFPage(firstPage)
+            ctx.restoreGState()
+
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return outData as Data
     }
 
     if format.isPaginatedPortrait {
@@ -427,24 +471,54 @@ final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
     private func capturePDF(webView: WKWebView) {
         guard !hasFinished else { return }
 
-        // Omit rect (leave nil) so WKWebView captures full scrollable content without clipping.
-        let pdfConfig = WKPDFConfiguration()
-        webView.createPDF(configuration: pdfConfig) { [weak self] result in
+        // Detect multi-card documents (<article> count >= 2) so every card prints on its own dedicated page!
+        let slicesJS = """
+        (function() {
+            var arts = Array.from(document.querySelectorAll('article'));
+            if (arts.length < 2) return [];
+            var totalH = Math.max(1, document.documentElement.scrollHeight || document.body.scrollHeight || 1);
+            return arts.map(function(el) {
+                var r = el.getBoundingClientRect();
+                return [
+                    Math.max(0, (r.top + window.scrollY) / totalH),
+                    Math.max(0.01, r.height / totalH)
+                ];
+            });
+        })();
+        """
+
+        webView.evaluateJavaScript(slicesJS) { [weak self] jsRes, _ in
             guard let self = self, !self.hasFinished else { return }
-            switch result {
-            case .failure(let error):
-                self.fail("WKWebView.createPDF failed: \(error.localizedDescription)")
-            case .success(let rawPDFData):
-                let finalData = normalizePDFData(rawPDFData, format: self.options.format) ?? rawPDFData
-                let outURL = URL(fileURLWithPath: self.options.outputPath)
-                do {
-                    let parentDir = outURL.deletingLastPathComponent()
-                    try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-                    try finalData.write(to: outURL, options: .atomic)
-                    self.hasFinished = true
-                    exit(0)
-                } catch {
-                    self.fail("Failed to write PDF to '\(self.options.outputPath)': \(error.localizedDescription)")
+            var slices: [ArticleSlice] = []
+            if let arr = jsRes as? [[Any]] {
+                for pair in arr where pair.count == 2 {
+                    if let t = (pair[0] as? NSNumber)?.doubleValue,
+                       let h = (pair[1] as? NSNumber)?.doubleValue,
+                       h > 0.01 {
+                        slices.append(ArticleSlice(topRatio: CGFloat(t), heightRatio: CGFloat(h)))
+                    }
+                }
+            }
+
+            // Omit rect (leave nil) so WKWebView captures full scrollable content without clipping.
+            let pdfConfig = WKPDFConfiguration()
+            webView.createPDF(configuration: pdfConfig) { [weak self] result in
+                guard let self = self, !self.hasFinished else { return }
+                switch result {
+                case .failure(let error):
+                    self.fail("WKWebView.createPDF failed: \(error.localizedDescription)")
+                case .success(let rawPDFData):
+                    let finalData = normalizePDFData(rawPDFData, format: self.options.format, articleSlices: slices) ?? rawPDFData
+                    let outURL = URL(fileURLWithPath: self.options.outputPath)
+                    do {
+                        let parentDir = outURL.deletingLastPathComponent()
+                        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+                        try finalData.write(to: outURL, options: .atomic)
+                        self.hasFinished = true
+                        exit(0)
+                    } catch {
+                        self.fail("Failed to write PDF to '\(self.options.outputPath)': \(error.localizedDescription)")
+                    }
                 }
             }
         }

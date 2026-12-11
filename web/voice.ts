@@ -101,9 +101,46 @@ function bytesToBase64(bytes: Uint8Array): string {
 export class FacilitatorVoiceController {
   private active = false;
   private currentAudio: HTMLAudioElement | null = null;
+  private playbackCtx: AudioContext | null = null;
+  private playbackComp: DynamicsCompressorNode | null = null;
   private ttsAbort: AbortController | null = null;
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
+
+  /**
+   * Route every narrator HTMLAudioElement (both pre-recorded .m4a and live TTS .wav)
+   * through a shared Web Audio broadcast dynamics leveler so volume stays steady.
+   */
+  private attachVoiceLeveler(audio: HTMLAudioElement) {
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      if (!this.playbackCtx || this.playbackCtx.state === 'closed') {
+        const pctx = new AC();
+        const comp = pctx.createDynamicsCompressor();
+        comp.threshold.value = -22;
+        comp.knee.value = 18;
+        comp.ratio.value = 4.5;
+        comp.attack.value = 0.004;
+        comp.release.value = 0.14;
+        const gain = pctx.createGain();
+        gain.gain.value = 1.12;
+        comp.connect(gain);
+        gain.connect(pctx.destination);
+        this.playbackCtx = pctx;
+        this.playbackComp = comp;
+      }
+      if (this.playbackCtx.state === 'suspended') {
+        void this.playbackCtx.resume().catch(() => {});
+      }
+      if (this.playbackComp) {
+        const src = this.playbackCtx.createMediaElementSource(audio);
+        src.connect(this.playbackComp);
+      }
+    } catch {
+      // Fallback gracefully to direct element playback
+    }
+  }
   private processor: ScriptProcessorNode | null = null;
   private recognition: any = null;
   private usingNativeSpeech = false;
@@ -168,7 +205,9 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('speaking');
     return new Promise<void>((resolve) => {
       const audio = new Audio(url);
+      audio.crossOrigin = 'anonymous';
       audio.playbackRate = speed;
+      this.attachVoiceLeveler(audio);
       this.currentAudio = audio;
       audio.onended = () => {
         this.speaking = false;
@@ -207,6 +246,7 @@ export class FacilitatorVoiceController {
     return new Promise<void>((resolve) => {
       const audio = new Audio(`data:${mimeType};base64,${base64}`);
       audio.playbackRate = speed;
+      this.attachVoiceLeveler(audio);
       this.currentAudio = audio;
       audio.onended = () => {
         this.speaking = false;

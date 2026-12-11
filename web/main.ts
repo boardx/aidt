@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.44';
+let appVersion = '2.2.45';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -2433,10 +2433,15 @@ function mountArtifactIframes() {
     item.querySelector(`[data-save="${idx}"]`)?.addEventListener('click', async () => {
       if (!editingCard || selectedCard !== idx) return;
       const doc = frame.contentDocument;
-      const article = doc?.querySelector('article')?.cloneNode(true) as HTMLElement | null;
-      if (!article) return;
-      article.querySelectorAll('[contenteditable]').forEach((el) => el.setAttribute('contenteditable', 'true'));
-      const savedHtml = article.outerHTML;
+      const articles = Array.from(doc?.querySelectorAll('article') || []);
+      if (!articles.length) return;
+      const savedHtml = articles
+        .map((a) => {
+          const clone = a.cloneNode(true) as HTMLElement;
+          clone.querySelectorAll('[contenteditable]').forEach((el) => el.setAttribute('contenteditable', 'true'));
+          return clone.outerHTML;
+        })
+        .join('\n');
       const res = await api<{ workshop: Workshop; ownerStep: number }>(
         `/api/workshops/${workshop!.id}/artifacts/${idx}`,
         {
