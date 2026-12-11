@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.47';
+let appVersion = '2.2.48';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -3247,50 +3247,120 @@ function renderStage() {
 
   const pillFields =
     idx === 1 && st.ready
-      ? ['访谈对象', '想了解什么', '一句原话', '当时情境']
+      ? ['访谈对象', '想了解什么', '一句原话', '观察到的行为']
       : STEP_META[idx].required;
+  const fieldGuideMap: Record<string, { tip: string; example: string }> = {
+    目标用户: {
+      tip: t('明确你要服务的具体人群特征（年龄、角色、典型状态），越具体越好。', 'Define who you are designing for with specific traits, role, and context.'),
+      example: t('例：75岁以上独居或半失能社区老人 / 三甲医院夜班轮值护士', 'e.g., Seniors aged 75+ living alone / ICU night-shift nurses'),
+    },
+    具体场景: {
+      tip: t('描述问题发生的真实时间、地点与当下正在做的事。', 'Describe when, where, and what the user is doing when the problem happens.'),
+      example: t('例：冬季夜间居家洗澡时 / 凌晨 3 点交接班间隙仅有 15 分钟', 'e.g., Bathing alone on winter nights / 15-min break at 3 AM shift handover'),
+    },
+    遇到的问题: {
+      tip: t('写清用户卡在哪一步、最痛苦或最担心的真实阻碍。', 'Pinpoint the exact friction, fear, or bottleneck the user faces.'),
+      example: t('例：浴室地面湿滑易跌倒、水温忽冷忽热且无人协助', 'e.g., Slippery wet floors, unstable water temperature, fear of falling alone'),
+    },
+    访谈对象: {
+      tip: t('写明你们计划或已经采访的真实用户身份与人数。', 'Specify the real participants you plan to or have interviewed.'),
+      example: t('例：3 位社区独居老人及 2 位子女照护者', 'e.g., 3 seniors living alone and 2 family caregivers'),
+    },
+    想了解什么: {
+      tip: t('列出最想通过访谈挖出的真实行为、痛点与决策依据。', 'List the real behaviors, pain points, and motivations you want to uncover.'),
+      example: t('例：了解他们洗澡前中后的真实顾虑、求助方式与现有防滑习惯', 'e.g., Their real worries before/during bathing and how they currently cope'),
+    },
+    一句原话: {
+      tip: t('摘录受访者最打动人、最能代表核心痛点的一句真实原话。', 'Capture the most revealing verbatim quote from your participant.'),
+      example: t('例：「冬天一个人进浴室我最怕摔倒，叫天天不应。」', 'e.g., "I dread stepping into the shower alone in winter—if I slip, nobody hears me."'),
+    },
+    观察到的行为: {
+      tip: t('记录受访者没说出口的动作、表情、停顿或绕路习惯。', 'Note unspoken actions, hesitations, workarounds, or emotional cues.'),
+      example: t('例：每次洗澡前会提前把手机装进塑料袋放在门口矮凳上', 'e.g., Places phone inside a plastic bag on a stool outside the shower before bathing'),
+    },
+    画像名称: {
+      tip: t('给这位典型用户起一个有画面感的姓名与角色标签。', 'Give this archetype a memorable name and role tag.'),
+      example: t('例：王桂芬 · 78岁社区独居退休教师', 'e.g., Aunt Wang · 78yo retired teacher living alone'),
+    },
+    HMW问题: {
+      tip: t('用「我们如何能够帮助 [谁] 在 [场景] 克服 [痛点]？」提出开放式创新挑战。', 'Frame an open-ended "How might we help [who] in [context] overcome [pain]?"'),
+      example: t('例：我们如何帮助独居老人在冬季居家洗浴时既安全防滑又保持尊严？', 'e.g., How might we help seniors bathe safely in winter while preserving dignity?'),
+    },
+    原型用途: {
+      tip: t('用一句话说明这个原型要帮用户完成什么核心任务。', 'State in one sentence what core job this prototype helps the user do.'),
+      example: t('例：一键恒温防滑微洗浴扶手与跌倒离线语音呼救装置', 'e.g., One-touch thermal grab bar with offline fall-detection voice alert'),
+    },
+    展示图说明: {
+      tip: t('补充原型关键交互步骤或使用场景说明，便于测试对象快速理解。', 'Explain key interactions or usage context so test users understand quickly.'),
+      example: t('例：进门红外自动暖风预热，扶手红键长按 2 秒直连社区值班室', 'e.g., Auto warm-air preheat on entry; 2s press on red grab-bar button calls help'),
+    },
+    测试目标: {
+      tip: t('本轮测试只聚焦 1 个最想验证的核心假设。', 'Focus this test round on 1 key hypothesis you want to validate.'),
+      example: t('例：验证老人在湿手状态下能否 3 秒内盲按触发求助键', 'e.g., Verify whether seniors can trigger the SOS button with wet hands in < 3s'),
+    },
+    测试发现: {
+      tip: t('记录测试中真实发生的卡点、惊喜与用户原话反馈。', 'Record real friction points, delights, and quotes observed during testing.'),
+      example: t('例：老人担心误触报警，希望增加 5 秒语音倒计时取消机制', 'e.g., Users feared false alarms and asked for a 5-second voice cancel window'),
+    },
+    优先改进项: {
+      tip: t('列出下一轮迭代最优先要改的 1–3 个具体设计动作。', 'List the top 1–3 concrete design changes for the next iteration.'),
+      example: t('例：1. 增大防误触护圈；2. 增加 5 秒语音取消播报', 'e.g., 1. Add tactile button guard; 2. Add 5s voice cancel confirmation'),
+    },
+  };
   const firstMissingKey = pillFields.find((k) => !st.fields[k]);
+  const doneFieldCount = pillFields.filter((k) => Boolean(st.fields[k])).length;
   const fieldPillsHtml = pillFields.length
-    ? `<div class="field-pills" role="group" aria-label="${t('本步必填字段', 'Required step fields')}">${pillFields
-        .map((key) => {
-          const filled = Boolean(st.fields[key]);
-          const isFirstMissing = !filled && key === firstMissingKey;
-          return `<button type="button" class="field-pill ${filled ? 'done' : isFirstMissing ? 'current' : ''}" data-field-key="${escapeHtml(key)}" ${busy ? 'disabled' : ''}>${filled ? '✓' : '○'} ${escapeHtml(tField(key))}</button>`;
-        })
-        .join('')}</div>`
+    ? `<div class="task-strip-wrap">
+        <div class="field-pills" role="group" aria-label="${t('本步待完成任务', 'Step tasks')}">
+          <span class="task-strip-badge ${doneFieldCount === pillFields.length ? 'is-all-done' : ''}">${t('本步任务', 'Tasks')} ${doneFieldCount}/${pillFields.length}</span>
+          ${pillFields
+            .map((key) => {
+              const filled = Boolean(st.fields[key]);
+              const isFirstMissing = !filled && key === firstMissingKey;
+              const guide = fieldGuideMap[key] || {
+                tip: t(`点击查看「${key}」的填写指引并直接补充内容。`, `Click to view guidance for "${tField(key)}" and edit.`),
+                example: '',
+              };
+              const valPreview = (st.fields[key] || '').trim();
+              const hoverTitle = `${tField(key)} · ${guide.tip}${valPreview ? `\n${t('当前内容：', 'Current: ')}${valPreview.slice(0, 60)}` : ''}`;
+              return `<button type="button" class="field-pill ${filled ? 'done' : isFirstMissing ? 'current' : 'todo'}" data-field-key="${escapeHtml(key)}" title="${escapeHtml(hoverTitle)}" ${busy ? 'disabled' : ''}>
+                <span class="fp-dot">${filled ? '✓' : isFirstMissing ? '●' : '○'}</span>
+                <span>${escapeHtml(tField(key))}</span>
+                <span class="fp-hint-icon" aria-hidden="true">${filled ? '' : '▸'}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="task-guide-popover" id="task-guide-popover" hidden></div>
+      </div>`
     : '';
 
   const chatPanelInnerHtml = `
-        <div class="facilitator-bar ${facilitatorCompact ? 'is-compact' : ''}">
-          <div class="facilitator-top">
-            <div class="facilitator-status">
-              <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-              <div>
-                <strong>${t('现场引导师', 'Live Facilitator')} · ${voiceStatus.sttReady || voiceStatus.mode === 'sensevoice-local' ? t('SenseVoice 中英离线语音', 'SenseVoice Offline Bilingual') : voiceStatus.ok ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex') : t('Qwen3-TTS Q5_K 开源神经音色', 'Qwen3-TTS Q5_K Neural Voice')}</strong>
-                ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
-              </div>
+        <div class="facilitator-bar is-apple ${voiceLive ? 'is-live' : ''}">
+          <div class="facilitator-apple-left">
+            <div class="voice-meter ${voiceLive ? 'is-live' : ''}" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="facilitator-apple-title">
+              <strong>${t('现场引导师', 'Facilitator')}</strong>
+              <span id="voice-state-text" class="facilitator-apple-sub">${escapeHtml(formatVoiceState())}</span>
             </div>
-            <div class="facilitator-controls">
-              ${narratorSelectHtml()}
-              <button id="btn-voice-toggle" type="button" class="${voiceLive ? 'voice-live' : ''}">
-                ${
-                  voiceLive
-                    ? t('⏹ 停止语音', '⏹ Stop Voice')
-                    : facilitatorCompact
-                      ? t('🎙️ 语音引导', '🎙️ Voice')
-                      : t('🎙️ 开启全双工语音引导', '🎙️ Start Duplex Voice')
-                }
-              </button>
-              <button id="btn-voice-stop-speak" type="button" title="${t('立即取消当前引导语音播报', 'Stop current voice guidance immediately')}">🔇 ${t('停止语音', 'Stop Voice')}</button>
-              <button id="btn-voice-auto-intro" type="button" title="${t('开启或关闭每步自动播放开场引导语音', 'Toggle automatic step opening voice guidance')}">${t('开场语音：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
-              ${
-                facilitatorCompact
-                  ? ''
-                  : `<button id="btn-voice-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
-              <button id="btn-voice-speed" type="button" title="${t('点击切换引导师播报语速', 'Click to cycle facilitator speech speed')}">${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>`
-              }
-              <button id="btn-mic-diagnostics" type="button" title="${t('一键测试麦克风权限、拾音音量、回放与本地离线识别', 'Test microphone, playback & offline STT')}">🩺 ${t('录音测试', 'Mic Test')}</button>
-              <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? t('展开', 'Expand') : t('收起', 'Collapse')}</button>
+          </div>
+          <div class="facilitator-apple-actions">
+            <button id="btn-voice-toggle" type="button" class="fac-primary-btn ${voiceLive ? 'voice-live' : ''}">
+              ${voiceLive ? t('⏹ 停止引导', '⏹ Stop') : t('🎙 语音引导', '🎙 Voice Guide')}
+            </button>
+            <button id="btn-voice-stop-speak" type="button" class="fac-icon-btn" title="${t('立即静音/停止当前语音播报', 'Mute / stop current speech')}">🔇</button>
+            <div class="fac-settings-wrap">
+              <button id="btn-fac-settings" type="button" class="fac-icon-btn" title="${t('语音与麦克风设置', 'Voice & Mic Settings')}">⚙</button>
+              <div class="fac-settings-menu" id="fac-settings-menu" hidden>
+                <div class="fac-menu-label">${t('播报音色', 'Narrator Voice')}</div>
+                <div class="fac-menu-select-wrap">${narratorSelectHtml()}</div>
+                <div class="fac-menu-sep"></div>
+                <button id="btn-voice-intro" type="button" class="fac-menu-item">🔊 ${t('重播本步开场引导', 'Replay Step Intro')}</button>
+                <button id="btn-voice-auto-intro" type="button" class="fac-menu-item">✨ ${t('开场语音：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
+                <button id="btn-voice-speed" type="button" class="fac-menu-item">⏩ ${t('语速：', 'Speed: ')}${facilitatorSpeechSpeed === 0.92 ? t('从容', 'Calm') : facilitatorSpeechSpeed === 1.0 ? t('标准', 'Normal') : t('轻快', 'Fast')}</button>
+                <div class="fac-menu-sep"></div>
+                <button id="btn-mic-diagnostics" type="button" class="fac-menu-item">🩺 ${t('麦克风与录音测试', 'Mic & STT Diagnostics')}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -3880,26 +3950,135 @@ function renderStage() {
   const guideSlot = appEl.querySelector('#guide-slot') as HTMLElement;
   renderStepGuideCards(guideSlot, idx, st);
 
-  // 4. Bind facilitator voice controls, field pills & composer events
+  // 4. Bind Apple facilitator voice controls, interactive task guide pills & composer events
+  const facSettingsBtn = appEl.querySelector('#btn-fac-settings') as HTMLButtonElement | null;
+  const facSettingsMenu = appEl.querySelector('#fac-settings-menu') as HTMLElement | null;
+  facSettingsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (facSettingsMenu) facSettingsMenu.hidden = !facSettingsMenu.hidden;
+  });
+  if (facSettingsMenu) {
+    facSettingsMenu.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener(
+      'click',
+      () => {
+        if (facSettingsMenu && !facSettingsMenu.hidden) facSettingsMenu.hidden = true;
+      },
+      { once: true }
+    );
+  }
   appEl.querySelector('#btn-mic-diagnostics')?.addEventListener('click', () => {
+    if (facSettingsMenu) facSettingsMenu.hidden = true;
     openMicDiagnosticsModal();
   });
   bindStageResizer();
-  appEl.querySelector('#btn-facilitator-compact')?.addEventListener('click', () => {
-    facilitatorCompact = !facilitatorCompact;
-    render();
-  });
+
+  // Interactive task pills: clicking opens an inline guided popover with tips, example, edit & voice fill!
+  const taskPopover = appEl.querySelector('#task-guide-popover') as HTMLElement | null;
+  let activeGuideKey = '';
+  let pillVoiceRec: LiveRecorderHandle | null = null;
   appEl.querySelectorAll<HTMLButtonElement>('.field-pill[data-field-key]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', () => {
       const key = btn.dataset.fieldKey;
-      if (!key || busy) return;
-      const value = await showPromptDialog(
-        t(`编辑「${key}」`, `Edit "${tField(key)}"`),
-        t('可直接修改或补充该字段内容：', 'Edit or add details for this field:'),
-        st.fields[key] || ''
-      );
-      if (value === null) return;
-      await runStepAction(idx, { action: 'update_field', key, value }, savedIndexes);
+      if (!key || busy || !taskPopover) return;
+      if (activeGuideKey === key && !taskPopover.hidden) {
+        taskPopover.hidden = true;
+        activeGuideKey = '';
+        return;
+      }
+      activeGuideKey = key;
+      const guide = fieldGuideMap[key] || {
+        tip: t(`请补充「${key}」的具体内容。`, `Provide clear details for "${tField(key)}".`),
+        example: '',
+      };
+      const curVal = (st.fields[key] || '').trim();
+      taskPopover.hidden = false;
+      taskPopover.innerHTML = `
+        <div class="tgp-head">
+          <strong>${curVal ? '✓' : '●'} ${escapeHtml(tField(key))}</strong>
+          <button type="button" class="tgp-close" aria-label="${t('关闭', 'Close')}">✕</button>
+        </div>
+        <p class="tgp-tip">${escapeHtml(guide.tip)}</p>
+        ${guide.example ? `<div class="tgp-example">${escapeHtml(guide.example)}</div>` : ''}
+        ${curVal ? `<div class="tgp-current"><span>${t('当前内容：', 'Current: ')}</span>${escapeHtml(curVal)}</div>` : ''}
+        <div class="tgp-actions">
+          <button type="button" class="tgp-btn-edit">✏️ ${curVal ? t('编辑此项', 'Edit') : t('立即填写', 'Fill In')}</button>
+          <button type="button" class="tgp-btn-voice">🎙 ${t('语音直接说', 'Speak to Fill')}</button>
+          <button type="button" class="tgp-btn-chat">💬 ${t('带入下方输入框', 'Insert to Input')}</button>
+        </div>
+      `;
+      taskPopover.querySelector('.tgp-close')?.addEventListener('click', () => {
+        if (pillVoiceRec) {
+          void pillVoiceRec.stop();
+          pillVoiceRec = null;
+        }
+        taskPopover.hidden = true;
+        activeGuideKey = '';
+      });
+      taskPopover.querySelector('.tgp-btn-edit')?.addEventListener('click', async () => {
+        const value = await showPromptDialog(
+          t(`填写「${key}」`, `Edit "${tField(key)}"`),
+          guide.tip,
+          st.fields[key] || ''
+        );
+        if (value === null) return;
+        taskPopover.hidden = true;
+        activeGuideKey = '';
+        await runStepAction(idx, { action: 'update_field', key, value }, savedIndexes);
+      });
+      taskPopover.querySelector('.tgp-btn-chat')?.addEventListener('click', () => {
+        const chatTa = appEl.querySelector('#chat-input') as HTMLTextAreaElement | null;
+        if (chatTa) {
+          const prefix = `${key}：`;
+          chatTa.value = chatTa.value.trim() ? `${chatTa.value.trim()}\n${prefix}` : prefix;
+          chatTa.focus();
+          chatTa.setSelectionRange(chatTa.value.length, chatTa.value.length);
+        }
+        taskPopover.hidden = true;
+        activeGuideKey = '';
+      });
+      const vBtn = taskPopover.querySelector('.tgp-btn-voice') as HTMLButtonElement | null;
+      let spokenBuf = '';
+      vBtn?.addEventListener('click', async () => {
+        if (pillVoiceRec) {
+          vBtn.disabled = true;
+          vBtn.textContent = t('⏳ 转写中…', '⏳ Transcribing…');
+          const h = pillVoiceRec;
+          pillVoiceRec = null;
+          try { await h.stop(); } catch {}
+          vBtn.disabled = false;
+          vBtn.classList.remove('is-recording');
+          vBtn.textContent = `🎙 ${t('语音直接说', 'Speak to Fill')}`;
+          const finalTxt = spokenBuf.trim();
+          spokenBuf = '';
+          if (finalTxt) {
+            const merged = curVal ? `${curVal}；${finalTxt}` : finalTxt;
+            taskPopover.hidden = true;
+            activeGuideKey = '';
+            await runStepAction(idx, { action: 'update_field', key, value: merged }, savedIndexes);
+          } else {
+            showToast(t('未识别到语音，请靠近麦克风重试', 'No speech detected — try again'), 'warn');
+          }
+          return;
+        }
+        voiceController.stopSpeaking();
+        if (voiceController.isActive()) voiceController.stop();
+        spokenBuf = '';
+        vBtn.classList.add('is-recording');
+        vBtn.textContent = `⏹ ${t('说完点此保存', 'Stop & Save')}`;
+        pillVoiceRec = startSenseVoiceLiveRecorder({
+          onText: (chunk) => {
+            const c = chunk.trim();
+            if (c) spokenBuf = spokenBuf ? `${spokenBuf}${c}` : c;
+          },
+          onError: (err) => {
+            pillVoiceRec = null;
+            vBtn.classList.remove('is-recording');
+            vBtn.textContent = `🎙 ${t('语音直接说', 'Speak to Fill')}`;
+            showToast(err || t('录音失败', 'Recording failed'), 'error');
+          },
+        });
+      });
     });
   });
   appEl.querySelector('#btn-voice-toggle')?.addEventListener('click', async () => {

@@ -856,7 +856,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             }
 
             // Adaptive noise floor tracking when idle so room hiss doesn't falsely trigger VAD
-            const vadThreshold = Math.max(0.0085, noiseFloor * 2.3);
+            const vadThreshold = Math.max(0.0065, noiseFloor * 2.1);
             if (rms > vadThreshold) {
               if (!heardSpeech && preRoll.length) {
                 chunks.push(...preRoll);
@@ -1709,10 +1709,10 @@ export function startSenseVoiceLiveRecorder(callbacks: {
         mute.gain.value = 0;
 
         const sampleRate = ctx.sampleRate;
-        const preRollMax = Math.max(2, Math.ceil((0.3 * sampleRate) / 4096));
-        const silenceLimit = Math.max(2, Math.ceil((0.55 * sampleRate) / 4096));
-        const maxSpeechFrames = Math.max(8, Math.ceil((3.2 * sampleRate) / 4096));
-        const overlapFrames = Math.max(1, Math.ceil((0.25 * sampleRate) / 4096));
+        const preRollMax = Math.max(2, Math.ceil((0.25 * sampleRate) / 4096));
+        const silenceLimit = Math.max(2, Math.ceil((0.28 * sampleRate) / 4096));
+        const maxSpeechFrames = Math.max(5, Math.ceil((1.4 * sampleRate) / 4096));
+        const overlapFrames = Math.max(1, Math.ceil((0.18 * sampleRate) / 4096));
 
         let preRoll: Float32Array[] = [];
         let chunks: Float32Array[] = [];
@@ -1734,11 +1734,11 @@ export function startSenseVoiceLiveRecorder(callbacks: {
         };
 
         const enqueue = (merged: Float32Array) => {
-          if (merged.length < sampleRate * 0.45) return;
+          if (merged.length < sampleRate * 0.2) return;
           let sumSq = 0;
           for (let i = 0; i < merged.length; i++) sumSq += merged[i] * merged[i];
           const chunkRms = Math.sqrt(sumSq / merged.length);
-          if (chunkRms < Math.max(0.008, noiseFloor * 1.9)) return;
+          if (chunkRms < Math.max(0.006, noiseFloor * 1.75)) return;
 
           const seq = nextSeq++;
           const wavBytes = encodeMono16kWavBytes(merged, sampleRate);
@@ -1802,7 +1802,7 @@ export function startSenseVoiceLiveRecorder(callbacks: {
           let sum = 0;
           for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
           const rms = Math.sqrt(sum / block.length);
-          const vadThreshold = Math.max(0.0085, noiseFloor * 2.3);
+          const vadThreshold = Math.max(0.0065, noiseFloor * 2.1);
           if (rms > vadThreshold) {
             if (!heardSpeech && preRoll.length) {
               chunks.push(...preRoll);
