@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.49';
+let appVersion = '2.2.50';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -479,14 +479,92 @@ function buildSdParamsPayload(): Record<string, unknown> {
   return payload;
 }
 
+function activeImageEngineMeta(): {
+  kind: 'flux2' | 'zimage' | 'sd15';
+  title: string;
+  shortName: string;
+  isDistilled: boolean;
+  defaultSteps: number;
+  minSteps: number;
+  maxSteps: number;
+  stepsHint: string;
+  defaultCfg: number;
+  maxCfg: number;
+  cfgStep: number;
+  cfgHint: string;
+  fastSteps: number;
+  balSteps: number;
+  hiSteps: number;
+} {
+  const m = (imageStatus.model || '').toLowerCase();
+  if (imageBackend === 'flux2-klein-4b' || m.includes('flux.2') || m.includes('flux2') || m.includes('klein')) {
+    return {
+      kind: 'flux2',
+      title: t('FLUX.2 Klein 4B Q4 (Metal 加速)', 'FLUX.2 Klein 4B Q4 (Metal)'),
+      shortName: 'FLUX.2 Klein 4B',
+      isDistilled: true,
+      defaultSteps: 4,
+      minSteps: 2,
+      maxSteps: 8,
+      stepsHint: t('FLUX.2 Klein 推荐 4 步（M1 16G 约 18–25 秒直出）', 'FLUX.2 Klein: 4 steps recommended (~20s on M1 16GB)'),
+      defaultCfg: 1.0,
+      maxCfg: 2.5,
+      cfgStep: 0.1,
+      cfgHint: t('蒸馏模型推荐 CFG 1.0（无需双倍推理，速度翻倍）', 'Distilled model: CFG 1.0 recommended (2x faster)'),
+      fastSteps: 3,
+      balSteps: 4,
+      hiSteps: 6,
+    };
+  }
+  if (imageBackend === 'z-image-turbo' || m.includes('z-image') || m.includes('z_image')) {
+    return {
+      kind: 'zimage',
+      title: t('Z-Image-Turbo Q4 (Metal 加速)', 'Z-Image-Turbo Q4 (Metal)'),
+      shortName: 'Z-Image-Turbo',
+      isDistilled: true,
+      defaultSteps: 4,
+      minSteps: 4,
+      maxSteps: 10,
+      stepsHint: t('Z-Image-Turbo 推荐 4–6 步（M1 16G 建议 4 步提速）', 'Z-Image-Turbo: 4–6 steps recommended (4 steps for M1)'),
+      defaultCfg: 1.0,
+      maxCfg: 2.5,
+      cfgStep: 0.1,
+      cfgHint: t('Turbo 蒸馏模型推荐 CFG 1.0（速度翻倍）', 'Turbo distilled model: CFG 1.0 recommended (2x faster)'),
+      fastSteps: 4,
+      balSteps: 4,
+      hiSteps: 6,
+    };
+  }
+  return {
+    kind: 'sd15',
+    title: t('SD 1.5 + LCM 加速', 'SD 1.5 + LCM'),
+    shortName: 'SD 1.5 + LCM',
+    isDistilled: false,
+    defaultSteps: 6,
+    minSteps: 4,
+    maxSteps: 12,
+    stepsHint: t('LCM 推荐 4–8 步（M1 16G 推荐 4 步快速出图）', 'Recommended 4–8 for LCM (4 steps for fast M1)'),
+    defaultCfg: 1.8,
+    maxCfg: 8.0,
+    cfgStep: 0.5,
+    cfgHint: t('LCM 推荐 1.5–2.5', 'Recommended 1.5–2.5 for LCM'),
+    fastSteps: 4,
+    balSteps: 6,
+    hiSteps: 8,
+  };
+}
+
 function renderSdParamsCardHtml(prefix: string): string {
   const p = sdParams;
+  const eng = activeImageEngineMeta();
+  const displaySteps = Math.max(eng.minSteps, Math.min(eng.maxSteps, eng.isDistilled && p.steps > eng.maxSteps ? eng.defaultSteps : p.steps));
+  const displayCfg = eng.isDistilled && p.guidanceScale > eng.maxCfg ? eng.defaultCfg : p.guidanceScale;
   return `
     <div class="card-box sd-params-card" id="${prefix}-panel" style="margin-top:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-        <strong style="font-size:14px">${t('⚙️ SD 1.5 + LCM 生成参数配置', '⚙️ SD 1.5 + LCM Generation Parameters')}</strong>
+        <strong style="font-size:14px">${t(`⚙️ ${eng.shortName} 生成参数配置`, `⚙️ ${eng.shortName} Generation Parameters`)}</strong>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <button type="button" class="field-pill" data-sd-preset="fast" style="cursor:pointer">${t('⚡ 快速草图', '⚡ Fast Draft')}</button>
+          <button type="button" class="field-pill" data-sd-preset="fast" style="cursor:pointer">${t('⚡ M1 极速草图', '⚡ M1 Fast')}</button>
           <button type="button" class="field-pill" data-sd-preset="balanced" style="cursor:pointer">${t('⚖️ 均衡推荐', '⚖️ Balanced')}</button>
           <button type="button" class="field-pill" data-sd-preset="storyboard" style="cursor:pointer">${t('🎞️ 精细故事板', '🎞️ High-Res Storyboard')}</button>
           <span id="${prefix}-saved-badge" style="font-size:12px;color:var(--ok);opacity:0;transition:opacity .2s">${t('✓ 已自动保存', '✓ Auto-saved')}</span>
@@ -496,27 +574,27 @@ function renderSdParamsCardHtml(prefix: string): string {
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
           <span style="display:flex;justify-content:space-between;align-items:center">
             <strong>${t('推理步数 (Steps)', 'Inference Steps')}</strong>
-            <span id="${prefix}-steps-val" style="font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700">${p.steps}</span>
+            <span id="${prefix}-steps-val" style="font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700">${displaySteps}</span>
           </span>
-          <input id="${prefix}-steps" type="range" min="4" max="12" step="1" value="${p.steps}" />
-          <small style="color:var(--muted)">${t('LCM 推荐 4–8 步', 'Recommended 4–8 for LCM')}</small>
+          <input id="${prefix}-steps" type="range" min="${eng.minSteps}" max="${eng.maxSteps}" step="1" value="${displaySteps}" />
+          <small style="color:var(--muted)">${eng.stepsHint}</small>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
           <span style="display:flex;justify-content:space-between;align-items:center">
             <strong>${t('引导强度 (CFG)', 'Guidance Scale (CFG)')}</strong>
-            <span id="${prefix}-cfg-val" style="font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700">${p.guidanceScale.toFixed(1)}</span>
+            <span id="${prefix}-cfg-val" style="font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700">${displayCfg.toFixed(1)}</span>
           </span>
-          <input id="${prefix}-cfg" type="range" min="1.0" max="8.0" step="0.5" value="${p.guidanceScale}" />
-          <small style="color:var(--muted)">${t('LCM 推荐 1.5–2.5', 'Recommended 1.5–2.5 for LCM')}</small>
+          <input id="${prefix}-cfg" type="range" min="1.0" max="${eng.maxCfg}" step="${eng.cfgStep}" value="${displayCfg}" />
+          <small style="color:var(--muted)">${eng.cfgHint}</small>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
           <strong>${t('输出尺寸', 'Output Resolution')}</strong>
           <select id="${prefix}-size" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff">
-            <option value="auto" ${p.sizePreset === 'auto' ? 'selected' : ''}>${t('自动匹配场景（故事板 768×768 / 其他 768×512）', 'Auto by scenario (Storyboard 768×768 / Others 768×512)')}</option>
+            <option value="auto" ${p.sizePreset === 'auto' ? 'selected' : ''}>${eng.isDistilled ? t('自动匹配（M1 推荐 640×448 / 512×512 提速）', 'Auto (M1 fast 640×448 / 512×512)') : t('自动匹配场景（故事板 768×768 / 其他 768×512）', 'Auto by scenario (Storyboard 768×768 / Others 768×512)')}</option>
+            <option value="512x512" ${p.sizePreset === '512x512' ? 'selected' : ''}>${t('512 × 512（M1 最快草图）', '512 × 512 (Fastest Draft)')}</option>
             <option value="768x512" ${p.sizePreset === '768x512' ? 'selected' : ''}>${t('768 × 512（横版 3:2）', '768 × 512 (Landscape 3:2)')}</option>
             <option value="512x768" ${p.sizePreset === '512x768' ? 'selected' : ''}>${t('512 × 768（竖版 2:3）', '512 × 768 (Portrait 2:3)')}</option>
-            <option value="768x768" ${p.sizePreset === '768x768' ? 'selected' : ''}>${t('768 × 768（方形 1:1 / 故事板）', '768 × 768 (Square 1:1 / Storyboard)')}</option>
-            <option value="512x512" ${p.sizePreset === '512x512' ? 'selected' : ''}>${t('512 × 512（快速草图）', '512 × 512 (Fast Draft)')}</option>
+            <option value="768x768" ${p.sizePreset === '768x768' ? 'selected' : ''}>${t('768 × 768（高清方形 1:1）', '768 × 768 (HD Square 1:1)')}</option>
           </select>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
@@ -531,15 +609,22 @@ function renderSdParamsCardHtml(prefix: string): string {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:10px">
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
           <strong>${t('自定义正向风格词 · 可选', 'Custom Style Prompt Boost · Optional')}</strong>
-          <input id="${prefix}-prefix" type="text" value="${escapeHtml(p.promptPrefix)}" placeholder="${t('例如：flat vector, bright pastel colors', 'e.g. flat vector, bright pastel colors')}" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff" />
+          <input id="${prefix}-prefix" type="text" value="${escapeHtml(p.promptPrefix)}" placeholder="${t('例如：minimalist black ink line art', 'e.g. minimalist black ink line art')}" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff" />
         </label>
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-          <strong>${t('自定义反向排除词 · 可选', 'Custom Negative Prompt · Optional')}</strong>
-          <input id="${prefix}-neg" type="text" value="${escapeHtml(p.negativePrompt)}" placeholder="${t('例如：dark, 3d render, text, watermark', 'e.g. dark, 3d render, text, watermark')}" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff" />
-        </label>
+        ${
+          eng.isDistilled
+            ? `<div style="display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:12px;color:var(--muted);background:#f8fafc;border:1px dashed var(--border);border-radius:8px;padding:8px 10px">
+                <strong>⚡ ${eng.shortName} ${t('M1 极速提示', 'M1 Speed Tip')}</strong>
+                <span>${t('已默认启用 CPU 权重卸载（--offload-to-cpu）与 CFG 1.0 单通道加速，16GB Mac 不会卡顿换页。', 'CPU offload (--offload-to-cpu) & CFG 1.0 single-pass enabled automatically for smooth 16GB M1 speed.')}</span>
+              </div>`
+            : `<label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
+                <strong>${t('自定义反向排除词 · 可选', 'Custom Negative Prompt · Optional')}</strong>
+                <input id="${prefix}-neg" type="text" value="${escapeHtml(p.negativePrompt)}" placeholder="${t('例如：dark, 3d render, text, watermark', 'e.g. dark, 3d render, text, watermark')}" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff" />
+              </label>`
+        }
       </div>
       <div class="actions" style="margin-top:10px;justify-content:flex-end">
-        <button type="button" id="${prefix}-reset">${t('↺ 恢复默认参数', '↺ Reset to Defaults')}</button>
+        <button type="button" id="${prefix}-reset">${t('↺ 恢复该引擎推荐参数', '↺ Reset Engine Defaults')}</button>
       </div>
     </div>
   `;
@@ -571,7 +656,8 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
   };
 
   stepsEl?.addEventListener('input', () => {
-    const val = Math.max(4, Math.min(12, Math.round(Number(stepsEl.value) || DEFAULT_SD_PARAMS.steps)));
+    const eng = activeImageEngineMeta();
+    const val = Math.max(eng.minSteps, Math.min(eng.maxSteps, Math.round(Number(stepsEl.value) || eng.defaultSteps)));
     if (stepsValEl) stepsValEl.textContent = String(val);
     saveSdParams({ ...sdParams, steps: val });
     flashSaved();
@@ -579,13 +665,14 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
 
   root.querySelectorAll<HTMLButtonElement>('[data-sd-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const eng = activeImageEngineMeta();
       const preset = btn.dataset.sdPreset;
       const next: SdParams =
         preset === 'fast'
-          ? { ...sdParams, steps: 4, guidanceScale: 1.5, sizePreset: '512x512' }
+          ? { ...sdParams, steps: eng.fastSteps, guidanceScale: eng.isDistilled ? 1.0 : 1.5, sizePreset: '512x512' }
           : preset === 'storyboard'
-            ? { ...sdParams, steps: 8, guidanceScale: 2.0, sizePreset: '768x768' }
-            : { ...sdParams, steps: 6, guidanceScale: 2.0, sizePreset: 'auto' };
+            ? { ...sdParams, steps: eng.hiSteps, guidanceScale: eng.isDistilled ? 1.0 : 2.0, sizePreset: eng.isDistilled ? '768x512' : '768x768' }
+            : { ...sdParams, steps: eng.balSteps, guidanceScale: eng.defaultCfg, sizePreset: 'auto' };
       saveSdParams(next);
       if (stepsEl) stepsEl.value = String(next.steps);
       if (stepsValEl) stepsValEl.textContent = String(next.steps);
@@ -597,7 +684,11 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
   });
 
   cfgEl?.addEventListener('input', () => {
-    const val = Math.max(1.0, Math.min(8.0, Math.round((Number(cfgEl.value) || DEFAULT_SD_PARAMS.guidanceScale) * 2) / 2));
+    const eng = activeImageEngineMeta();
+    const raw = Number(cfgEl.value) || eng.defaultCfg;
+    const val = eng.isDistilled
+      ? Math.max(1.0, Math.min(eng.maxCfg, Math.round(raw * 10) / 10))
+      : Math.max(1.0, Math.min(8.0, Math.round(raw * 2) / 2));
     if (cfgValEl) cfgValEl.textContent = val.toFixed(1);
     saveSdParams({ ...sdParams, guidanceScale: val });
     flashSaved();
@@ -1915,7 +2006,7 @@ function renderDrawer() {
         <p class="drawer-note">${escapeHtml(voiceStatus.message)}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
-          <span>${t('本地图片引擎 · SD 1.5 + LCM 加速', 'Local Image Engine · SD 1.5 + LCM')}</span>
+          <span>${t('本地图片引擎 · ', 'Local Image Engine · ')}${escapeHtml(activeImageEngineMeta().title)}</span>
           <small style="color:${imageStatus.ok ? 'var(--ok)' : imageStatus.installing ? 'var(--accent)' : 'var(--muted)'}">${imageStatus.ok ? `${t('已连接', 'Connected')}${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : imageStatus.installing ? t('自动配置中…', 'Auto-installing…') : t('未启动', 'Offline')}</small>
         </h3>
         <div class="form-row">
@@ -1923,11 +2014,15 @@ function renderDrawer() {
             ${t('本地文生图模型', 'Local Image Model')}
             <input type="text" value="${escapeHtml(imageStatus.model || 'SD 1.5 + LCM-LoRA')}" readonly style="min-width:220px;background:var(--surface)" />
           </label>
-          <label>
-            ${t('图片端口', 'Image Port')}
-            <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
-          </label>
-          <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t('✓ SD 1.5 + LCM 运行中', '✓ SD 1.5 + LCM Running') : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t('启动 SD 1.5 + LCM', 'Start SD 1.5 + LCM')}</button>
+          ${
+            activeImageEngineMeta().isDistilled
+              ? ''
+              : `<label>
+                  ${t('图片端口', 'Image Port')}
+                  <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
+                </label>`
+          }
+          <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t(`✓ ${activeImageEngineMeta().shortName} 就绪`, `✓ ${activeImageEngineMeta().shortName} Ready`) : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t(`启动 ${activeImageEngineMeta().shortName}`, `Start ${activeImageEngineMeta().shortName}`)}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>${t('检查图片引擎', 'Check Image')}</button>
           <button id="image-test" class="ghost" ${busy || imageTestState.testing || imageStatus.installing ? 'disabled' : ''}>${imageTestState.testing ? t('⏳ 测试生图中…', '⏳ Generating…') : t('🧪 测试生图', '🧪 Test Image')}</button>
         </div>
@@ -1941,7 +2036,7 @@ function renderDrawer() {
         }
         <p class="drawer-note">${escapeHtml(imageStatus.message)}. ${t('支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见', 'Supports fast 4–6 step local prototype & storyboard generation. Setup guide:')} <code>image-engine/README.md</code>.</p>
         <details style="margin-top:10px">
-          <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--ink)">${t('⚙️ 配置 SD 生成参数（步数 / CFG / 尺寸 / 种子 / 提示词）', '⚙️ Configure SD Parameters (Steps / CFG / Size / Seed / Prompts)')}</summary>
+          <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--ink)">${t(`⚙️ 配置 ${activeImageEngineMeta().shortName} 生成参数（步数 / CFG / 尺寸 / 种子 / 提示词）`, `⚙️ Configure ${activeImageEngineMeta().shortName} Parameters (Steps / CFG / Size / Seed / Prompts)`)}</summary>
           ${renderSdParamsCardHtml('drawer-sd')}
         </details>
         <div class="actions" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
@@ -5989,11 +6084,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     // 4 Prototype Modes (Storyboard / PPT Pitch Deck / 3D Product / UI Interface) — all can be generated multiple times and co-exist on Card 5-1
     const SCENARIOS = [
       { id: 'storyboard', label: t('🎬 Storyboard 故事板', '🎬 Storyboard') },
-      { id: 'ppt', label: t('📊 PPT 演示文稿', '📊 PPT Pitch Deck') },
       { id: '3d-forma', label: t('🧊 3D 实体产品原型', '🧊 3D Product Prototype') },
       { id: 'app', label: t('📱 UI 界面原型', '📱 UI Interface Prototype') },
     ];
-    const rawScenario = st.prototypeScenario || 'storyboard';
+    const rawScenario = st.prototypeScenario === 'ppt' ? 'storyboard' : (st.prototypeScenario || 'storyboard');
     const curScenario =
       rawScenario === '3d-forma'
         ? '3d-forma'
@@ -7616,7 +7710,7 @@ async function apiWithJobPoll<T>(url: string, payload: Record<string, unknown>):
     return startRes as T;
   }
   const jobId = startRes.jobId;
-  const deadline = Date.now() + 240_000;
+  const deadline = Date.now() + 480_000;
   while (Date.now() < deadline) {
     await new Promise((r) => window.setTimeout(r, 1200));
     const poll = await api<{ status: string; result?: T; error?: string }>(`/api/jobs/${encodeURIComponent(jobId)}`);

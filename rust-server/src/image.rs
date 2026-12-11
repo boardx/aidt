@@ -342,6 +342,7 @@ pub async fn generate_with_sdcpp_model(
             .arg(eff_h.to_string())
             .arg("--seed")
             .arg(eff_seed.to_string())
+            .arg("--offload-to-cpu")
             .arg("--diffusion-fa")
             .arg("-o")
             .arg(&out_clone);
@@ -1359,19 +1360,19 @@ fn build_design_thinking_pencil_sketch_prompt(concept: &str, extra_context: &str
     let extra_line = if extra.is_empty() {
         String::new()
     } else {
-        format!("\nContext & visual continuity: {extra}.")
+        format!(" ({extra})")
     };
     format!(
-        "Flat direct top-down scan of a beautiful, artistic, hand-drawn graphite pencil concept sketch of {clean_concept}, as if drawn by a professional design thinking practitioner during an innovation workshop.{extra_line}\n\
-        Use expressive dark graphite pencil strokes on warm off-white textured paper. Include natural hand-drawn imperfections, loose construction lines, varied pencil pressure, delicate cross-hatching, soft graphite shading, subtle smudges, and confident yet spontaneous contours.\n\
-        Present the concept through a thoughtful visual composition that clearly communicates its function, user interaction, and intended experience. Use simplified human figures, contextual environments, and small hand-drawn arrows where appropriate.\n\
-        The sketch should feel authentic, imaginative, elegant, human-centered, and handcrafted. Balance artistic expression with the simplicity of an early-stage design prototype. Leave generous negative space and preserve the unfinished exploratory character of a designer's sketchbook page.\n\
-        Monochromatic black-and-white graphite pencil drawing, crisp dark charcoal linework on warm cream paper, traditional analog illustration, organic linework, refined artistic composition, authentic handmade aesthetic, low-fidelity conceptual prototype. Full-bleed flat drawing page only, no hands, no pens, no pencils, no desk."
+        "Ultra-minimalist hand-drawn black ink contour line sketch of {clean_concept}{extra_line} on pure blank white paper. \
+        Drawn with as FEW strokes as possible, like a 20-second UX designer whiteboard or napkin wireframe sketch. \
+        Use only clean, thin, sparse black contour outlines: simplified outline human figure, 1-2 basic geometric product shapes, and small directional arrows if needed. \
+        Leave huge empty pure white negative space (over 65% blank white paper). \
+        Strictly monochrome black lines on pure white background only: NO shading, NO cross-hatching, NO gray tones, NO shadows, NO color, NO background clutter, NO intricate details, NO text, NO letters, NO Chinese characters, NO hands, NO pens, NO desk."
     )
 }
 
-const PENCIL_SKETCH_SD15_STYLE: &str = "(monochromatic graphite pencil sketch:1.45), (black graphite line art on warm off-white paper:1.4), expressive hand-drawn pencil strokes, loose construction lines, delicate cross-hatching, simplified human figures, small hand-drawn arrows, generous white negative space, flat scanned drawing";
-const PENCIL_SKETCH_SD15_NEG: &str = "(photorealism:1.5), (photorealistic:1.5), (photograph:1.5), (photo:1.5), (3D rendering:1.45), (hand:1.5), (hands:1.5), (fingers:1.5), (pencil in hand:1.5), (pen:1.5), (desk:1.45), (table:1.4), (sketchbook cover:1.4), (foggy:1.4), (hazy:1.4), (washed out:1.4), digital gradients, vector graphics, polished commercial illustration, colorful, vibrant colors, (close-up:1.45), (portrait:1.45), (headshot:1.45), dark background, grid, split screen, multi-panel, collage, watermark, signature, blurry, lowres";
+const PENCIL_SKETCH_SD15_STYLE: &str = "(minimalist black ink line art:1.5), (pure blank white background:1.5), (very few simple strokes:1.45), clean thin black contour outline only, simple minimal outline human figure, 20-second UX napkin wireframe sketch, huge empty white negative space, flat monochrome black lines";
+const PENCIL_SKETCH_SD15_NEG: &str = "(shading:1.6), (cross-hatching:1.6), (hatching:1.55), (shadows:1.55), (gray tones:1.5), (color:1.55), (colored:1.55), (warm tint:1.5), (textured paper:1.45), (text:1.6), (letters:1.6), (words:1.6), (Chinese characters:1.6), (speech bubble text:1.6), (detailed background:1.55), (clutter:1.55), (intricate details:1.55), (photorealism:1.55), (photograph:1.55), (3D rendering:1.55), (hand:1.5), (pencil in hand:1.5), (desk:1.45), (close-up:1.45), (portrait:1.45), dark, noisy, messy, ugly, watermark, blurry, lowres";
 
 pub async fn generate_prototype_image(
     root_dir: &Path,
@@ -1636,27 +1637,27 @@ pub async fn translate_storyboard_prompts(
 
     let (sys_prompt, user_msg) = if is_en {
         (
-            "You are a Stable Diffusion 1.5 wide-scene storyboard director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
+            "You are a minimalist UX storyboard sketch director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of ultra-simple English strings matching the exact frame count). No markdown fences, no commentary.",
             format!(
                 "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
                 Storyboard steps:\n{steps_list}\n\n\
                 Task:\n\
-                1. First define ONE ultra-concise English \"anchor\" (8-12 words) locking ONLY the protagonist's simple silhouette/clothing and main setting (e.g. 'elderly Chinese woman in beige cardigan in old apartment hallway').\n\
-                2. Then for EACH of the {} steps, write ONE scene-first English visual prompt (24-38 words) that STARTS with a WIDE or MEDIUM-WIDE camera shot + concrete physical environment/architecture/props + full-body action or interaction with others, and puts the compact character description in the middle. NEVER write close-up portraits or headshots! NO Chinese, NO text/captions in image.\n\n\
+                1. Define ONE ultra-short English \"anchor\" (5-8 words) locking ONLY the simple outline character (e.g. 'simple outline of elderly woman').\n\
+                2. For EACH of the {} steps, write ONE ultra-minimalist English line-sketch prompt (STRICTLY 10-18 words): describe ONLY 1 simple full-body outline figure + 1 clear physical action + 1 simple geometric prop. NO cluttered background, NO lighting/shadows, NO text/letters/words on screens, NO close-up faces.\n\n\
                 Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
                 frames.len()
             ),
         )
     } else {
         (
-            "你是资深电影分镜与场景视觉导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（中文字符串数组，长度与分镜步数完全一致）。不要输出英文，不要输出 markdown 代码块或任何解释。",
+            "你是极简设计思维线条速写分镜导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（简短中文字符串数组，长度与分镜步数完全一致）。不要输出英文、markdown 或解释。",
             format!(
                 "项目背景：\nHMW 命题：{hmw}\n核心方案：{idea}\n原型用途：{purpose}\n\n\
                 分镜步骤：\n{steps_list}\n\n\
                 任务：\n\
-                1. 先提炼 1 句简明的中文「角色与场景锚点」（anchor，15-26字），锁定主角的核心服装造型与主要环境地点。\n\
-                2. 再为全部 {} 个步骤分别撰写 1 条**环境场景优先**的纯中文分镜画面提示词（每条 35-55 字）：必须以「远景/全景/中全景/过肩镜头」开头，优先交代真实物理空间（房间布局、街道、楼道、家具、关键产品与周围人物）以及主人公的全身/半身动作，严禁写成大头照或面部特写，严禁照抄标题或剧情旁白，不要出现英文或画面内文字。\n\n\
-                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格中文场景提示词\",\"第2格中文场景提示词\",...]}}",
+                1. 提炼 1 句极简「主角轮廓锚点」（anchor，8-14字，如「简笔线条勾勒的独居老人」）。\n\
+                2. 为全部 {} 个步骤分别写 1 条**极简少笔画线条速写**提示词（每条严格 15-28 字）：只写「1个简笔人物全身动作 + 1个核心产品轮廓」，背景留白，严禁写杂乱房间物品、光影明暗、屏幕文字或面部特写。\n\n\
+                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格极简速写提示词\",\"第2格极简速写提示词\",...]}}",
                 frames.len()
             ),
         )
@@ -1799,9 +1800,9 @@ pub async fn generate_storyboard_frame_image(
                 models_dir,
                 &final_prompt,
                 &final_neg,
-                sd_params.width.unwrap_or(832),
-                sd_params.height.unwrap_or(512),
-                4,
+                sd_params.width.unwrap_or(576),
+                sd_params.height.unwrap_or(384),
+                sd_params.steps.clamp(2, 6),
                 1.0,
                 Some(frame_seed),
                 prev_frame_data_url,
@@ -1814,9 +1815,9 @@ pub async fn generate_storyboard_frame_image(
                 models_dir,
                 &final_prompt,
                 &final_neg,
-                sd_params.width.unwrap_or(832),
-                sd_params.height.unwrap_or(512),
-                sd_params.steps.clamp(6, 12),
+                sd_params.width.unwrap_or(576),
+                sd_params.height.unwrap_or(384),
+                sd_params.steps.clamp(4, 8),
                 1.0,
                 Some(frame_seed),
                 prev_frame_data_url,
@@ -1943,21 +1944,21 @@ pub async fn generate_storyboard_frame_image(
                 )
             };
             let user_msg = format!(
-                "Write concrete, comma-separated Stable Diffusion 1.5 visual tags (STRICTLY 20-34 English words total!) for THIS SINGLE storyboard scene (Frame {step_num}/{total}).\n\
-                SD 1.5 PROMPT ENGINEERING RULES:\n\
-                1. Write ONLY concrete, visible NOUNS & ACTIONS in this EXACT order: [specific physical location & architecture & furniture/background objects], [small figure of character in simple clothing + full-body physical action + specific object held/used], [lighting & atmosphere].\n\
-                2. Example of ideal SD 1.5 output: 'dim old Chinese apartment corridor, concrete stairs, warm hanging bulb, stacked cardboard boxes, small figure of elderly Chinese woman in grey sweater sitting on floor holding smartphone, moody dusk shadows'\n\
-                3. NEVER write camera shots or style words (they will be added automatically). NEVER write abstract feelings ('feeling lonely', 'hoping'). NEVER write facial details ('wrinkles', 'eyes', 'glasses'). NEVER write negative phrases ('no text', 'not a portrait', 'without').\n\
+                "Write ultra-minimalist, comma-separated line-sketch tags (STRICTLY 10-18 English words total!) for THIS SINGLE storyboard frame (Frame {step_num}/{total}).\n\
+                RULES:\n\
+                1. Describe ONLY: [1 simple outline human figure + 1 clear full-body action], [1 simple geometric product/prop], [blank white space].\n\
+                2. Ideal example: 'simple outline of elderly woman gripping wall grab bar, small shower stool beside her, minimal clean white background'\n\
+                3. NEVER include lighting, shadows, shading, cluttered background objects, facial details, or text/letters/screens.\n\
                 4. Output ONLY comma-separated English visual tags. NO Chinese, NO quotes, NO sentences.{anchor_hint}\n{source_hint}\nUser tweak: {iteration_note}"
             );
             let fut = ollama::generate_text(
                 ollama_model,
                 ollama_port,
-                "You are a Stable Diffusion 1.5 tag-based prompt engineer. Output ONLY 20-34 comma-separated concrete English visual tags: physical setting/architecture/props first, then a brief full-body character action, then lighting. Zero sentences, zero negations, zero facial close-up details, zero Chinese.",
+                "You are a minimalist UX wireframe prompt engineer. Output ONLY 10-18 comma-separated ultra-simple English visual tags: 1 simple outline person + 1 action + 1 simple prop on blank white space. Zero clutter, zero shading/lighting, zero text on screens, zero Chinese.",
                 &user_msg,
                 None,
                 0.2,
-                120,
+                80,
             );
             tokio::time::timeout(Duration::from_secs(45), fut)
                 .await
