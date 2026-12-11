@@ -1085,7 +1085,7 @@ fn current_platform_key() -> &'static str {
 async fn api_update_check() -> impl IntoResponse {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let platform = current_platform_key();
-    let manifest_url = "https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/latest.json";
+    let manifest_url = "https://files.workspacex.cn/aidt/latest.json";
     let download_page = "https://workspacex.cn/zh/aidt/";
 
     let client = reqwest::Client::builder()
@@ -1134,7 +1134,7 @@ async fn api_update_check() -> impl IntoResponse {
                     };
                 }
                 if download_url.is_empty() || download_url.contains("github.com/boardx/aidt/releases/download/") {
-                    download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
+                    download_url = format!("https://files.workspacex.cn/aidt/{filename}");
                 }
             }
         }
@@ -1160,10 +1160,10 @@ async fn api_update_check() -> impl IntoResponse {
                     }
                     if platform == "macos" {
                         filename = format!("AIDT-{latest}-arm64.dmg");
-                        download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
+                        download_url = format!("https://files.workspacex.cn/aidt/{filename}");
                     } else if platform == "windows" {
                         filename = format!("AIDT-Setup-{latest}-x64.exe");
-                        download_url = format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}");
+                        download_url = format!("https://files.workspacex.cn/aidt/{filename}");
                     }
                 }
             }
@@ -1207,7 +1207,7 @@ async fn api_update_download(Json(body): Json<Value>) -> Response {
     };
     // Always accelerate in-app installer downloads via Aliyun OSS (Hangzhou) instead of slow GitHub Releases
     let url = if raw_url.contains("github.com/boardx/aidt/releases/download/") {
-        format!("https://cn-boardx.oss-cn-hangzhou.aliyuncs.com/aidt/{filename}")
+        format!("https://files.workspacex.cn/aidt/{filename}")
     } else {
         raw_url
     };
