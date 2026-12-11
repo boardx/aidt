@@ -318,6 +318,26 @@ pub async fn generate_with_sdcpp_model(
     let label_owned = model_label.to_string();
     let started = Instant::now();
 
+    // Free Unified Memory on 16GB M1/M2/M3 Macs by unloading idle Ollama models right before Metal sd-cli runs!
+    {
+        let client = loopback_client(2);
+        if let Ok(resp) = client.get("http://127.0.0.1:11434/api/ps").send().await {
+            if let Ok(ps) = resp.json::<Value>().await {
+                if let Some(models) = ps.get("models").and_then(|v| v.as_array()) {
+                    for m in models {
+                        if let Some(name) = m.get("name").and_then(|v| v.as_str()) {
+                            let _ = client
+                                .post("http://127.0.0.1:11434/api/generate")
+                                .json(&json!({ "model": name, "keep_alive": 0 }))
+                                .send()
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let run_res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let mut cmd = Command::new(&bin);
         configure_hidden_cmd(&mut cmd);
@@ -343,6 +363,7 @@ pub async fn generate_with_sdcpp_model(
             .arg("--seed")
             .arg(eff_seed.to_string())
             .arg("--offload-to-cpu")
+            .arg("--vae-tiling")
             .arg("--diffusion-fa")
             .arg("-o")
             .arg(&out_clone);
@@ -1363,16 +1384,16 @@ fn build_design_thinking_pencil_sketch_prompt(concept: &str, extra_context: &str
         format!(" ({extra})")
     };
     format!(
-        "Ultra-minimalist hand-drawn black ink contour line sketch of {clean_concept}{extra_line} on pure blank white paper. \
-        Drawn with as FEW strokes as possible, like a 20-second UX designer whiteboard or napkin wireframe sketch. \
-        Use only clean, thin, sparse black contour outlines: simplified outline human figure, 1-2 basic geometric product shapes, and small directional arrows if needed. \
-        Leave huge empty pure white negative space (over 65% blank white paper). \
-        Strictly monochrome black lines on pure white background only: NO shading, NO cross-hatching, NO gray tones, NO shadows, NO color, NO background clutter, NO intricate details, NO text, NO letters, NO Chinese characters, NO hands, NO pens, NO desk."
+        "STRICTLY 100% pure black-and-white graphite 2B pencil quick gesture sketch of {clean_concept}{extra_line} on pure blank white paper. \
+        Drawn by an artist in 15 seconds using the ABSOLUTE MINIMUM number of simple loose pencil strokes. \
+        Only sparse dark-grey/black graphite outline contours: ultra-simple minimal human figure outline + 1 simple product outline, with 75% empty blank white paper. \
+        ZERO color whatsoever (NO blue, NO red, NO yellow, NO green, NO beige, NO pastel fills, NO watercolor). \
+        NO shading, NO cross-hatching, NO shadows, NO background details, NO text, NO letters, NO Chinese characters, NO hands, NO pencil in frame."
     )
 }
 
-const PENCIL_SKETCH_SD15_STYLE: &str = "(minimalist black ink line art:1.5), (pure blank white background:1.5), (very few simple strokes:1.45), clean thin black contour outline only, simple minimal outline human figure, 20-second UX napkin wireframe sketch, huge empty white negative space, flat monochrome black lines";
-const PENCIL_SKETCH_SD15_NEG: &str = "(shading:1.6), (cross-hatching:1.6), (hatching:1.55), (shadows:1.55), (gray tones:1.5), (color:1.55), (colored:1.55), (warm tint:1.5), (textured paper:1.45), (text:1.6), (letters:1.6), (words:1.6), (Chinese characters:1.6), (speech bubble text:1.6), (detailed background:1.55), (clutter:1.55), (intricate details:1.55), (photorealism:1.55), (photograph:1.55), (3D rendering:1.55), (hand:1.5), (pencil in hand:1.5), (desk:1.45), (close-up:1.45), (portrait:1.45), dark, noisy, messy, ugly, watermark, blurry, lowres";
+const PENCIL_SKETCH_SD15_STYLE: &str = "(pure black and white graphite pencil sketch:1.6), (strictly monochrome grayscale:1.55), (pure blank white paper background:1.5), (ultra-simple fewest possible pencil strokes:1.5), quick 15-second artist gesture outline drawing, minimal stick-like human outline, 75% empty white space, no color fills";
+const PENCIL_SKETCH_SD15_NEG: &str = "(color:1.7), (colored:1.7), (blue:1.6), (red:1.6), (yellow:1.6), (green:1.6), (watercolor:1.65), (pastel:1.6), (shading:1.6), (cross-hatching:1.6), (hatching:1.55), (shadows:1.55), (text:1.6), (letters:1.6), (words:1.6), (Chinese characters:1.6), (detailed background:1.6), (clutter:1.6), (intricate details:1.6), (photorealism:1.55), (photograph:1.55), (3D rendering:1.55), (hand:1.5), (pencil in hand:1.5), (desk:1.45), (close-up:1.45), (portrait:1.45), dark, noisy, messy, ugly, watermark, blurry, lowres";
 
 pub async fn generate_prototype_image(
     root_dir: &Path,
@@ -1800,7 +1821,7 @@ pub async fn generate_storyboard_frame_image(
                 models_dir,
                 &final_prompt,
                 &final_neg,
-                sd_params.width.unwrap_or(576),
+                sd_params.width.unwrap_or(512),
                 sd_params.height.unwrap_or(384),
                 sd_params.steps.clamp(2, 6),
                 1.0,
@@ -1815,7 +1836,7 @@ pub async fn generate_storyboard_frame_image(
                 models_dir,
                 &final_prompt,
                 &final_neg,
-                sd_params.width.unwrap_or(576),
+                sd_params.width.unwrap_or(512),
                 sd_params.height.unwrap_or(384),
                 sd_params.steps.clamp(4, 8),
                 1.0,

@@ -90,7 +90,7 @@ function getMaxComposerImages(): number {
   if (typeof engineStatus.maxImages === 'number') return engineStatus.maxImages;
   return engineStatus.vision ? 3 : 0;
 }
-let appVersion = '2.2.50';
+let appVersion = '2.2.51';
 interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
@@ -1965,7 +1965,12 @@ function renderDrawer() {
     : `<option value="${escapeHtml(curModel || 'qwen3.5:4b')}">${escapeHtml(curModel || 'qwen3.5:4b')}${t('（未检测到）', ' (Not detected)')}</option>`;
 
   drawerEl.innerHTML = `
-    <div class="drawer-grid">
+    <div class="engine-modal-dialog" role="dialog" aria-modal="true" aria-label="${t('本地引擎与工作坊配置', 'Local AI Engine & Workshop Settings')}">
+      <div class="engine-modal-head">
+        <h2>⚙️ ${t('本地 AI 引擎与工作坊配置', 'Local AI Engine & Workshop Settings')}</h2>
+        <button type="button" id="engine-modal-close" class="engine-modal-close" aria-label="${t('关闭', 'Close')}">✕</button>
+      </div>
+      <div class="drawer-grid">
       <div class="drawer-card">
         <h3>
           <span>${t('本地模型引擎（Ollama · 仅本机回环）', 'Local LLM Engine (Ollama · Loopback Only)')}</span>
@@ -2071,7 +2076,19 @@ function renderDrawer() {
         </div>
       </div>
     </div>
+    </div>
   `;
+
+  drawerEl.querySelector('#engine-modal-close')?.addEventListener('click', () => {
+    drawerOpen = false;
+    renderDrawer();
+  });
+  drawerEl.onclick = (e) => {
+    if (e.target === drawerEl) {
+      drawerOpen = false;
+      renderDrawer();
+    }
+  };
 
   bindSdParamsControls(drawerEl, 'drawer-sd', () => renderDrawer());
 
@@ -2580,16 +2597,250 @@ function mountArtifactIframes() {
       const savedHtml = workshop!.artifacts.saved[idx] || workshop!.artifacts.drafts[idx] || '';
       if (!savedHtml) return;
       const cardTitle = tArtifactTitle(CARD_TITLES[idx]);
+
+      // Extract strictly independent 1-item-per-page printable units (works for Prototype Board, Discovery Cards, Persona Cards, etc.)
+      const parser = new DOMParser();
+      const parsedDoc = parser.parseFromString(`<!doctype html><body>${savedHtml}</body>`, 'text/html');
+      const printableUnits: Array<{
+        id: string;
+        label: string;
+        badge: string;
+        articleHtml: string;
+        isStoryboard: boolean;
+        sbCount: number;
+      }> = [];
+
+      if (idx === 6) {
+        const baseArt = parsedDoc.querySelector('article');
+        const sections = Array.from(parsedDoc.querySelectorAll('.proto-section'));
+        if (baseArt && sections.length >= 1) {
+          const headerHtml = baseArt.querySelector('header')?.outerHTML || '';
+          const ruleHtml = baseArt.querySelector('.rule')?.outerHTML || '<div class="rule"></div>';
+          const purposeHtml = baseArt.querySelector('.gallery-purpose')?.outerHTML || '';
+          const footerHtml = baseArt.querySelector('footer')?.outerHTML || '';
+
+          sections.forEach((sec, sIdx) => {
+            const typePill = sec.querySelector('.proto-type-pill')?.textContent?.trim() || '';
+            const secTitle = sec.querySelector('.proto-section-head h3')?.textContent?.trim() || `${t('原型', 'Prototype')} #${sIdx + 1}`;
+            const multiCards = Array.from(sec.querySelectorAll('.proto-multi-card'));
+            const isSb = Boolean(sec.querySelector('.storyboard-frames-grid')) || sec.classList.contains('is-storyboard');
+
+            // If this section is a multi-version UI/3D grid with 2+ versions, split EACH version onto its own dedicated page!
+            if (!isSb && multiCards.length >= 2) {
+              multiCards.forEach((mc, mIdx) => {
+                const verLabel = mc.querySelector('.proto-multi-meta strong, .proto-multi-meta b')?.textContent?.trim() || `V${mIdx + 1}`;
+                const singleSec = sec.cloneNode(false) as HTMLElement;
+                singleSec.classList.remove('is-hidden');
+                const headClone = sec.querySelector('.proto-section-head')?.cloneNode(true) as HTMLElement | null;
+                if (headClone) {
+                  const h3 = headClone.querySelector('h3');
+                  if (h3) h3.textContent = `${secTitle} · ${verLabel}`;
+                  singleSec.append(headClone);
+                }
+                const wrap = parsedDoc.createElement('div');
+                wrap.style.cssText = 'display:flex;justify-content:center;align-items:center;width:100%';
+                const mcClone = mc.cloneNode(true) as HTMLElement;
+                mcClone.style.cssText = 'width:100%;max-width:860px;margin:0 auto';
+                const img = mcClone.querySelector('img');
+                if (img) img.style.maxHeight = '440px';
+                wrap.append(mcClone);
+                singleSec.append(wrap);
+                const artHtml = `<article id="card7-p${printableUnits.length + 1}" data-title="${escapeHtml(cardTitle)}">${headerHtml}${ruleHtml}<main class="gallery">${purposeHtml}<div class="gallery-images">${singleSec.outerHTML}</div></main>${footerHtml}</article>`;
+                printableUnits.push({
+                  id: `proto-${sIdx}-${mIdx}`,
+                  label: `${typePill || secTitle} · ${verLabel}`,
+                  badge: typePill || t('原型', 'Proto'),
+                  articleHtml: artHtml,
+                  isStoryboard: false,
+                  sbCount: 0,
+                });
+              });
+            } else {
+              const secClone = sec.cloneNode(true) as HTMLElement;
+              secClone.classList.remove('is-hidden');
+              const sbCount = secClone.querySelectorAll('.storyboard-frame-card').length || 6;
+              const artHtml = `<article id="card7-p${printableUnits.length + 1}" data-title="${escapeHtml(cardTitle)}">${headerHtml}${ruleHtml}<main class="gallery">${purposeHtml}<div class="gallery-images">${secClone.outerHTML}</div></main>${footerHtml}</article>`;
+              printableUnits.push({
+                id: `proto-${sIdx}`,
+                label: secTitle,
+                badge: typePill || (isSb ? 'Storyboard' : t('原型', 'Proto')),
+                articleHtml: artHtml,
+                isStoryboard: isSb,
+                sbCount,
+              });
+            }
+          });
+        }
+      } else {
+        const arts = Array.from(parsedDoc.querySelectorAll('article'));
+        if (arts.length >= 2) {
+          arts.forEach((art, aIdx) => {
+            const h1 = art.querySelector('header h1')?.textContent?.trim() || `${cardTitle} #${aIdx + 1}`;
+            printableUnits.push({
+              id: `card-${aIdx}`,
+              label: h1,
+              badge: `#${aIdx + 1}`,
+              articleHtml: art.outerHTML,
+              isStoryboard: false,
+              sbCount: 0,
+            });
+          });
+        }
+      }
+
+      // If there are 2+ printable pages/prototypes, open the Apple Print Selection & Live Preview Modal!
+      if (printableUnits.length >= 2) {
+        const existingModal = document.getElementById('print-preview-modal');
+        if (existingModal) existingModal.remove();
+        const selectedIds = new Set(printableUnits.map((u) => u.id));
+        let activeUnitIdx = 0;
+
+        const overlay = document.createElement('div');
+        overlay.id = 'print-preview-modal';
+        overlay.className = 'print-modal-overlay';
+        overlay.innerHTML = `
+          <div class="print-modal-dialog" role="dialog" aria-modal="true">
+            <div class="print-modal-head">
+              <div>
+                <strong>🖨 ${escapeHtml(cardTitle)} · ${t('打印挑选与分页预览', 'Select & Preview Pages to Print')}</strong>
+                <div class="print-modal-sub">${t(`共 ${printableUnits.length} 项，每项严格独立打印为 1 页（绝不合并）`, `${printableUnits.length} items — strictly 1 item per printed page`)}</div>
+              </div>
+              <button type="button" class="engine-modal-close" id="pm-close" aria-label="${t('关闭', 'Close')}">✕</button>
+            </div>
+            <div class="print-modal-body">
+              <aside class="print-modal-list">
+                <div class="pm-list-bar">
+                  <button type="button" id="pm-sel-all">${t('全选', 'All')}</button>
+                  <button type="button" id="pm-sel-none">${t('全不选', 'None')}</button>
+                </div>
+                <div class="pm-items" id="pm-items"></div>
+              </aside>
+              <div class="print-modal-preview">
+                <div class="pm-preview-label" id="pm-preview-label"></div>
+                <iframe id="pm-preview-frame" class="pm-preview-frame" title="Print Preview"></iframe>
+              </div>
+            </div>
+            <div class="print-modal-foot">
+              <span id="pm-count-hint" class="pm-count-hint"></span>
+              <div style="display:flex;gap:8px">
+                <button type="button" id="pm-cancel">${t('取消', 'Cancel')}</button>
+                <button type="button" class="primary" id="pm-export"></button>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const itemsBox = overlay.querySelector('#pm-items') as HTMLElement;
+        const previewFrame = overlay.querySelector('#pm-preview-frame') as HTMLIFrameElement;
+        const previewLabel = overlay.querySelector('#pm-preview-label') as HTMLElement;
+        const countHint = overlay.querySelector('#pm-count-hint') as HTMLElement;
+        const exportBtn = overlay.querySelector('#pm-export') as HTMLButtonElement;
+
+        const updatePreview = () => {
+          const u = printableUnits[activeUnitIdx] || printableUnits[0];
+          if (!u) return;
+          previewLabel.textContent = `${t('单页预览', 'Page Preview')} · ${u.label}`;
+          const { html } = buildCardPdfHtml({
+            cardIndex: idx,
+            cardTitle: u.label,
+            articleHtml: u.articleHtml,
+            isStoryboardProto: u.isStoryboard,
+            storyboardCount: u.sbCount,
+          });
+          previewFrame.srcdoc = html;
+        };
+
+        const renderList = () => {
+          itemsBox.innerHTML = printableUnits
+            .map(
+              (u, i) => `
+              <div class="pm-item ${i === activeUnitIdx ? 'is-active' : ''}" data-pm-idx="${i}">
+                <input type="checkbox" data-pm-chk="${u.id}" ${selectedIds.has(u.id) ? 'checked' : ''} />
+                <span class="pm-badge">${escapeHtml(u.badge)}</span>
+                <span class="pm-name">${escapeHtml(u.label)}</span>
+              </div>`
+            )
+            .join('');
+          itemsBox.querySelectorAll<HTMLElement>('.pm-item').forEach((row) => {
+            row.addEventListener('click', (ev) => {
+              if ((ev.target as HTMLElement).tagName === 'INPUT') return;
+              activeUnitIdx = Number(row.dataset.pmIdx || 0);
+              renderList();
+              updatePreview();
+            });
+          });
+          itemsBox.querySelectorAll<HTMLInputElement>('input[data-pm-chk]').forEach((chk) => {
+            chk.addEventListener('change', () => {
+              const id = chk.dataset.pmChk!;
+              if (chk.checked) selectedIds.add(id);
+              else selectedIds.delete(id);
+              updateFooter();
+            });
+          });
+          updateFooter();
+        };
+
+        const updateFooter = () => {
+          const n = selectedIds.size;
+          countHint.textContent = t(`已选 ${n} / ${printableUnits.length} 项（将导出 ${n} 页独立 PDF）`, `${n} / ${printableUnits.length} selected (${n} independent PDF pages)`);
+          exportBtn.textContent = t(`🖨 导出已选 ${n} 页 PDF`, `🖨 Export ${n} Page(s) PDF`);
+          exportBtn.disabled = n === 0;
+        };
+
+        const closeModal = () => overlay.remove();
+        overlay.querySelector('#pm-close')?.addEventListener('click', closeModal);
+        overlay.querySelector('#pm-cancel')?.addEventListener('click', closeModal);
+        overlay.addEventListener('click', (ev) => { if (ev.target === overlay) closeModal(); });
+        overlay.querySelector('#pm-sel-all')?.addEventListener('click', () => {
+          printableUnits.forEach((u) => selectedIds.add(u.id));
+          renderList();
+        });
+        overlay.querySelector('#pm-sel-none')?.addEventListener('click', () => {
+          selectedIds.clear();
+          renderList();
+        });
+        exportBtn.addEventListener('click', async () => {
+          const chosen = printableUnits.filter((u) => selectedIds.has(u.id));
+          if (!chosen.length) return;
+          exportBtn.disabled = true;
+          exportBtn.textContent = t('正在生成分页 PDF…', 'Generating PDF…');
+          const combinedHtml = chosen.map((u) => u.articleHtml).join('\n');
+          const anySb = chosen.some((u) => u.isStoryboard);
+          const maxSb = chosen.reduce((m, u) => Math.max(m, u.sbCount || 0), 6);
+          const { html: fullHtml, format } = buildCardPdfHtml({
+            cardIndex: idx,
+            cardTitle,
+            articleHtml: combinedHtml,
+            isStoryboardProto: anySb,
+            storyboardCount: maxSb,
+          });
+          try {
+            await downloadPdfFromHtml(fullHtml, `${cardTitle}.pdf`, format, statusEl);
+            closeModal();
+          } catch (err) {
+            showToast((err as Error).message, 'error');
+            exportBtn.disabled = false;
+            updateFooter();
+          }
+        });
+
+        renderList();
+        updatePreview();
+        return;
+      }
+
       const isStoryboardProto =
         idx === 6 &&
         (savedHtml.includes('storyboard-frames-grid') ||
           (workshop!.steps[4]?.prototypeScenario === 'storyboard' &&
             (workshop!.steps[4]?.storyboardFrames?.length || 0) > 0));
       const sbCount = isStoryboardProto ? (workshop!.steps[4]?.storyboardFrames?.length || 6) : 0;
+      const singleArticleHtml = printableUnits.length === 1 ? printableUnits[0].articleHtml : savedHtml;
       const { html: fullHtml, format } = buildCardPdfHtml({
         cardIndex: idx,
         cardTitle,
-        articleHtml: savedHtml,
+        articleHtml: singleArticleHtml,
         isStoryboardProto,
         storyboardCount: sbCount,
       });
@@ -8358,26 +8609,27 @@ function renderReportPage() {
   appEl.innerHTML = `
     <div class="stage-work">
       <section class="panel chat-panel">
-        <div class="facilitator-bar ${facilitatorCompact ? 'is-compact' : ''}">
-          <div class="facilitator-top">
-            <div class="facilitator-status">
-              <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-              <div>
-                <strong>${t('现场引导师 · SenseVoice 中英离线语音', 'Live Facilitator · SenseVoice Offline Bilingual')}</strong>
-                ${facilitatorCompact ? '' : `<div id="voice-state-text" style="font-size:12px;opacity:.82">${escapeHtml(formatVoiceState())}</div>`}
-              </div>
+        <div class="facilitator-bar is-apple">
+          <div class="facilitator-apple-left">
+            <div class="voice-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="facilitator-apple-title">
+              <strong>${t('现场引导师', 'Facilitator')}</strong>
+              <span id="voice-state-text" class="facilitator-apple-sub">${escapeHtml(formatVoiceState())}</span>
             </div>
-            <div class="facilitator-controls">
-              ${narratorSelectHtml()}
-              ${
-                facilitatorCompact
-                  ? `<button id="btn-report-intro" type="button">${t('🔊 重播引导', '🔊 Replay')}</button>`
-                  : `<button id="btn-report-intro" type="button">${t('🔊 重播本步引导', '🔊 Replay Intro')}</button>
-              <button id="btn-report-auto-intro" type="button">${t('自动开场：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
-              <button id="btn-report-mute" type="button">${t('静音打断', 'Mute')}</button>`
-              }
-              <button id="btn-mic-diagnostics" type="button" title="${t('一键测试麦克风权限、拾音音量、回放与本地离线识别', 'Test microphone, playback & offline STT')}">🩺 ${t('录音测试', 'Mic Test')}</button>
-              <button id="btn-facilitator-compact" type="button">${facilitatorCompact ? t('展开', 'Expand') : t('收起', 'Collapse')}</button>
+          </div>
+          <div class="facilitator-apple-actions">
+            <button id="btn-report-intro" type="button" class="fac-primary-btn">🔊 ${t('重播本步引导', 'Replay Intro')}</button>
+            <button id="btn-report-mute" type="button" class="fac-icon-btn" title="${t('立即静音/停止当前语音播报', 'Mute / stop current speech')}">🔇</button>
+            <div class="fac-settings-wrap">
+              <button id="btn-fac-settings" type="button" class="fac-icon-btn" title="${t('语音与麦克风设置', 'Voice & Mic Settings')}">⚙</button>
+              <div class="fac-settings-menu" id="fac-settings-menu" hidden>
+                <div class="fac-menu-label">${t('播报音色', 'Narrator Voice')}</div>
+                <div class="fac-menu-select-wrap">${narratorSelectHtml()}</div>
+                <div class="fac-menu-sep"></div>
+                <button id="btn-report-auto-intro" type="button" class="fac-menu-item">✨ ${t('开场语音：', 'Auto Intro: ')}${autoIntroVoice ? t('开', 'ON') : t('关', 'OFF')}</button>
+                <div class="fac-menu-sep"></div>
+                <button id="btn-mic-diagnostics" type="button" class="fac-menu-item">🩺 ${t('麦克风与录音测试', 'Mic & STT Diagnostics')}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -8438,10 +8690,22 @@ function renderReportPage() {
   `;
 
   bindStageResizer();
-  appEl.querySelector('#btn-facilitator-compact')?.addEventListener('click', () => {
-    facilitatorCompact = !facilitatorCompact;
-    render();
+  const repSettingsBtn = appEl.querySelector('#btn-fac-settings') as HTMLButtonElement | null;
+  const repSettingsMenu = appEl.querySelector('#fac-settings-menu') as HTMLElement | null;
+  repSettingsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (repSettingsMenu) repSettingsMenu.hidden = !repSettingsMenu.hidden;
   });
+  if (repSettingsMenu) {
+    repSettingsMenu.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener(
+      'click',
+      () => {
+        if (repSettingsMenu && !repSettingsMenu.hidden) repSettingsMenu.hidden = true;
+      },
+      { once: true }
+    );
+  }
   appEl.querySelector('#btn-report-intro')?.addEventListener('click', () => playStepOpeningVoice(7));
   appEl.querySelector('#btn-report-auto-intro')?.addEventListener('click', () => {
     autoIntroVoice = !autoIntroVoice;
