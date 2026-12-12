@@ -1,5 +1,5 @@
 #define MyAppName "AIDT 七步工作坊"
-#define MyAppVersion "2.2.60"
+#define MyAppVersion "2.2.61"
 #define MyAppPublisher "中国传媒大学设计思维学院 · Powered by WorkspaceX"
 #define MyAppExeName "aidt-launcher.exe"
 
@@ -16,8 +16,8 @@ OutputDir=..\output\aidt-windows
 OutputBaseFilename=AIDT-Setup-{#MyAppVersion}-x64
 SetupIconFile=..\public\assets\logo-icon.ico
 UninstallDisplayIcon={app}\public\assets\logo-icon.ico
-Compression=lzma2/fast
-SolidCompression=no
+Compression=lzma2/normal
+SolidCompression=yes
 LZMANumBlockThreads=4
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible

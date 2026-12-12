@@ -6889,6 +6889,163 @@ select[data-narrator] {
   color: #3f3f46;
 }
 
+/* Stanford d.school Prototype Hypothesis Banner & Test Capture Grid Studio */
+.dschool-hypo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border: 1px solid #cbd5e1;
+}
+
+.dschool-hypo-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dschool-hypo-pill {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  background: #e2e8f0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.dschool-hypo-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.dschool-test-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dschool-rules-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  font-size: 11.5px;
+  color: #78350f;
+}
+
+.dschool-proto-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 2px;
+}
+
+.dschool-proto-thumb {
+  flex: 0 0 auto;
+  width: 96px;
+  border-radius: 8px;
+  border: 1px solid #e5e2db;
+  background: #fff;
+  overflow: hidden;
+  cursor: zoom-in;
+  text-align: center;
+  padding: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dschool-proto-thumb:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.dschool-proto-thumb img {
+  width: 100%;
+  height: 62px;
+  object-fit: cover;
+  display: block;
+}
+
+.dschool-proto-thumb span {
+  display: block;
+  font-size: 10.5px;
+  color: #52525b;
+  padding: 3px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dschool-quad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dschool-quad-box {
+  border-radius: 11px;
+  padding: 10px;
+  border: 1px solid #e5e2db;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dschool-quad-box.q-pos { border-top: 3px solid #16a34a; background: #f8fdf9; }
+.dschool-quad-box.q-neg { border-top: 3px solid #dc2626; background: #fff9f9; }
+.dschool-quad-box.q-ask { border-top: 3px solid #2563eb; background: #f8fbff; }
+.dschool-quad-box.q-new { border-top: 3px solid #d97706; background: #fffcf5; }
+
+.dschool-quad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dschool-quad-head strong {
+  font-size: 12.5px;
+  color: #18181b;
+}
+
+.dschool-quad-box textarea {
+  width: 100%;
+  min-height: 76px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 7px 9px;
+  border: 1px solid #e4e2dc;
+  border-radius: 8px;
+  background: #ffffff;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.dschool-loop-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #faf9f6;
+  border: 1.5px solid #e5e2db;
+}
+
 /* Crisp keyboard accessibility focus ring */
 button:focus-visible,
 select:focus-visible,

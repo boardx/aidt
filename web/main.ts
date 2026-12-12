@@ -6625,6 +6625,34 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       render();
     });
 
+    // 0. Stanford d.school Prototype Hypothesis Banner ("Build to Think & Test a Specific Assumption")
+    const valGoal =
+      st.fields['原型用途']?.trim() ||
+      workshop.steps[3]?.fields?.['最想验证什么']?.trim() ||
+      workshop.steps[3]?.fields?.['怎么测试']?.trim() ||
+      workshop.steps[2]?.hmwChoice?.trim() ||
+      '';
+    const hypoBar = document.createElement('div');
+    hypoBar.className = 'dschool-hypo-bar';
+    hypoBar.innerHTML = `
+      <div class="dschool-hypo-left">
+        <span class="dschool-hypo-pill">🎯 ${t('d.school 原型验证假设', 'd.school Prototype Hypothesis')}</span>
+        <span class="dschool-hypo-text">${escapeHtml(valGoal || t('明确本次低保真原型最想让真实用户验证的 1 个核心问题（以做促思，无需追求完美细节）', 'State the 1 core assumption this low-fidelity prototype will test with real users.'))}</span>
+      </div>
+      <button type="button" class="ghost dschool-hypo-edit" style="font-size:11.5px;padding:3px 9px;white-space:nowrap">${t('✏️ 微调假设', '✏️ Edit')}</button>
+    `;
+    hypoBar.querySelector('.dschool-hypo-edit')?.addEventListener('click', async () => {
+      const nextVal = await showPromptDialog(
+        t('设定本轮原型验证假设（原型用途）', 'Edit Prototype Validation Hypothesis'),
+        t('斯坦福 d.school 原则：每个原型只聚焦验证 1 个最关键的用户假设。', 'Stanford d.school rule: focus each prototype on testing 1 high-risk user assumption.'),
+        valGoal
+      );
+      if (nextVal !== null) {
+        await runStepAction(4, { action: 'update_field', key: '原型用途', value: nextVal.trim() }, [6]);
+      }
+    });
+    box.append(hypoBar);
+
     // ① Scenario picker
     const secSc = document.createElement('div');
     secSc.style.marginBottom = '10px';
@@ -7206,15 +7234,40 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         });
         secGen.append(prevRefLbl);
 
+        const doneImgCount = frames.filter((f) => Boolean(f.dataUrl)).length;
+        const missingImgCount = frames.length - doneImgCount;
+
+        if (missingImgCount > 0 && doneImgCount > 0) {
+          const genMissingBtn = document.createElement('button');
+          genMissingBtn.type = 'button';
+          genMissingBtn.className = 'accent';
+          genMissingBtn.disabled = busy;
+          genMissingBtn.textContent = storyboardGenStatus
+            ? storyboardGenStatus
+            : t(`🎨 仅生成待出图的 ${missingImgCount} 格（保留已有 ${doneImgCount} 格）`, `🎨 Generate ${missingImgCount} Missing Frames Only`);
+          genMissingBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), true);
+          secGen.append(genMissingBtn);
+        }
+
         const genAllBtn = document.createElement('button');
         genAllBtn.type = 'button';
-        genAllBtn.className = 'accent';
+        genAllBtn.className = missingImgCount > 0 && doneImgCount > 0 ? 'ghost' : 'accent';
         genAllBtn.disabled = busy;
         genAllBtn.textContent = storyboardGenStatus
           ? storyboardGenStatus
-          : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图（每步 1 张单场景图）`, `🎞️ Generate All ${frames.length} Storyboard Frames (1 Image per Step)`);
-        genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames());
+          : doneImgCount === frames.length
+            ? t(`🔄 重新绘制全部 ${frames.length} 格`, `🔄 Redraw All ${frames.length} Frames`)
+            : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图`, `🎞️ Generate All ${frames.length} Frames`);
+        genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), false);
         secGen.append(genAllBtn);
+
+        const progressBadge = document.createElement('span');
+        progressBadge.className = 'sd-param-pill tabular-nums';
+        progressBadge.textContent = t(
+          `出图进度 ${doneImgCount}/${frames.length} · ${activeImageEngineMeta().shortName}`,
+          `Rendered ${doneImgCount}/${frames.length} · ${activeImageEngineMeta().shortName}`
+        );
+        secGen.append(progressBadge);
 
         if (storyboardGenProgress.total > 0) {
           const stopBtn = document.createElement('button');
@@ -7505,8 +7558,48 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           }
         };
 
-        cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
-        card.append(inferBtn, cardBtnRow);
+        // Auto-save frame caption/prompt quietly on blur (change) so edits are never lost
+        card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.sb-frame-title, .sb-frame-desc, .sb-frame-prompt').forEach((inp) => {
+          inp.addEventListener('change', () => {
+            if (!workshop || busy) return;
+            const live = collectLiveFrames();
+            void api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/4/action`, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'update_storyboard_frames', frames: live, engine: currentEnginePayload() }),
+            }).then((res) => {
+              if (res?.workshop) workshop = res.workshop;
+            }).catch(() => {});
+          });
+        });
+
+        // Quick insert a new frame right after this card (re-indexed 01..N)
+        if (frames.length < 12) {
+          const insBtn = document.createElement('button');
+          insBtn.type = 'button';
+          insBtn.className = 'ghost';
+          insBtn.style.cssText = 'font-size:11.5px;padding:4px 8px;margin-top:4px;width:100%;color:var(--muted);border-style:dashed';
+          insBtn.disabled = busy;
+          insBtn.textContent = t(`+ 在第 ${numLabel} 格后插入新分镜`, `+ Insert Frame After ${numLabel}`);
+          insBtn.onclick = () => {
+            const live = collectLiveFrames();
+            live.splice(fIdx + 1, 0, {
+              index: fIdx + 1,
+              title: `${String(fIdx + 2).padStart(2, '0')} · ${t('延伸场景', 'Next Scene')}`,
+              desc: t('补充下一步用户互动细节', 'Describe next user step'),
+            });
+            const reindexed = live.map((item, idx2) => {
+              const nn = String(idx2 + 1).padStart(2, '0');
+              const cleanedTitle = item.title.replace(/^\d{1,2}\s*[·.\-、]\s*/, '');
+              return { ...item, index: idx2, title: `${nn} · ${cleanedTitle || item.title}` };
+            });
+            void runStepAction(4, { action: 'update_storyboard_frames', frames: reindexed }, [6]);
+          };
+          cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
+          card.append(inferBtn, cardBtnRow, insBtn);
+        } else {
+          cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
+          card.append(inferBtn, cardBtnRow);
+        }
         framesGrid.append(card);
       });
       box.append(framesGrid);
@@ -8071,33 +8164,171 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     container.append(box);
   }
 
-  // Step 06: Confirm test materials before field test OR re-synthesize feedback
-  if (idx === 5 && !st.ready && st.fields['测试目标']) {
-    const box = document.createElement('div');
-    box.className = 'card-box';
-    box.innerHTML = `<strong>${t('测试前准备', 'Pre-Test Preparation')}</strong><p>${t('先确认并导出「测试问题清单（6-1）」与空白「四格反馈表（6-2）」，带着材料开展现场测试后再回来填写反馈。', 'Confirm and export the Test Checklist (6-1) and blank Feedback Grid (6-2), run your field test, then return to log feedback.')}</p>`;
-    const b = document.createElement('button');
-    b.className = 'primary';
-    b.textContent = t('确认并生成测试材料（6-1 / 6-2）', 'Confirm & Generate Test Materials (6-1 / 6-2)');
-    b.disabled = busy;
-    b.onclick = () => runStepAction(5, { action: 'confirm_test_materials' }, [7, 8]);
-    box.append(b);
-    container.append(box);
-  } else if (idx === 5 && st.ready && st.fields['现场反馈']) {
-    const box = document.createElement('div');
-    box.className = 'card-box';
-    box.innerHTML = `<strong>${t('四格反馈 AI 汇总', 'AI Feedback Grid Synthesis')}</strong><p>${t('如果补充或修改了现场反馈记录，可让本地模型重新归类提炼「亮点 / 改进 / 疑问 / 新想法」并同步至右侧卡片。', 'If you updated live feedback, let local AI re-cluster +, −, ?, and ✦ insights and sync them to the cards.')}</p>`;
-    box.append(
-      createOptionIterationPanel({
-        draftKey: `step5-fb-${workshop?.id || ''}`,
-        title: t('💡 补充新反馈想法并重新归纳四格反馈表', '💡 Add New Feedback & Re-Synthesize Grid'),
-        placeholder: t('输入或语音补充新的测试观察、用户原话或改进方向…', 'Type or speak new test observations or improvement ideas…'),
-        buttonLabel: t('🔄 重新用 AI 汇总四格反馈', '🔄 Re-Synthesize Feedback Grid with AI'),
+  // Step 06: Stanford d.school Test & Feedback Capture Studio + Prototype Loop-Back
+  if (idx === 5) {
+    const studio = document.createElement('div');
+    studio.className = 'card-box dschool-test-studio';
+
+    // 1. d.school Field Testing Rules Strip
+    const rules = document.createElement('div');
+    rules.className = 'dschool-rules-strip';
+    rules.innerHTML = `<strong>🎓 ${t('斯坦福 d.school 现场测试守则：', 'Stanford d.school Test Rules:')}</strong>
+      <span>① ${t('展示而非推销', 'Show, don’t tell')}</span>
+      <span>② ${t('让用户亲手操作原型', 'Let them experience it')}</span>
+      <span>③ ${t('多问「你此刻在想什么？」', 'Ask "What are you thinking?"')}</span>
+      <span>④ ${t('如实记录犹豫与原话', 'Capture hesitation & exact quotes')}</span>`;
+    studio.append(rules);
+
+    // 2. Clickable Step 05 Prototype Showcase Strip (for live user presentation)
+    const protoSt = workshop.steps[4];
+    const protoThumbs: Array<{ src: string; label: string }> = [];
+    (protoSt?.storyboardFrames || []).forEach((f) => {
+      if (f.dataUrl) protoThumbs.push({ src: f.dataUrl, label: f.title || `分镜 ${f.index + 1}` });
+    });
+    (protoSt?.prototypeGallery || []).forEach((p) => {
+      if (p.dataUrl) protoThumbs.push({ src: p.dataUrl, label: `UI V${p.version}` });
+    });
+    (protoSt?.forma3dGallery || []).forEach((m) => {
+      if (m.previewDataUrl) protoThumbs.push({ src: m.previewDataUrl, label: `3D V${m.version}` });
+    });
+    if (protoThumbs.length > 0) {
+      const stripWrap = document.createElement('div');
+      stripWrap.innerHTML = `<div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:4px">🖼️ ${t(`第 05 步待测原型（共 ${protoThumbs.length} 张 · 点击全屏展示给测试用户）`, `Step 05 Prototypes (${protoThumbs.length} · Click to present full-screen)`)}</div>`;
+      const strip = document.createElement('div');
+      strip.className = 'dschool-proto-strip';
+      protoThumbs.slice(0, 12).forEach((item) => {
+        const tb = document.createElement('button');
+        tb.type = 'button';
+        tb.className = 'dschool-proto-thumb';
+        tb.innerHTML = `<img src="${item.src}" alt="${escapeHtml(item.label)}" /><span>${escapeHtml(item.label)}</span>`;
+        tb.onclick = () => openImageLightbox(item.src, item.label);
+        strip.append(tb);
+      });
+      stripWrap.append(strip);
+      studio.append(stripWrap);
+    }
+
+    // 3. Test Goal & Pre-Test Checklist Generation
+    if (!st.ready && st.fields['测试目标']) {
+      const prepRow = document.createElement('div');
+      prepRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1';
+      prepRow.innerHTML = `<div style="font-size:12.5px;color:#334155"><strong>${t('测试前准备', 'Pre-Test Checklist')}</strong> · ${t('可先生成「测试问题清单（6-1）」与空白「四格反馈表（6-2）」', 'Generate Test Checklist (6-1) & blank Feedback Grid (6-2)')}</div>`;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'primary';
+      b.style.fontSize = '12px';
+      b.textContent = t('确认并生成测试材料（6-1 / 6-2）', 'Generate Test Materials (6-1 / 6-2)');
+      b.disabled = busy;
+      b.onclick = () => runStepAction(5, { action: 'confirm_test_materials' }, [7, 8]);
+      prepRow.append(b);
+      studio.append(prepRow);
+    }
+
+    // 4. Interactive 4-Quadrant Feedback Capture Grid Studio (+ / △ / ? / 💡) with per-quadrant SenseVoice!
+    const fg = st.feedbackGrid || { positive: '', negative: '', question: '', newIdea: '' };
+    const quadTitle = document.createElement('div');
+    quadTitle.innerHTML = `<strong style="font-size:13px">📋 ${t('d.school 四象限测试反馈捕获表（边测边记 / 支持逐格语音转录）', 'd.school 4-Quadrant Feedback Capture Grid (Live Typing or Voice)')}</strong>`;
+    studio.append(quadTitle);
+
+    const quadGrid = document.createElement('div');
+    quadGrid.className = 'dschool-quad-grid';
+    const quadDefs: Array<{ key: 'positive' | 'negative' | 'question' | 'newIdea'; cls: string; title: string; ph: string; val: string }> = [
+      { key: 'positive', cls: 'q-pos', title: t('+ 有效亮点（喜欢 / 顺手）', '+ Worked Well'), ph: t('记录用户眼前一亮或操作最顺畅的地方…', 'What delighted or worked smoothly…'), val: fg.positive || '' },
+      { key: 'negative', cls: 'q-neg', title: t('△ 痛点卡点（困惑 / 需要改）', '△ Needs Change / Friction'), ph: t('记录用户犹豫、报错、找不到按钮或吐槽的原话…', 'Where users hesitated, struggled, or pushed back…'), val: fg.negative || '' },
+      { key: 'question', cls: 'q-ask', title: t('? 用户疑问（没看懂 / 追问）', '? Questions Raised'), ph: t('记录用户主动提出的问题或未理解的概念…', 'Questions users asked during the test…'), val: fg.question || '' },
+      { key: 'newIdea', cls: 'q-new', title: t('💡 突发新点子（延伸灵感）', '💡 New Ideas'), ph: t('记录测试现场碰撞出的新功能或场景灵感…', 'Fresh ideas sparked during testing…'), val: fg.newIdea || '' },
+    ];
+    const quadInputs: Record<string, HTMLTextAreaElement> = {};
+    quadDefs.forEach((qd) => {
+      const qBox = document.createElement('div');
+      qBox.className = `dschool-quad-box ${qd.cls}`;
+      const qHead = document.createElement('div');
+      qHead.className = 'dschool-quad-head';
+      qHead.innerHTML = `<strong>${escapeHtml(qd.title)}</strong>`;
+      const ta = document.createElement('textarea');
+      ta.placeholder = qd.ph;
+      ta.value = qd.val;
+      quadInputs[qd.key] = ta;
+      const vBtn = createPerImageVoiceOptimizeButton({
+        label: t('🎙 语音记', '🎙 Voice'),
         disabled: busy,
-        onSubmit: (feedback) => runStepAction(5, { action: 'resynthesize_feedback', feedback }, [8, 9]),
-      })
-    );
-    container.append(box);
+        onSpoken: (spoken) => {
+          ta.value = ta.value.trim() ? `${ta.value.trim()}\n${spoken}` : spoken;
+          showToast(t(`已转录至「${qd.title}」`, `Added voice note to "${qd.title}"`), 'ok');
+        },
+      });
+      vBtn.style.cssText = 'font-size:11.5px;padding:5px 9px;min-height:26px;white-space:nowrap';
+      qHead.append(vBtn);
+      qBox.append(qHead, ta);
+      quadGrid.append(qBox);
+    });
+    studio.append(quadGrid);
+
+    // 5. Priority Improvements + Save & Sync + d.school Loop-Back to Step 05 Prototype!
+    const impWrap = document.createElement('div');
+    impWrap.innerHTML = `<label style="display:block;font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:4px">🛠️ ${t('本轮优先改进项（Top 1–3 具体改动动作）', 'Priority Improvements (Top 1–3 Concrete Changes)')}</label>`;
+    const impTa = document.createElement('textarea');
+    impTa.style.cssText = 'width:100%;min-height:58px;font-size:12.5px;line-height:1.5;padding:7px 9px;border:1px solid var(--border);border-radius:8px;box-sizing:border-box';
+    impTa.placeholder = t('例如：1. 增大扶手紧急按钮护圈防误触；2. 增加 5 秒语音取消倒计时…', 'e.g., 1. Add tactile guard around SOS button; 2. Add 5s voice cancel window…');
+    impTa.value = st.fields['优先改进项'] || st.fields['本轮改进'] || '';
+    impWrap.append(impTa);
+    studio.append(impWrap);
+
+    const loopBar = document.createElement('div');
+    loopBar.className = 'dschool-loop-bar';
+
+    const saveGridBtn = document.createElement('button');
+    saveGridBtn.type = 'button';
+    saveGridBtn.className = 'primary';
+    saveGridBtn.disabled = busy;
+    saveGridBtn.textContent = t('💾 保存四象限与改进项（同步右侧 6-2 / 6-3）', '💾 Save Grid & Improvements (Sync Cards 6-2 / 6-3)');
+    saveGridBtn.onclick = async () => {
+      await runStepAction(
+        5,
+        {
+          action: 'save_feedback_grid',
+          positive: quadInputs.positive.value.trim(),
+          negative: quadInputs.negative.value.trim(),
+          question: quadInputs.question.value.trim(),
+          newIdea: quadInputs.newIdea.value.trim(),
+          improvements: impTa.value.trim(),
+        },
+        [7, 8, 9]
+      );
+      showToast(t('✓ 四象限测试反馈与改进项已同步至右侧卡片！', '✓ Feedback Grid & improvements synced to cards!'), 'ok');
+    };
+
+    const loopBackBtn = document.createElement('button');
+    loopBackBtn.type = 'button';
+    loopBackBtn.className = 'ghost';
+    loopBackBtn.disabled = busy;
+    loopBackBtn.style.cssText = 'border-color:#f97316;color:#c2410c;font-weight:600';
+    loopBackBtn.textContent = t('🔄 带着改进项回到第 05 步迭代 V2 原型', '🔄 Loop Back to Step 05 (Iterate V2 Prototype)');
+    loopBackBtn.onclick = () => {
+      const carry = impTa.value.trim() || quadInputs.negative.value.trim();
+      if (carry && workshop) {
+        iterDraftByKey.set(`step4-sb-${workshop.id}`, t(`基于第 06 步用户测试反馈迭代：${carry}`, `Iterate from Step 06 test feedback: ${carry}`));
+      }
+      showToast(t('已将本轮测试改进意见带入第 05 步原型迭代区！', 'Carried test improvements into Step 05 Prototype Studio!'), 'ok');
+      void go(4);
+    };
+
+    loopBar.append(saveGridBtn, loopBackBtn);
+    studio.append(loopBar);
+
+    if (st.ready && st.fields['现场反馈']) {
+      studio.append(
+        createOptionIterationPanel({
+          draftKey: `step5-fb-${workshop?.id || ''}`,
+          title: t('✨ AI 辅助归纳补充反馈（自动更新四象限）', '✨ AI Re-Cluster Additional Feedback'),
+          placeholder: t('输入或语音补充新的测试观察、用户原话或改进方向…', 'Type or speak new test observations or improvement ideas…'),
+          buttonLabel: t('🔄 用 AI 重新归纳四象限', '🔄 Re-Synthesize Grid with AI'),
+          disabled: busy,
+          onSubmit: (feedback) => runStepAction(5, { action: 'resynthesize_feedback', feedback }, [8, 9]),
+        })
+      );
+    }
+    container.append(studio);
   }
 }
 
@@ -8289,15 +8520,24 @@ async function triggerStep5StoryboardFrame(
 }
 
 async function triggerStep5StoryboardGenerateAll(
-  frames: Array<{ index: number; title: string; desc: string; imagePrompt?: string }>
+  frames: Array<{ index: number; title: string; desc: string; imagePrompt?: string; dataUrl?: string }>,
+  onlyMissing = false
 ) {
   if (!workshop || busy) return;
   const wsId = workshop.id;
   const st = workshop.steps[4];
   const style = st.prototypeStyle || 'storyboard';
+  const targetIndices = frames
+    .map((f, idx) => ({ f, idx }))
+    .filter(({ f }) => !onlyMissing || !f.dataUrl)
+    .map(({ idx }) => idx);
+  if (!targetIndices.length) {
+    showToast(t('全部格都已出图，无需补齐！', 'All frames already have images!'), 'ok');
+    return;
+  }
   busy = true;
   storyboardCancelRequested = false;
-  storyboardGenProgress = { current: 0, total: frames.length };
+  storyboardGenProgress = { current: 0, total: targetIndices.length };
   renderTopbar();
   render();
   let successCount = 0;
@@ -8319,16 +8559,18 @@ async function triggerStep5StoryboardGenerateAll(
       } catch {}
     }
     const anchor = workshop.steps[4]?.storyboardAnchor || '';
-    for (let i = 0; i < liveFrames.length; i++) {
+    for (let step = 0; step < targetIndices.length; step++) {
+      const i = targetIndices[step];
       if (storyboardCancelRequested) {
-        showToast(t(`已停止生成（已完成 ${successCount}/${liveFrames.length} 格）`, `Stopped (${successCount}/${liveFrames.length} done)`), 'warn');
+        showToast(t(`已停止生成（已完成 ${successCount}/${targetIndices.length} 格）`, `Stopped (${successCount}/${targetIndices.length} done)`), 'warn');
         break;
       }
       const f = liveFrames[i];
-      storyboardGenProgress = { current: i + 1, total: liveFrames.length };
+      if (!f) continue;
+      storyboardGenProgress = { current: step + 1, total: targetIndices.length };
       storyboardGenStatus = t(
-        `🎞️ 正在逐格生成第 ${i + 1} / ${liveFrames.length} 张分镜图…`,
-        `🎞️ Generating frame ${i + 1} / ${liveFrames.length}…`
+        `🎞️ 正在生成第 ${i + 1} 格（${step + 1} / ${targetIndices.length}）…`,
+        `🎞️ Generating frame ${i + 1} (${step + 1} / ${targetIndices.length})…`
       );
       render();
       const res: { workshop: Workshop } = await apiWithJobPoll<{ workshop: Workshop }>(

@@ -113,25 +113,10 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\forma-src\target\static-release\forma.exe" "forma-runtime\forma.exe"
           & ".\forma-runtime\forma.exe" --version
 
-      - name: Bundle Qwen Q5_K speech runtime
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          curl.exe -fL --retry 3 https://github.com/nyosegawa/speech.cpp/releases/download/v0.14.0/speech-0.14.0-windows-x64-vulkan.zip -o speech.zip
-          if ((Get-FileHash speech.zip).Hash -ne 'fab2f6b64809ac5087a157d6f886f33cf25f0180c6b4db9ea7af0109d86f09d0') { throw 'Invalid speech runtime' }
-          Expand-Archive speech.zip speech-archive
-          $exe = Get-ChildItem speech-archive -Recurse -Filter speech.exe | Select-Object -First 1
-          New-Item -Type Directory speech-output
-          Copy-Item "$($exe.DirectoryName)/*" speech-output -Recurse
-          curl.exe -fL --retry 3 https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/resolve/main/Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf -o speech-output/model.gguf
-          if ((Get-FileHash speech-output/model.gguf).Hash -ne '4bb9ba9e822ab614798c416c7f0187994f349be41221966fa911aca24f237930') { throw 'Invalid Q5_K model' }
-          & ./speech-output/speech.exe tts ./speech-output/model.gguf --device cpu --voice dylan --language zh -o smoke.wav '你好'
-          if ($LASTEXITCODE -ne 0) { throw 'Speech synthesis failed' }
-
-      - name: Set up uv for the bundled image-engine Python
+      - name: Set up uv for the lightweight Windows Python runtime (~25 MB, matches macOS)
         uses: astral-sh/setup-uv@v6
 
-      - name: Bundle and verify offline Python image runtime
+      - name: Bundle lightweight standalone Python 3.12 runtime (SD 1.5 deps install on demand)
         shell: pwsh
         run: |
           $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aidt-managed-python'
@@ -139,14 +124,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python download failed' }
           $python = uv python find --managed-python 3.12
           Copy-Item (Split-Path $python) python-runtime -Recurse
+          # Strip heavy stdlib GUI/test/cache directories not needed by AIDT image-engine
+          foreach ($dir in @('tcl', 'Lib\test', 'Lib\tkinter', 'Lib\idlelib', 'Lib\turtledemo', 'Lib\ensurepip', 'Doc', 'include')) {
+            $p = Join-Path 'python-runtime' $dir
+            if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+          }
+          Get-ChildItem -Path 'python-runtime' -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
           $py = (Resolve-Path ./python-runtime/python.exe).Path
-          uv pip install --break-system-packages --python $py --only-binary :all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.8.0'
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle CPU PyTorch' }
-          uv pip install --break-system-packages --python $py --only-binary :all: 'diffusers==0.35.2' 'transformers==4.57.1' 'accelerate==1.10.1' 'peft==0.17.1' pillow safetensors
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to bundle image inference dependencies' }
-          $env:HF_HUB_OFFLINE = '1'
-          & $py -I -c "import torch, accelerate, peft, PIL, safetensors; from transformers import CLIPTextModel, CLIPTokenizer; from diffusers import DiffusionPipeline, LCMScheduler, StableDiffusionPipeline, AutoPipelineForImage2Image; assert not getattr(DiffusionPipeline, '_backends', None); assert torch.ones(1).item() == 1"
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled offline image runtime failed its smoke test' }
+          & $py -c "import sys, json, urllib.request; print('Python OK:', sys.version)"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled lightweight Python runtime smoke test failed' }
+          $pyMb = [math]::Round(((Get-ChildItem -Recurse -File "python-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+          Write-Host "Bundled lightweight Windows python-runtime size (uncompressed): $pyMb MB"
 
       - name: Build Windows installer with Inno Setup
         shell: pwsh

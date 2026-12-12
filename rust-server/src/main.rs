@@ -6238,6 +6238,40 @@ async fn api_step_action(
             ws["steps"][4]["storyboardPanels"] = json!(panels);
             ws["steps"][4]["storyApproved"] = json!(false);
         }
+        ("save_feedback_grid", 5) => {
+            let pos = body.get("positive").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let neg = body.get("negative").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let ask = body.get("question").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let new_idea = body.get("newIdea").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let improvements = body.get("improvements").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let test_goal = body.get("testGoal").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+
+            if !test_goal.is_empty() {
+                ws["steps"][5]["fields"]["测试目标"] = json!(test_goal);
+            }
+            ws["steps"][5]["feedbackGrid"] = json!({
+                "positive": pos,
+                "negative": neg,
+                "question": ask,
+                "newIdea": new_idea
+            });
+            let mut summary_parts: Vec<String> = Vec::new();
+            if !pos.is_empty() { summary_parts.push(format!("有效亮点：{pos}")); }
+            if !neg.is_empty() { summary_parts.push(format!("痛点卡点：{neg}")); }
+            if !ask.is_empty() { summary_parts.push(format!("用户疑问：{ask}")); }
+            if !new_idea.is_empty() { summary_parts.push(format!("新想法：{new_idea}")); }
+            if !summary_parts.is_empty() {
+                let joined = summary_parts.join("；");
+                ws["steps"][5]["fields"]["现场反馈"] = json!(joined.clone());
+                ws["steps"][5]["fields"]["测试发现"] = json!(joined);
+            }
+            if !improvements.is_empty() {
+                ws["steps"][5]["fields"]["本轮改进"] = json!(improvements.clone());
+                ws["steps"][5]["fields"]["优先改进项"] = json!(improvements);
+            }
+            ws["steps"][5]["ready"] = json!(true);
+            ws["steps"][5]["canConfirm"] = json!(true);
+        }
         ("resynthesize_feedback", 5) => {
             let feedback = body.get("feedback").and_then(|v| v.as_str()).unwrap_or("").trim();
             if !feedback.is_empty() {
