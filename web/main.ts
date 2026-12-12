@@ -4,7 +4,7 @@ import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, Wo
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage, renderAcademyConceptChipsHtml, bindAcademyConceptChips } from './academy';
-import { narratorVoice, narratorSelectHtml, FacilitatorVoiceController, type VoiceStatus } from './voice';
+import { narratorVoice, narratorSelectHtml, narratorSelectLightHtml, isCloudVoiceId, setCloudVoiceReady, isCloudVoiceReady, FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
   compressImageFileToDataUrl,
@@ -1306,8 +1306,13 @@ function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
   const v = narratorVoice();
-  const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
-  void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.${ext}`, facilitatorSpeechSpeed);
+  if (isCloudVoiceId(v)) {
+    const intro = STEP_OPENING_TEXT[stepNum - 1];
+    if (intro) void voiceController.speakText(intro, facilitatorSpeechSpeed);
+  } else {
+    const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
+    void voiceController.playAudioUrl(`/assets/audio/q5-${v}-${stepNum}.${ext}`, facilitatorSpeechSpeed);
+  }
   // Pre-warm the current step's activity start prompt in the background for instant playback
   const spec = STEP_ACTIVITIES[stepTarget];
   if (spec?.startVoicePrompt) {
@@ -1766,6 +1771,35 @@ async function startLocalOllama() {
 }
 
 // --- Navigation ---
+
+const STEP_OPENING_TEXT: string[] = [
+  '大家好，欢迎来到第一步：理解与提出问题。请每人拿起桌上的便利贴，先写下你们想研究的目标用户、具体场景和遇到的问题，贴到大白板上讨论一下。准备好了，就直接告诉我目标用户是谁吧。',
+  '现在进入第二步：共情用户。我们先一起把访谈提纲定下来。请大家在白板上讨论一下，你们打算采访哪位对象，最想了解他哪方面的真实经历，直接说给我听就好。',
+  '欢迎来到第三步：综合与定义。请大家站到白板前，把刚才的访谈便利贴归类一下，看看哪些行为和痛点反复出现。先给这位典型用户起个名字，并告诉我他的核心需求吧。',
+  '现在是最好玩的第四步：创意发散。请每人拿一张纸折成八格，点击开始八分钟倒计时，每分钟画一个点子，先追求数量，不评判好坏。画完后把便利贴贴到白板上，我们逐个分享。',
+  '进入第五步：制作原型。请大家利用桌上的纸笔、便利贴或白板，把刚才投票选出的点子画成别人一眼能看懂的草图。先告诉我，这个原型准备给谁看，希望对方理解什么。',
+  '欢迎来到第六步：测试与迭代。请先在白板上画一个大田字格，作为四格反馈表，并告诉我，你们这一轮最想验证的唯一测试目标是什么。确认后，我们可以先导出测试问题清单。',
+  '现在进入成果汇报。请分享你们的设计过程和收获，我会帮你们把六步成果整理成一份图文报告。',
+];
+
+type CloudVoiceStatus = { configured: boolean; source?: string; masked?: string; model?: string };
+let cloudVoiceStatus: CloudVoiceStatus = { configured: isCloudVoiceReady() };
+let cloudVoiceSaving = false;
+let cloudIntroPrewarmed = false;
+
+async function refreshCloudVoiceStatus() {
+  try {
+    const st = await api<CloudVoiceStatus>('/api/voice/cloud');
+    cloudVoiceStatus = st;
+    setCloudVoiceReady(Boolean(st.configured));
+    if (st.configured && !cloudIntroPrewarmed && isCloudVoiceId(narratorVoice())) {
+      cloudIntroPrewarmed = true;
+      // Warm the on-disk cloud TTS cache for all step intros so they play instantly
+      STEP_OPENING_TEXT.forEach((txt, i) => window.setTimeout(() => prewarmTtsText(txt), 1500 + i * 900));
+    }
+  } catch {}
+}
+
 let lastWorkPage: number | null = null;
 
 async function go(target: number) {
@@ -2057,6 +2091,24 @@ function renderDrawer() {
         <p class="drawer-note">${escapeHtml(voiceStatus.message)}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
+          <span>${t('语音播报 · 阿里云百炼 Qwen3-TTS', 'Narration · Alibaba Bailian Qwen3-TTS')}</span>
+          <small style="color:${cloudVoiceStatus.configured ? 'var(--ok)' : 'var(--muted)'}">${cloudVoiceStatus.configured ? t(`已连接 · ${escapeHtml(cloudVoiceStatus.masked || '')}`, `Connected · ${escapeHtml(cloudVoiceStatus.masked || '')}`) : t('未配置（使用本地语音）', 'Not set (local voice)')}</small>
+        </h3>
+        <div class="form-row">
+          <label>
+            ${t('播报音色', 'Narrator voice')}
+            ${narratorSelectLightHtml('drawer-narrator')}
+          </label>
+          <button id="cloud-voice-preview" class="ghost" type="button">${t('▶ 试听', '▶ Preview')}</button>
+        </div>
+        <div class="form-row" style="margin-top:8px">
+          <input id="cloud-voice-key" type="password" autocomplete="off" placeholder="${cloudVoiceStatus.configured ? t('已保存 API Key（如需更换请粘贴新的）', 'API key saved — paste a new one to replace') : t('粘贴百炼 API Key（sk-…），只保存在本机', 'Paste Bailian API key (sk-…), stored on this device only')}" style="flex:1;min-width:220px" />
+          <button id="cloud-voice-save" class="primary" type="button" ${cloudVoiceSaving ? 'disabled' : ''}>${cloudVoiceSaving ? t('⏳ 校验中…', '⏳ Verifying…') : t('保存并校验', 'Save & verify')}</button>
+          ${cloudVoiceStatus.configured && cloudVoiceStatus.source === 'settings' ? `<button id="cloud-voice-clear" class="ghost" type="button">${t('移除', 'Remove')}</button>` : ''}
+        </div>
+        <p class="drawer-note">${t('配置后引导师播报、计时器提示与学习中心短视频统一使用百炼高品质语音（首次播放后缓存在本机，再次播放无需联网）；网络或额度异常时自动回退本地语音。', 'When set, all narration (facilitator, timers, learning videos) uses Bailian HD voices, cached locally after first play; falls back to local voice when offline.')}</p>
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+        <h3>
           <span>${t('本地图片引擎 · ', 'Local Image Engine · ')}${escapeHtml(activeImageEngineMeta().title)}</span>
           <small style="color:${imageStatus.ok ? 'var(--ok)' : imageStatus.installing ? 'var(--accent)' : 'var(--muted)'}">${imageStatus.ok ? `${t('已连接', 'Connected')}${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : imageStatus.installing ? t('自动配置中…', 'Auto-installing…') : t('未启动', 'Offline')}</small>
         </h3>
@@ -2127,6 +2179,40 @@ function renderDrawer() {
   }
 
   bindSdParamsControls(drawerEl, 'drawer-sd', () => renderDrawer());
+
+  drawerEl.querySelector('#cloud-voice-preview')?.addEventListener('click', () => {
+    voiceController.stopSpeaking();
+    void voiceController.speakText(t('大家好，我是你们的设计思维引导师，我们一起开始今天的工作坊吧。', 'Hi everyone, I am your design thinking facilitator. Let us begin today’s workshop.'), facilitatorSpeechSpeed);
+  });
+  drawerEl.querySelector('#cloud-voice-save')?.addEventListener('click', async () => {
+    const input = drawerEl.querySelector('#cloud-voice-key') as HTMLInputElement | null;
+    const key = input?.value.trim() || '';
+    if (!key) {
+      input?.focus();
+      return;
+    }
+    cloudVoiceSaving = true;
+    renderDrawer();
+    try {
+      cloudVoiceStatus = await api<CloudVoiceStatus>('/api/voice/cloud', { method: 'POST', body: JSON.stringify({ apiKey: key }) });
+      setCloudVoiceReady(Boolean(cloudVoiceStatus.configured));
+      showToast(t('✓ 百炼语音已连接，播报已切换为高品质语音', '✓ Bailian voice connected'), 'ok');
+    } catch (err) {
+      showToast((err as Error).message, 'error', 6000);
+    } finally {
+      cloudVoiceSaving = false;
+      renderDrawer();
+      render();
+    }
+  });
+  drawerEl.querySelector('#cloud-voice-clear')?.addEventListener('click', async () => {
+    try {
+      cloudVoiceStatus = await api<CloudVoiceStatus>('/api/voice/cloud', { method: 'POST', body: JSON.stringify({ apiKey: '' }) });
+      setCloudVoiceReady(Boolean(cloudVoiceStatus.configured));
+    } catch {}
+    renderDrawer();
+    render();
+  });
 
   drawerEl.querySelector('#eng-start')?.addEventListener('click', startLocalOllama);
   drawerEl.querySelector('#voice-start')?.addEventListener('click', async () => {
@@ -10527,6 +10613,7 @@ async function init() {
 
   // Check for newer AIDT release in the background (non-blocking, macOS + Windows)
   void checkForAppUpdate(false);
+  void refreshCloudVoiceStatus();
 
   const hasLocalLlm =
     engineStatus.models.length > 0 ||
@@ -10576,7 +10663,7 @@ init();
 document.addEventListener('change', event => {
   const sel = event.target instanceof HTMLSelectElement ? event.target.closest('select[data-narrator]') as HTMLSelectElement | null : null;
   if (!sel) return;
-  localStorage.setItem('aidt_narrator', sel.value);
+  localStorage.setItem('aidt_narrator_v2', sel.value);
   voiceController.stopSpeaking();
   render();
 });

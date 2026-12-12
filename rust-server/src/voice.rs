@@ -589,7 +589,7 @@ fn is_predominantly_english(text: &str) -> bool {
     ascii_alpha > 12 && ascii_alpha > cjk * 3
 }
 
-pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Result<String, String> {
+pub fn clean_tts_text(text: &str, max_chars: usize) -> String {
     let no_urls: String = text
         .split_whitespace()
         .filter(|tok| !tok.starts_with("http://") && !tok.starts_with("https://"))
@@ -621,9 +621,9 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
         .collect::<Vec<_>>()
         .join(" ");
 
-    // Truncate cleanly at a natural sentence boundary within 280 chars
-    let clean: String = if stripped.chars().count() > 280 {
-        let prefix: String = stripped.chars().take(280).collect();
+    // Truncate cleanly at a natural sentence boundary within max_chars
+    let clean: String = if stripped.chars().count() > max_chars {
+        let prefix: String = stripped.chars().take(max_chars).collect();
         if let Some(pos) = prefix.rfind(|c| matches!(c, '。' | '！' | '？' | '!' | '?' | '.')) {
             prefix[..=pos + prefix[pos..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1) - 1].to_string()
         } else {
@@ -632,6 +632,15 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
     } else {
         stripped
     };
+    clean
+}
+
+pub fn is_english_text(text: &str) -> bool {
+    is_predominantly_english(text)
+}
+
+pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Result<String, String> {
+    let clean: String = clean_tts_text(text, 280);
     if clean.trim().is_empty() {
         return Err("朗读文本为空".to_string());
     }

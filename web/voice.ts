@@ -1,38 +1,95 @@
 import { getSpeechLocale, t } from './i18n';
 
-const speakers = [
-  ['Uncle_Fu', 'Uncle Fu · 成熟醇厚男声（中文）', 'Uncle Fu · Mellow Male (ZH)'],
-  ['Eric', 'Eric · 四川成都话男声', 'Eric · Sichuan Dialect Male'],
-  ['Dylan', 'Dylan · 北京话男声', 'Dylan · Beijing Dialect Male'],
-  ['Vivian', 'Vivian · 明亮年轻女声（中文）', 'Vivian · Bright Female (ZH)'],
-  ['Serena', 'Serena · 温柔女声（中文）', 'Serena · Warm Female (ZH)'],
-  ['Ryan', 'Ryan · 节奏感男声（英语）', 'Ryan · Rhythmic Male (EN)'],
-  ['Aiden', 'Aiden · 美式阳光男声（英语）', 'Aiden · American Male (EN)'],
-  ['Ono_Anna', 'Ono Anna · 俏皮女声（日语）', 'Ono Anna · Playful Female (JA)'],
-  ['Sohee', 'Sohee · 温暖女声（韩语）', 'Sohee · Warm Female (KO)'],
+const localSpeakers: Array<[string, string, string]> = [
+  ['Uncle_Fu', '本地 · Uncle Fu 醇厚男声', 'Local · Uncle Fu (ZH)'],
+  ['Eric', '本地 · Eric 四川话男声', 'Local · Eric Sichuan'],
+  ['Dylan', '本地 · Dylan 北京话男声', 'Local · Dylan Beijing'],
+  ['Vivian', '本地 · Vivian 年轻女声', 'Local · Vivian (ZH)'],
+  ['Serena', '本地 · Serena 温柔女声', 'Local · Serena (ZH)'],
+  ['Ryan', '本地 · Ryan 英语男声', 'Local · Ryan (EN)'],
+  ['Aiden', '本地 · Aiden 美式男声', 'Local · Aiden (EN)'],
+  ['Ono_Anna', '本地 · Ono Anna 日语女声', 'Local · Ono Anna (JA)'],
+  ['Sohee', '本地 · Sohee 韩语女声', 'Local · Sohee (KO)'],
 ];
 
+// Alibaba Cloud Bailian · Qwen3-TTS voices (natural, cloud-quality). Ids are sent as "bl:<id>".
+const cloudSpeakers: Array<[string, string, string]> = [
+  ['bl:cherry', '百炼 · 芊悦 阳光亲切女声', 'Bailian · Cherry (warm female)'],
+  ['bl:ethan', '百炼 · 晨煦 阳光温暖男声', 'Bailian · Ethan (warm male)'],
+  ['bl:elias', '百炼 · 墨讲师 讲解男声', 'Bailian · Elias (lecturer)'],
+  ['bl:serena', '百炼 · 苏瑶 温柔女声', 'Bailian · Serena (gentle female)'],
+  ['bl:neil', '百炼 · 阿闻 新闻主播男声', 'Bailian · Neil (anchor)'],
+  ['bl:maia', '百炼 · 四月 知性女声', 'Bailian · Maia'],
+  ['bl:kai', '百炼 · 凯 磁性男声', 'Bailian · Kai'],
+  ['bl:moon', '百炼 · 月白 率性男声', 'Bailian · Moon'],
+  ['bl:vincent', '百炼 · 田叔 沧桑男声', 'Bailian · Vincent'],
+  ['bl:arthur', '百炼 · 徐大爷 质朴男声', 'Bailian · Arthur'],
+  ['bl:seren', '百炼 · 小婉 温和女声', 'Bailian · Seren'],
+  ['bl:nofish', '百炼 · 不吃鱼 设计师男声', 'Bailian · Nofish'],
+  ['bl:dylan', '百炼 · 晓东 北京话', 'Bailian · Dylan (Beijing)'],
+  ['bl:sunny', '百炼 · 晴儿 四川话', 'Bailian · Sunny (Sichuan)'],
+  ['bl:eric', '百炼 · 程川 四川话', 'Bailian · Eric (Sichuan)'],
+  ['bl:jada', '百炼 · 阿珍 上海话', 'Bailian · Jada (Shanghai)'],
+  ['bl:rocky', '百炼 · 阿强 粤语', 'Bailian · Rocky (Cantonese)'],
+  ['bl:kiki', '百炼 · 阿清 粤语', 'Bailian · Kiki (Cantonese)'],
+  ['bl:jennifer', '百炼 · Jennifer 英语女声', 'Bailian · Jennifer (EN)'],
+];
+
+const DEFAULT_CLOUD_VOICE = 'bl:cherry';
+
+export function isCloudVoiceReady(): boolean {
+  try {
+    return localStorage.getItem('aidt_cloud_tts_ready') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setCloudVoiceReady(ready: boolean) {
+  try {
+    localStorage.setItem('aidt_cloud_tts_ready', ready ? '1' : '0');
+  } catch {}
+}
+
+export function isCloudVoiceId(id: string): boolean {
+  return id.startsWith('bl:');
+}
+
+function availableSpeakers(): Array<[string, string, string]> {
+  return isCloudVoiceReady() ? [...cloudSpeakers, ...localSpeakers] : localSpeakers;
+}
+
 export function narratorVoice() {
-  const saved = localStorage.getItem('aidt_narrator');
-  return saved && speakers.some(([name]) => name.toLowerCase() === saved) ? saved : 'uncle_fu';
+  const saved = (localStorage.getItem('aidt_narrator_v2') || '').toLowerCase();
+  const list = availableSpeakers();
+  if (saved && list.some(([name]) => name.toLowerCase() === saved)) return saved;
+  return isCloudVoiceReady() ? DEFAULT_CLOUD_VOICE : 'uncle_fu';
+}
+
+function speakerOptionsHtml(prefix = ''): string {
+  const selected = narratorVoice();
+  const mk = (arr: Array<[string, string, string]>) =>
+    arr
+      .map(([name, zh, en]) => {
+        const id = name.toLowerCase();
+        return `<option value="${id}" ${id === selected ? 'selected' : ''}>${prefix}${t(zh, en)}</option>`;
+      })
+      .join('');
+  return isCloudVoiceReady()
+    ? `<optgroup label="${t('阿里云百炼 · 高品质', 'Alibaba Bailian · HD')}">${mk(cloudSpeakers)}</optgroup><optgroup label="${t('本地离线', 'Local offline')}">${mk(localSpeakers)}</optgroup>`
+    : mk(localSpeakers);
 }
 
 export function narratorPicker() {
-  const selected = narratorVoice();
-  const options = speakers.map(([name, zh, en]) => {
-    const id = name.toLowerCase();
-    return `<option value="${id}" ${id === selected ? 'selected' : ''}>${t(zh, en)}</option>`;
-  });
-  return `<label>${t('播报音色', 'Narrator')} <select data-narrator>${options.join('')}</select></label>`;
+  return `<label>${t('播报音色', 'Narrator')} <select data-narrator>${speakerOptionsHtml()}</select></label>`;
 }
 
 export function narratorSelectHtml(): string {
-  const selected = narratorVoice();
-  const options = speakers.map(([name, zh, en]) => {
-    const id = name.toLowerCase();
-    return `<option value="${id}" ${id === selected ? 'selected' : ''}>🎙 ${t(zh, en)}</option>`;
-  });
-  return `<select data-narrator title="${t('切换语音播报员（支持普通话/四川话/北京话/英/日/韩）', 'Switch Narrator Voice')}" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;max-width:210px">${options.join('')}</select>`;
+  return `<select data-narrator title="${t('切换语音播报员', 'Switch Narrator Voice')}" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;max-width:210px">${speakerOptionsHtml('🎙 ')}</select>`;
+}
+
+export function narratorSelectLightHtml(id = 'drawer-narrator'): string {
+  return `<select id="${id}" data-narrator style="min-width:240px">${speakerOptionsHtml()}</select>`;
 }
 
 export interface VoiceStatus {

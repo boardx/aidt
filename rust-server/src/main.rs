@@ -2,6 +2,7 @@ mod forma;
 mod image;
 mod models;
 mod ollama;
+mod cloud_tts;
 mod pdf;
 mod store;
 mod voice;
@@ -108,17 +109,55 @@ async fn api_voice_tts(
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let raw_voice = body.get("voice").and_then(|v| v.as_str()).unwrap_or("uncle_fu").trim().to_lowercase();
     let speaker = match raw_voice.as_str() {
-        "uncle_fu" | "eric" | "dylan" | "vivian" | "serena" | "ryan" | "aiden" | "ono_anna" | "sohee" => raw_voice,
+        "uncle_fu" | "eric" | "dylan" | "vivian" | "serena" | "ryan" | "aiden" | "ono_anna" | "sohee" => raw_voice.clone(),
         _ => "uncle_fu".to_string(),
     };
     if text.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少朗读文本");
     }
+    // Alibaba Cloud Bailian (Qwen3-TTS) narrator: "bl:<voice>"
+    if raw_voice.starts_with("bl:") {
+        let clean = voice::clean_tts_text(&text, 560);
+        if !clean.trim().is_empty() {
+            let english = voice::is_english_text(&clean);
+            match cloud_tts::synthesize(&state.store.data_dir, &clean, &raw_voice, english).await {
+                Ok(bytes) => {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    return Json(json!({ "audioBase64": b64, "mimeType": "audio/wav", "engine": "bailian" })).into_response();
+                }
+                Err(e) => eprintln!("[tts] Bailian failed, falling back to local voice: {e}"),
+            }
+        }
+    }
+    let speaker = if raw_voice.starts_with("bl:") { "uncle_fu".to_string() } else { speaker };
     let root = state.store.root_dir.clone();
     match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, &speaker)).await {
         Ok(Ok(b64)) => Json(json!({ "audioBase64": b64, "mimeType": "audio/wav" })).into_response(),
         Ok(Err(e)) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_voice_cloud_status(State(state): State<Arc<AppState>>) -> Response {
+    Json(cloud_tts::status(&state.store.data_dir)).into_response()
+}
+
+async fn api_voice_cloud_save(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
+    let key = body.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if key.is_empty() {
+        let _ = cloud_tts::save_key(&state.store.data_dir, "");
+        return Json(cloud_tts::status(&state.store.data_dir)).into_response();
+    }
+    let prev = cloud_tts::load_key(&state.store.data_dir);
+    if let Err(e) = cloud_tts::save_key(&state.store.data_dir, &key) {
+        return json_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    match cloud_tts::synthesize(&state.store.data_dir, "你好，我是你的设计思维引导师。", "bl:cherry", false).await {
+        Ok(_) => Json(cloud_tts::status(&state.store.data_dir)).into_response(),
+        Err(e) => {
+            let _ = cloud_tts::save_key(&state.store.data_dir, prev.filter(|(_, s)| *s == "settings").map(|(k, _)| k).as_deref().unwrap_or(""));
+            json_err(StatusCode::BAD_REQUEST, format!("API Key 校验失败：{e}"))
+        }
     }
 }
 
@@ -6816,6 +6855,7 @@ async fn main() {
         .route("/api/voice/status", get(api_voice_status))
         .route("/api/voice/start", post(api_voice_start))
         .route("/api/voice/tts", post(api_voice_tts))
+        .route("/api/voice/cloud", get(api_voice_cloud_status).post(api_voice_cloud_save))
         .route("/api/voice/stt", post(api_voice_stt))
         .route("/api/voice/extract-doc", post(api_voice_extract_doc))
         .route("/api/forma/status", get(api_forma_status))
