@@ -241,10 +241,11 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           <h2>${title}</h2>
           <p class="activity-guide-tip">📌 ${guideTip}</p>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <div class="activity-head-actions">
           <button type="button" class="ghost" id="act-btn-mic-diag" style="font-size:12px;padding:4px 9px" title="${t('测试麦克风与离线语音识别引擎', 'Test Microphone & Offline STT')}">🩺 ${t('测麦克风', 'Mic Test')}</button>
           <button type="button" class="ghost" id="act-btn-stop-voice" style="font-size:12px;padding:4px 9px" title="${t('立即取消当前引导语音播报', 'Cancel current voice guidance')}">🔇 ${t('停止语音', 'Stop Voice')}</button>
           ${opts.startVoicePrompt ? `<button type="button" class="ghost" id="act-btn-replay-guide" style="font-size:12px;padding:4px 9px" title="${t('重播本轮语音指导', 'Replay Voice Guide')}">🔊 ${t('重播指引', 'Replay')}</button>` : ''}
+          <button type="button" class="ghost activity-fs-btn" id="act-btn-fullscreen" aria-pressed="false" title="${t('放大为全屏计时视图（按 Esc 缩回）', 'Expand to Fullscreen Timer (Esc to restore)')}"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg><span>${t('全屏', 'Fullscreen')}</span></button>
           <button type="button" class="ghost" id="act-btn-close" title="${t('关闭窗口', 'Close')}">✕</button>
         </div>
       </div>
@@ -386,7 +387,32 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   const finishBtn = overlay.querySelector('#act-btn-finish') as HTMLButtonElement;
   const doneBtn = overlay.querySelector('#act-btn-done') as HTMLButtonElement;
   const closeBtn = overlay.querySelector('#act-btn-close') as HTMLButtonElement;
+  const fullscreenBtn = overlay.querySelector('#act-btn-fullscreen') as HTMLButtonElement | null;
   const footHintEl = overlay.querySelector('#act-foot-hint') as HTMLElement;
+
+  let isFullscreen = false;
+  const setFullscreen = (next: boolean) => {
+    isFullscreen = next;
+    overlay.classList.toggle('is-fullscreen', isFullscreen);
+    if (fullscreenBtn) {
+      fullscreenBtn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+      fullscreenBtn.title = isFullscreen
+        ? t('缩回默认窗口尺寸（Esc）', 'Restore normal size (Esc)')
+        : t('放大为全屏计时视图（按 Esc 缩回）', 'Expand to Fullscreen Timer (Esc to restore)');
+      fullscreenBtn.innerHTML = isFullscreen
+        ? `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4"/></svg><span>${t('缩回', 'Restore')}</span>`
+        : `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg><span>${t('全屏', 'Fullscreen')}</span>`;
+    }
+  };
+  fullscreenBtn?.addEventListener('click', () => setFullscreen(!isFullscreen));
+  const onOverlayKeydown = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' && isFullscreen) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setFullscreen(false);
+    }
+  };
+  window.addEventListener('keydown', onOverlayKeydown, true);
 
   const setPhotoStatus = (msg: string, kind: 'info' | 'ok' | 'error' = 'info') => {
     if (!msg) {
@@ -1094,6 +1120,7 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
     } else {
       void persistTranscriptNow(false);
     }
+    window.removeEventListener('keydown', onOverlayKeydown, true);
     stopRecording();
     overlay.remove();
     opts.onClose?.();

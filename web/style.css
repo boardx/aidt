@@ -2487,6 +2487,273 @@ select[data-narrator] {
   color: #3f3f46;
 }
 
+.activity-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.activity-fs-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid #d4d4d8;
+  background: #f4f4f5;
+  color: #18181b;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.activity-fs-btn:hover {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
+/* --- Activity Modal Fullscreen Mode (Half-Screen Giant Timer + Comfortable Content Split) --- */
+.activity-overlay.is-fullscreen {
+  padding: 0;
+  background: #0b0c0f;
+}
+
+.activity-overlay.is-fullscreen .activity-modal {
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: 0;
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: 50vw 50vw;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "timer head"
+    "timer body"
+    "timer foot";
+}
+
+.activity-overlay.is-fullscreen .activity-timer-banner {
+  grid-area: timer;
+  height: 100%;
+  padding: clamp(24px, 4vh, 48px) clamp(24px, 3vw, 48px);
+  justify-content: center;
+  align-items: center;
+  gap: clamp(22px, 3.2vh, 36px);
+  border-top: 0;
+  border-bottom: 0;
+  border-right: 2px solid rgba(220, 38, 38, 0.55);
+  background: radial-gradient(circle at 50% 38%, #161822 0%, #090a0f 78%);
+}
+
+.activity-overlay.is-fullscreen .activity-timer-banner.is-warn {
+  background: radial-gradient(circle at 50% 38%, #1e1216 0%, #0c090b 78%);
+  border-right-color: #ef4444;
+}
+
+.activity-overlay.is-fullscreen .activity-timer-banner.is-urgent {
+  background: radial-gradient(circle at 50% 38%, #280d14 0%, #10070a 78%);
+  border-right-color: #ff2e4c;
+}
+
+.activity-overlay.is-fullscreen .activity-timer-top-row {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(20px, 3.2vh, 36px);
+  width: 100%;
+}
+
+.activity-overlay.is-fullscreen .activity-sector-dial,
+.activity-overlay.is-fullscreen .activity-sector-svg {
+  width: clamp(240px, min(36vw, 44vh), 420px);
+  height: clamp(240px, min(36vw, 44vh), 420px);
+}
+
+.activity-overlay.is-fullscreen .activity-clock-meta {
+  align-items: center;
+  text-align: center;
+  gap: clamp(14px, 2vh, 22px);
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.activity-overlay.is-fullscreen .activity-clock-row {
+  justify-content: center;
+  gap: 16px;
+}
+
+.activity-overlay.is-fullscreen .activity-clock {
+  font-size: clamp(72px, min(8.8vw, 13vh), 132px);
+  letter-spacing: 0.04em;
+}
+
+.activity-overlay.is-fullscreen .activity-hud-badge {
+  font-size: 14.5px;
+  padding: 6px 16px;
+}
+
+.activity-overlay.is-fullscreen .activity-rec-status {
+  justify-content: center;
+  font-size: 15.5px;
+  gap: 10px;
+}
+
+.activity-overlay.is-fullscreen .activity-vu-wrap {
+  width: 112px;
+  height: 8px;
+}
+
+.activity-overlay.is-fullscreen .activity-timer-actions {
+  justify-content: center;
+  gap: 14px;
+}
+
+.activity-overlay.is-fullscreen .activity-timer-actions button {
+  padding: 12px 22px;
+  font-size: 15.5px;
+  border-radius: 11px;
+}
+
+.activity-overlay.is-fullscreen .activity-progress-track {
+  width: min(520px, 86%);
+  height: 8px;
+}
+
+.activity-overlay.is-fullscreen .activity-modal-head {
+  grid-area: head;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 24px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity-overlay.is-fullscreen .activity-head-actions {
+  width: 100%;
+  justify-content: flex-end;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f1f0ec;
+}
+
+.activity-overlay.is-fullscreen .activity-modal-head h2 {
+  font-size: 19px;
+}
+
+.activity-overlay.is-fullscreen .activity-guide-tip {
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.activity-overlay.is-fullscreen .activity-fs-btn {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
+.activity-overlay.is-fullscreen .activity-fs-btn:hover {
+  background: #27272a;
+}
+
+.activity-overlay.is-fullscreen .activity-body-grid {
+  grid-area: body;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(200px, 1.35fr) minmax(175px, 1fr);
+  gap: 16px;
+  padding: 18px 24px;
+  background: #f8f7f4;
+  overflow-y: auto;
+}
+
+.activity-overlay.is-fullscreen .activity-card {
+  background: #ffffff;
+  padding: 16px 18px;
+  border-radius: 14px;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.activity-overlay.is-fullscreen .activity-transcript {
+  font-size: 15.5px;
+  line-height: 1.75;
+  padding: 14px 16px;
+  min-height: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  resize: none;
+  background: #fcfcfb;
+}
+
+.activity-overlay.is-fullscreen .activity-photo-card {
+  overflow-y: auto;
+}
+
+.activity-overlay.is-fullscreen .activity-upload-dropzone {
+  padding: 14px 16px;
+}
+
+.activity-overlay.is-fullscreen .activity-modal-foot {
+  grid-area: foot;
+  padding: 14px 26px;
+  background: #ffffff;
+}
+
+@media (max-width: 960px) {
+  .activity-overlay.is-fullscreen .activity-modal {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 48vh minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head"
+      "timer"
+      "body"
+      "foot";
+  }
+
+  .activity-overlay.is-fullscreen .activity-timer-banner {
+    border-right: 0;
+    border-bottom: 2px solid #dc2626;
+    padding: 16px 20px;
+    gap: 12px;
+  }
+
+  .activity-overlay.is-fullscreen .activity-timer-top-row {
+    flex-direction: row;
+    gap: 20px;
+  }
+
+  .activity-overlay.is-fullscreen .activity-sector-dial,
+  .activity-overlay.is-fullscreen .activity-sector-svg {
+    width: clamp(140px, 28vh, 210px);
+    height: clamp(140px, 28vh, 210px);
+  }
+
+  .activity-overlay.is-fullscreen .activity-clock-meta {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .activity-overlay.is-fullscreen .activity-clock-row,
+  .activity-overlay.is-fullscreen .activity-rec-status,
+  .activity-overlay.is-fullscreen .activity-timer-actions {
+    justify-content: flex-start;
+  }
+
+  .activity-overlay.is-fullscreen .activity-clock {
+    font-size: clamp(44px, 8vw, 72px);
+  }
+
+  .activity-overlay.is-fullscreen .activity-body-grid {
+    grid-template-rows: auto auto;
+    padding: 14px 16px;
+  }
+}
+
 /* --- Step 02 3-Stage Stepper --- */
 .step2-stepper {
   display: flex;
