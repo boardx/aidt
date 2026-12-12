@@ -9528,6 +9528,21 @@ function renderReportPage() {
     iframe.className = 'report-pdf-preview-frame';
     iframe.title = t('图文项目总结报告 PDF 预览', 'Illustrated Project Report PDF Preview');
     iframe.srcdoc = buildIllustratedReportPdfHtml(workshop);
+    // Fit the A4 report to the (1/3-width) output panel by zooming its document
+    const fitReport = () => {
+      const doc = iframe.contentDocument;
+      if (!doc?.documentElement) return;
+      const z = Math.min(1, Math.max(0.35, (iframe.clientWidth - 18) / 820));
+      (doc.documentElement.style as CSSStyleDeclaration & { zoom: string }).zoom = String(z);
+    };
+    iframe.addEventListener('load', fitReport);
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => {
+        if (!iframe.isConnected) { ro.disconnect(); return; }
+        fitReport();
+      });
+      ro.observe(iframe);
+    }
     body.append(iframe);
   }
 
