@@ -831,6 +831,15 @@ interface ModelCatalogItem {
   message?: string;
 }
 
+interface HardwareRecommendedEntry {
+  role: 'llm' | 'voice' | 'image';
+  roleLabel: string;
+  id: string;
+  name: string;
+  sizeLabel: string;
+  reason: string;
+}
+
 interface HardwareRecommendation {
   os: string;
   arch: string;
@@ -844,6 +853,9 @@ interface HardwareRecommendation {
   recommendedModelId: string;
   recommendedModelName: string;
   recommendedModelSize: string;
+  recommendedVoiceModelId?: string;
+  recommendedImageModelId?: string;
+  recommendedModels?: HardwareRecommendedEntry[];
   secondaryModelId?: string;
   reason: string;
 }
@@ -9815,40 +9827,167 @@ function renderModelsCatalogBody(container: HTMLElement) {
     if (target) target.items.push(m);
   }
 
+  const isCatalogModelInstalled = (m?: ModelCatalogItem | null) =>
+    Boolean(m && (m.installed || m.status === 'completed' || m.status === 'installed'));
+
+  const hasCategoryInstalled = (role: 'llm' | 'voice' | 'image'): boolean => {
+    if (role === 'llm') {
+      return (
+        engineStatus.models.length > 0 ||
+        modelCatalog.some((m) => classifyModelGroup(m) === 'llm' && isCatalogModelInstalled(m))
+      );
+    }
+    if (role === 'voice') {
+      return modelCatalog.some((m) => m.id === 'sensevoice-small-int8' && isCatalogModelInstalled(m));
+    }
+    return modelCatalog.some(
+      (m) => classifyModelGroup(m) === 'image' && m.id !== 'forma-3d-engine' && isCatalogModelInstalled(m)
+    );
+  };
+
+  const hwRecEntries: HardwareRecommendedEntry[] = (() => {
+    if (!hardwareInfo) return [];
+    if (hardwareInfo.recommendedModels && hardwareInfo.recommendedModels.length > 0) {
+      return hardwareInfo.recommendedModels;
+    }
+    return [
+      {
+        role: 'llm',
+        roleLabel: t('文本大模型', 'Text LLM'),
+        id: hardwareInfo.recommendedModelId,
+        name: hardwareInfo.recommendedModelName,
+        sizeLabel: hardwareInfo.recommendedModelSize,
+        reason: hardwareInfo.reason,
+      },
+      {
+        role: 'voice',
+        roleLabel: t('语音模型', 'Voice Engine'),
+        id: hardwareInfo.recommendedVoiceModelId || 'sensevoice-small-int8',
+        name: 'SenseVoice-Small INT8',
+        sizeLabel: t('约 165 MB', '~165 MB'),
+        reason: t('离线中英双语实时语音识别与讨论转录', 'Offline bilingual real-time ASR'),
+      },
+      {
+        role: 'image',
+        roleLabel: t('图片模型', 'Image Engine'),
+        id: hardwareInfo.recommendedImageModelId || 'flux2-klein-4b',
+        name: 'FLUX.2 Klein 4B Q4',
+        sizeLabel: t('约 5.06 GB', '~5.06 GB'),
+        reason: t('本地极速生成手绘铅笔原型与故事板', 'Fast local pencil sketch & storyboard generation'),
+      },
+    ];
+  })();
+
+  const pendingInstallIds: string[] = [];
+  let readyRoleCount = 0;
+  const missingRoleLabels: string[] = [];
+
   const hwCardHtml = (() => {
     if (!hardwareInfo) return '';
-    const recModel = modelCatalog.find((m) => m.id === hardwareInfo!.recommendedModelId);
-    const recInstalled = Boolean(
-      recModel && (recModel.installed || recModel.status === 'completed' || recModel.status === 'installed')
-    );
-    const recDownloading = Boolean(recModel && recModel.status === 'downloading');
-    const recPaused = Boolean(recModel && !recInstalled && !recDownloading && (recModel.status === 'paused' || recModel.resumable));
-    const recBusy = Boolean(recModel && modelActionBusy[recModel.id]);
-    const recMetrics = recModel ? computeModelMetrics(recModel) : null;
 
-    let ctaHtml = '';
-    if (recModel) {
-      if (recDownloading) {
-        ctaHtml = `<button type="button" class="accent" data-model-action="pause" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>${t(`⏸ 正在下载推荐模型 (${recMetrics?.pct ?? 0}%)`, `⏸ Downloading Recommended (${recMetrics?.pct ?? 0}%)`)}</button>`;
-      } else if (recPaused) {
-        ctaHtml = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>${t(`▶ 继续下载推荐模型（${escapeHtml(hardwareInfo.recommendedModelName)}）`, `▶ Resume Recommended (${escapeHtml(hardwareInfo.recommendedModelName)})`)}</button>`;
-      } else if (recInstalled) {
-        ctaHtml = `<button type="button" class="primary" id="btn-hw-enter-workshop">${t('✓ 推荐模型已就绪 · 进入工作坊 →', '✓ Recommended Model Ready · Enter Workshop →')}</button>`;
-      } else {
-        ctaHtml = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(recModel.id)}" ${recBusy ? 'disabled' : ''}>${t(`⬇ 一键下载推荐模型（${escapeHtml(hardwareInfo.recommendedModelName)} · ${escapeHtml(hardwareInfo.recommendedModelSize)}）`, `⬇ Download Recommended (${escapeHtml(hardwareInfo.recommendedModelName)} · ${escapeHtml(hardwareInfo.recommendedModelSize)})`)}</button>`;
-      }
+    const roleIcons: Record<'llm' | 'voice' | 'image', string> = {
+      llm: '💬',
+      voice: '🎙',
+      image: '🎨',
+    };
+
+    const itemsHtml = hwRecEntries
+      .map((entry) => {
+        const catalogItem = modelCatalog.find((m) => m.id === entry.id);
+        const exactInstalled = isCatalogModelInstalled(catalogItem);
+        const categoryReady = exactInstalled || hasCategoryInstalled(entry.role);
+        const isDownloading = Boolean(catalogItem && catalogItem.status === 'downloading');
+        const isPaused = Boolean(
+          catalogItem && !exactInstalled && !isDownloading && (catalogItem.status === 'paused' || catalogItem.resumable)
+        );
+        const isBusy = Boolean(catalogItem && modelActionBusy[catalogItem.id]);
+        const metrics = catalogItem ? computeModelMetrics(catalogItem) : null;
+
+        if (categoryReady) {
+          readyRoleCount += 1;
+        } else {
+          missingRoleLabels.push(entry.roleLabel);
+          if (catalogItem && !isDownloading) {
+            pendingInstallIds.push(catalogItem.id);
+          }
+        }
+
+        const stateClass = categoryReady ? 'is-ready' : isDownloading ? 'is-downloading' : 'is-pending';
+        const statusBadge = categoryReady
+          ? `<span class="hw-rec-status is-ready">${exactInstalled ? t('✓ 已安装就绪', '✓ Ready') : t('✓ 同类已就绪', '✓ Category Ready')}</span>`
+          : isDownloading
+            ? `<span class="hw-rec-status is-downloading">⏳ ${metrics?.pct ?? 0}%${metrics && metrics.speedMBps > 0 ? ` · ${metrics.speedMBps.toFixed(1)} MB/s` : ''}</span>`
+            : isPaused
+              ? `<span class="hw-rec-status is-pending">${t(`⏸ 已暂停 (${metrics?.pct ?? 0}%)`, `⏸ Paused (${metrics?.pct ?? 0}%)`)}</span>`
+              : `<span class="hw-rec-status is-pending">${t('○ 待安装', '○ Required')}</span>`;
+
+        const progressBar =
+          !categoryReady && (isDownloading || isPaused)
+            ? `<div class="hw-rec-progress"><span style="width:${Math.max(4, Math.min(100, metrics?.pct ?? 0))}%"></span></div>`
+            : '';
+
+        let itemBtn = '';
+        if (catalogItem) {
+          if (isDownloading) {
+            itemBtn = `<button type="button" class="accent" data-model-action="pause" data-model-id="${escapeHtml(catalogItem.id)}" ${isBusy ? 'disabled' : ''}>${t('⏸ 暂停下载', '⏸ Pause')}</button>`;
+          } else if (isPaused) {
+            itemBtn = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(catalogItem.id)}" ${isBusy ? 'disabled' : ''}>${t('▶ 继续安装', '▶ Resume')}</button>`;
+          } else if (categoryReady) {
+            itemBtn = `<span class="hw-rec-done-text">${t('✓ 已满足本类要求', '✓ Satisfied')}</span>`;
+          } else {
+            itemBtn = `<button type="button" class="primary" data-model-action="download" data-model-id="${escapeHtml(catalogItem.id)}" ${isBusy ? 'disabled' : ''}>${t('⬇ 立即安装', '⬇ Install')}</button>`;
+          }
+        }
+
+        return `
+          <div class="hw-rec-item ${stateClass}" data-hw-role="${entry.role}">
+            <div class="hw-rec-item-head">
+              <span class="hw-rec-role">${roleIcons[entry.role]} ${escapeHtml(entry.roleLabel)} <em class="hw-rec-req-tag">${t('必装', 'Required')}</em></span>
+              ${statusBadge}
+            </div>
+            <div class="hw-rec-model-name">${escapeHtml(entry.name)}</div>
+            <div class="hw-rec-model-size">${escapeHtml(entry.sizeLabel)}</div>
+            <p class="hw-rec-item-reason">${escapeHtml(entry.reason)}</p>
+            ${progressBar}
+            <div class="hw-rec-item-foot">${itemBtn}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const allThreeReady = readyRoleCount >= 3;
+    const anyDownloading = hwRecEntries.some((e) => {
+      const m = modelCatalog.find((x) => x.id === e.id);
+      return m?.status === 'downloading';
+    });
+
+    let primaryCtaHtml = '';
+    if (allThreeReady) {
+      primaryCtaHtml = `<button type="button" class="primary" id="btn-hw-enter-workshop">${t('✓ 文本 · 语音 · 图片模型已全部就绪 · 进入工作坊 →', '✓ Text, Voice & Image Models Ready · Enter Workshop →')}</button>`;
+    } else {
+      const installAllBtn =
+        pendingInstallIds.length > 0
+          ? `<button type="button" class="primary" id="btn-hw-install-all">${t(`⬇ 一键安装全部待装推荐模型（共 ${pendingInstallIds.length} 项）`, `⬇ Install All Recommended (${pendingInstallIds.length})`)}</button>`
+          : `<button type="button" class="accent" disabled>${t('⏳ 正在后台下载必装模型，请稍候…', '⏳ Downloading required models…')}</button>`;
+      const gateBtn = onboardingFirstLaunch
+        ? `<button type="button" class="ghost hw-gate-btn" disabled title="${t('首次使用请先安装文本、语音与图片三类模型', 'Install Text, Voice & Image models first')}">${t(`请先完成 3 类模型安装后进入工作坊（${readyRoleCount}/3）`, `Install all 3 model types to continue (${readyRoleCount}/3)`)}</button>`
+        : '';
+      primaryCtaHtml = `${installAllBtn}${gateBtn}`;
     }
 
-    const skipBtnHtml = onboardingFirstLaunch
-      ? `<button type="button" class="ghost" id="btn-hw-skip-onboarding">${t('稍后配置，先进入工作坊 →', 'Skip for Now → Enter Workshop')}</button>`
-      : '';
+    const summaryNote = allThreeReady
+      ? t('🎉 文本、语音、图片三类核心本地模型已全部就绪，可随时离线开启完整设计思维工作坊！', '🎉 All 3 core local model categories (Text, Voice, Image) are ready!')
+      : anyDownloading
+        ? t(`正在下载必装模型（已完成 ${readyRoleCount}/3，待完成：${missingRoleLabels.join('、')}）…`, `Downloading required models (${readyRoleCount}/3 ready, remaining: ${missingRoleLabels.join(', ')})…`)
+        : t(`首次使用需安装文本、语音、图片三类本地模型（当前 ${readyRoleCount}/3 已就绪，还需安装：${missingRoleLabels.join('、')}）。也可在下方列表中替换为同类别其他模型。`, `First-time setup requires Text, Voice & Image models (${readyRoleCount}/3 ready; missing: ${missingRoleLabels.join(', ')}).`);
 
     return `
       <section class="hw-recommend-card">
         <div class="hw-recommend-top">
           <div class="hw-recommend-title">
-            <h2>${onboardingFirstLaunch ? t('欢迎使用 AIDT · 初次启动硬件检测与模型推荐', 'Welcome to AIDT · Hardware Check & Model Recommendation') : t('本机硬件配置检测与模型推荐', 'Local Hardware Detection & Model Recommendation')}</h2>
+            <h2>${onboardingFirstLaunch ? t('欢迎使用 AIDT · 首次启动硬件检测与三类必装模型推荐', 'Welcome to AIDT · Hardware Check & Required Models') : t('本机硬件配置检测与三类模型推荐', 'Local Hardware Detection & Model Recommendations')}</h2>
             <span class="hw-tier-badge">${escapeHtml(hardwareInfo.tierLabel)}</span>
+            <span class="hw-progress-pill ${allThreeReady ? 'is-ready' : ''}">${t(`必装进度 ${readyRoleCount} / 3`, `${readyRoleCount} / 3 Ready`)}</span>
           </div>
         </div>
         <div class="hw-spec-pills">
@@ -9856,10 +9995,10 @@ function renderModelsCatalogBody(container: HTMLElement) {
           <span class="hw-spec-pill">🧠 ${hardwareInfo.memoryGb} GB ${t('内存', 'RAM')} · ${hardwareInfo.cpuCores} ${t('核', 'Cores')}</span>
           <span class="hw-spec-pill">⚡ ${escapeHtml(hardwareInfo.gpuSummary)}</span>
         </div>
-        <p class="hw-recommend-reason">${escapeHtml(hardwareInfo.reason)}</p>
-        <div class="actions">
-          ${ctaHtml}
-          ${skipBtnHtml}
+        <p class="hw-recommend-reason">${escapeHtml(summaryNote)}</p>
+        <div class="hw-rec-grid">${itemsHtml}</div>
+        <div class="actions hw-rec-actions">
+          ${primaryCtaHtml}
         </div>
       </section>
     `;
@@ -9938,17 +10077,35 @@ function renderModelsCatalogBody(container: HTMLElement) {
     });
   });
 
+  container.querySelector('#btn-hw-install-all')?.addEventListener('click', async () => {
+    const ids = [...pendingInstallIds];
+    if (!ids.length) return;
+    const btn = container.querySelector('#btn-hw-install-all') as HTMLButtonElement | null;
+    if (btn) btn.disabled = true;
+    // If an LLM is in the batch and Ollama isn't running yet, auto-start Ollama first
+    const needsOllama = ids.some((id) => id.startsWith('ollama:'));
+    if (needsOllama && !engineStatus.ok) {
+      await startLocalOllama();
+    }
+    for (const id of ids) {
+      const m = modelCatalog.find((item) => item.id === id);
+      if (m && !isCatalogModelInstalled(m) && m.status !== 'downloading') {
+        void runModelAction('/api/models/download', m);
+      }
+    }
+    // Pre-select the hardware-recommended image backend as default
+    const recImg = hardwareInfo?.recommendedImageModelId;
+    if (recImg === 'z-image-turbo' || recImg === 'flux2-klein-4b' || recImg === 'sd15-lcm') {
+      saveImageBackend(recImg);
+    }
+    showToast(t(`已开始一键安装 ${ids.length} 项推荐模型，可实时查看各模型进度`, `Started installing ${ids.length} recommended models`), 'ok');
+  });
+
   container.querySelector('#btn-hw-enter-workshop')?.addEventListener('click', () => {
     onboardingFirstLaunch = false;
     try {
       localStorage.setItem('aidt_onboarding_dismissed_v1', '1');
-    } catch {}
-    void go(-2);
-  });
-  container.querySelector('#btn-hw-skip-onboarding')?.addEventListener('click', () => {
-    onboardingFirstLaunch = false;
-    try {
-      localStorage.setItem('aidt_onboarding_dismissed_v1', '1');
+      localStorage.setItem('aidt_onboarding_completed_v2', '1');
     } catch {}
     void go(-2);
   });
@@ -10221,10 +10378,23 @@ async function init() {
   const hasLocalLlm =
     engineStatus.models.length > 0 ||
     modelCatalog.some((m) => classifyModelGroup(m) === 'llm' && (m.installed || m.status === 'completed'));
-  let onboardingDismissed = false;
+  const hasLocalVoice = modelCatalog.some(
+    (m) => m.id === 'sensevoice-small-int8' && (m.installed || m.status === 'completed')
+  );
+  const hasLocalImage = modelCatalog.some(
+    (m) => classifyModelGroup(m) === 'image' && m.id !== 'forma-3d-engine' && (m.installed || m.status === 'completed')
+  );
+  const allCoreModelsReady = hasLocalLlm && hasLocalVoice && hasLocalImage;
+  let onboardingCompleted = false;
   try {
-    onboardingDismissed = localStorage.getItem('aidt_onboarding_dismissed_v1') === '1';
+    onboardingCompleted = localStorage.getItem('aidt_onboarding_completed_v2') === '1';
   } catch {}
+  if (allCoreModelsReady && !onboardingCompleted) {
+    try {
+      localStorage.setItem('aidt_onboarding_completed_v2', '1');
+      onboardingCompleted = true;
+    } catch {}
+  }
 
   const hash = location.hash;
   const stepMatch = hash.match(/^#step-([1-7])$/);
@@ -10239,7 +10409,7 @@ async function init() {
     await go(-1);
   } else if (hash === '#lobby') {
     await go(-2);
-  } else if (!hasLocalLlm && !onboardingDismissed) {
+  } else if (!allCoreModelsReady && !onboardingCompleted) {
     onboardingFirstLaunch = true;
     await go(8);
   } else {

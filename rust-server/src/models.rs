@@ -317,14 +317,17 @@ fn detect_hardware_recommendation_uncached() -> Value {
         cpu_brand = format!("{os_name} {arch} ({cpu_cores} 核)");
     }
 
-    let (tier, tier_label, rec_id, secondary_id, reason) = if memory_gb >= 24 {
+    let (tier, tier_label, rec_id, secondary_id, rec_img_id, rec_llm_reason, rec_img_reason, reason) = if memory_gb >= 24 {
         (
             "high",
             "高配工作站",
             "ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
             if is_apple_silicon { "ollama:qwen3.5:4b-mlx" } else { "ollama:qwen3.5:4b" },
+            "z-image-turbo",
+            "大内存工作站首选 9B 旗舰模型，中文引导与六章报告撰写质量最佳。",
+            "内存充裕，推荐原生中英文旗舰 Z-Image-Turbo Q4（8 步高清故事板与人物肖像）。",
             format!(
-                "检测到本机为 {} · {} GB 内存，算力充裕。推荐下载 Qwen3.5 9B · Q4_K_M（约 6.6 GB），可获得最佳中文设计思维引导与六章报告撰写质量。",
+                "检测到本机为 {} · {} GB 内存，算力充裕。推荐安装 Qwen3.5 9B（文本）+ SenseVoice（语音）+ Z-Image-Turbo Q4（图片）全套旗舰本地模型。",
                 cpu_brand, memory_gb
             ),
         )
@@ -344,8 +347,15 @@ fn detect_hardware_recommendation_uncached() -> Value {
             "均衡主流配置",
             primary,
             "ollama:qwen3.5:2b",
+            "flux2-klein-4b",
+            if is_apple_silicon {
+                "Apple Silicon 统一内存 MLX 加速版，兼顾流畅响应与高质量中文对话。"
+            } else {
+                "主流内存黄金档位，流畅响应且保证高质量中文工作坊引导。"
+            },
+            "16GB 内存黄金搭配，4 步极速生成手绘铅笔原型草图，速度快、占用低。",
             format!(
-                "检测到本机为 {} · {} GB 内存，推荐下载 {}，兼顾流畅响应速度与高质量中文对话生成。",
+                "检测到本机为 {} · {} GB 内存，推荐安装 {}（文本）+ SenseVoice（语音）+ FLUX.2 Klein 4B Q4（图片）均衡组合。",
                 cpu_brand, memory_gb, primary_label
             ),
         )
@@ -355,16 +365,30 @@ fn detect_hardware_recommendation_uncached() -> Value {
             "轻量节能配置",
             "ollama:qwen2.5:1.5b",
             "ollama:qwen3.5:2b",
+            "sd15-lcm",
+            "轻量内存设备首选极速 1.5B 模型（< 1 秒响应），确保多任务流畅不卡顿。",
+            "轻量设备推荐 SD 1.5 + LCM 加速引擎，低内存稳定完成故事板与原型出图。",
             format!(
-                "检测到本机为 {} · {} GB 内存，为保证系统流畅极速响应，推荐优先下载最小默认模型 Qwen2.5 1.5B（约 986 MB）。",
+                "检测到本机为 {} · {} GB 内存，推荐安装 Qwen2.5 1.5B（文本）+ SenseVoice（语音）+ SD 1.5 + LCM（图片）轻量组合。",
                 cpu_brand, memory_gb
             ),
         )
     };
 
+    let rec_voice_id = "sensevoice-small-int8";
+    let rec_voice_reason = "100% 离线中英双语实时语音识别与讨论转录，纯 CPU 毫秒级响应。";
+
     let rec_item = CATALOG.iter().find(|c| c.id == rec_id);
     let rec_name = rec_item.map(|c| c.name).unwrap_or("Qwen3.5 4B");
     let rec_size = rec_item.map(|c| c.size_label).unwrap_or("约 3.4 GB");
+
+    let rec_voice_item = CATALOG.iter().find(|c| c.id == rec_voice_id);
+    let rec_voice_name = rec_voice_item.map(|c| c.name).unwrap_or("SenseVoice-Small INT8");
+    let rec_voice_size = rec_voice_item.map(|c| c.size_label).unwrap_or("约 165 MB");
+
+    let rec_img_item = CATALOG.iter().find(|c| c.id == rec_img_id);
+    let rec_img_name = rec_img_item.map(|c| c.name).unwrap_or("FLUX.2 Klein 4B Q4");
+    let rec_img_size = rec_img_item.map(|c| c.size_label).unwrap_or("约 5.06 GB");
 
     json!({
         "os": os_name,
@@ -379,6 +403,34 @@ fn detect_hardware_recommendation_uncached() -> Value {
         "recommendedModelId": rec_id,
         "recommendedModelName": rec_name,
         "recommendedModelSize": rec_size,
+        "recommendedVoiceModelId": rec_voice_id,
+        "recommendedImageModelId": rec_img_id,
+        "recommendedModels": [
+            {
+                "role": "llm",
+                "roleLabel": "文本大模型",
+                "id": rec_id,
+                "name": rec_name,
+                "sizeLabel": rec_size,
+                "reason": rec_llm_reason
+            },
+            {
+                "role": "voice",
+                "roleLabel": "语音模型",
+                "id": rec_voice_id,
+                "name": rec_voice_name,
+                "sizeLabel": rec_voice_size,
+                "reason": rec_voice_reason
+            },
+            {
+                "role": "image",
+                "roleLabel": "图片模型",
+                "id": rec_img_id,
+                "name": rec_img_name,
+                "sizeLabel": rec_img_size,
+                "reason": rec_img_reason
+            }
+        ],
         "secondaryModelId": secondary_id,
         "reason": reason
     })
@@ -449,6 +501,16 @@ impl ModelManager {
         let hw = detect_hardware_recommendation();
         let hw_rec_id = hw
             .get("recommendedModelId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let hw_rec_voice_id = hw
+            .get("recommendedVoiceModelId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let hw_rec_img_id = hw
+            .get("recommendedImageModelId")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
@@ -549,7 +611,7 @@ impl ModelManager {
                     "description": display_desc,
                     "sizeLabel": display_size,
                     "recommended": item.recommended,
-                    "hardwareRecommended": item.id == hw_rec_id,
+                    "hardwareRecommended": item.id == hw_rec_id || item.id == hw_rec_voice_id || item.id == hw_rec_img_id,
                     "installed": installed,
                     "status": status,
                     "downloadedBytes": downloaded,
