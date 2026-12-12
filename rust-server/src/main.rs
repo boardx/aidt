@@ -4689,6 +4689,153 @@ async fn api_step_action(
             ws["steps"][4]["canConfirm"] = json!(true);
             upsert_ppt_gallery_entry(&mut ws, true);
         }
+        ("infer_storyboard_frame", 4) => {
+            let frame_index = body.get("frameIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let live_frames = body.get("frames").and_then(|v| v.as_array()).cloned();
+            let async_job = body.get("asyncJob").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let run_infer = move |mut target_ws: Value, bg_model: String, bg_port: u16, live_opt: Option<Vec<Value>>| async move {
+                if let Some(arr) = live_opt {
+                    if !arr.is_empty() {
+                        target_ws["steps"][4]["storyboardFrames"] = json!(arr);
+                    }
+                }
+                let frames_snapshot = target_ws
+                    .pointer("/steps/4/storyboardFrames")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let total = frames_snapshot.len().max(1);
+                let idx_clamped = frame_index.min(total - 1);
+                let num_label = format!("{:02}", idx_clamped + 1);
+
+                let idea = target_ws.pointer("/steps/3/fields/一句话点子").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let hmw = target_ws.pointer("/steps/2/hmwChoice").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let persona = target_ws.pointer("/steps/2/fields/画像名称").and_then(|v| v.as_str())
+                    .or_else(|| target_ws.pointer("/steps/0/fields/目标用户").and_then(|v| v.as_str()))
+                    .unwrap_or("目标用户").trim().to_string();
+                let anchor = target_ws.pointer("/steps/4/storyboardAnchor").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+
+                let fmt_frame = |i: usize| -> String {
+                    let f = &frames_snapshot[i];
+                    let ft = f.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let fd = f.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let fp = f.get("imagePrompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    format!("第 {:02} 格 [{}]：{}（画面：{}）", i + 1, ft, fd, fp)
+                };
+                let prev_ctx = if idx_clamped > 0 { fmt_frame(idx_clamped - 1) } else { "（无上一格，本格为开篇第 1 格）".to_string() };
+                let next_ctx = if idx_clamped + 1 < total { fmt_frame(idx_clamped + 1) } else { "（无下一格，本格为结尾收束格）".to_string() };
+                let cur_f = &frames_snapshot[idx_clamped];
+                let cur_title = cur_f.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let cur_desc = cur_f.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let outline_all: String = (0..total)
+                    .map(|i| {
+                        let mark = if i == idx_clamped { "【← 待推演本格】" } else { "" };
+                        let ft = frames_snapshot[i].get("title").and_then(|v| v.as_str()).unwrap_or("");
+                        let fd = frames_snapshot[i].get("desc").and_then(|v| v.as_str()).unwrap_or("");
+                        format!("{:02}. {}：{} {}", i + 1, ft, fd, mark)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+
+                let schema = json!({
+                    "type": "object",
+                    "required": ["title", "desc", "imagePrompt"],
+                    "properties": {
+                        "title": { "type": "string" },
+                        "desc": { "type": "string" },
+                        "imagePrompt": { "type": "string" }
+                    }
+                });
+                let prompt = format!(
+                    "请根据以下设计思维故事板的完整上下文，为【第 {num_label} 格（共 {total} 格）】推演一个承上启下、自然连贯的新分镜卡片内容。\n\n\
+                    【项目上下文】\n\
+                    - 主人公/用户：{persona}\n\
+                    - HMW 挑战：{hmw}\n\
+                    - 选定核心创意：{idea}\n\
+                    - 视觉锚点：{anchor}\n\n\
+                    【紧邻上下文】\n\
+                    - 上一格：{prev_ctx}\n\
+                    - 下一格：{next_ctx}\n\
+                    - 用户在本格留下的参考线索（如有）：标题「{cur_title}」，内容「{cur_desc}」\n\n\
+                    【完整故事板大纲】\n{outline_all}\n\n\
+                    【严格输出规范】\n\
+                    1. title：严格格式「{num_label} · 4-7字简短标题」（如「{num_label} · 安心启程」）。\n\
+                    2. desc：以主人公亲历视角撰写 45-75 个中文字，自然衔接上一格的起因并平滑过渡到下一格，不要重复前后格文案。\n\
+                    3. imagePrompt：25-45 个中文字的极简铅笔线条单镜头画面描述（锁定同一主人公 + 1 个自然符合常识的全身/半身动作 + 1-2 个核心道具轮廓，严禁屏幕汉字、语音气泡、多格分镜或暖色调描述）。"
+                );
+
+                let (mut new_title, mut new_desc, mut new_prompt) = (
+                    format!("{num_label} · 关键过渡"),
+                    format!("{persona}在体验「{idea}」的这一步中，顺畅衔接上一环节并做好进入下一步的准备，整体操作自然安心。"),
+                    format!("中全景，{persona}自然操作核心产品装置，简洁环境轮廓，极简黑白铅笔线条速写留白"),
+                );
+
+                if let Ok(res) = ollama::generate_json(
+                    &bg_model,
+                    bg_port,
+                    "你是专业设计思维故事板编剧。严格输出符合 JSON Schema 的中文结果，确保新分镜自然承上启下且画面提示词极简单场景。",
+                    &prompt,
+                    schema,
+                    0.55,
+                    600,
+                ).await {
+                    if let Some(t) = res.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                        let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '·' || c == '.' || c == ' ' || c == '-');
+                        new_title = format!("{num_label} · {}", if stripped.is_empty() { t } else { stripped });
+                    }
+                    if let Some(d) = res.get("desc").and_then(|v| v.as_str()).map(str::trim).filter(|s| s.chars().count() >= 8) {
+                        new_desc = d.to_string();
+                    }
+                    if let Some(p) = res.get("imagePrompt").and_then(|v| v.as_str()).map(str::trim).filter(|s| s.chars().count() >= 8) {
+                        new_prompt = p.to_string();
+                    }
+                }
+
+                let existing_data_url = frames_snapshot[idx_clamped].get("dataUrl").cloned();
+                let mut updated_frame = json!({
+                    "index": idx_clamped,
+                    "title": new_title,
+                    "desc": new_desc,
+                    "imagePrompt": new_prompt
+                });
+                if let Some(du) = existing_data_url {
+                    updated_frame["dataUrl"] = du;
+                }
+                if let Some(arr) = target_ws["steps"][4]["storyboardFrames"].as_array_mut() {
+                    if idx_clamped < arr.len() {
+                        arr[idx_clamped] = updated_frame.clone();
+                    }
+                }
+                upsert_storyboard_gallery_entry(&mut target_ws, false, None);
+                (target_ws, updated_frame)
+            };
+
+            if async_job {
+                let job_id = uuid::Uuid::new_v4().to_string();
+                set_async_job(&job_id, json!({ "status": "running" }));
+                let bg_state = state.clone();
+                let bg_ws_id = id.clone();
+                let bg_job_id = job_id.clone();
+                let bg_model = model.clone();
+                tokio::spawn(async move {
+                    let Some(latest_ws) = bg_state.store.load_workshop(&bg_ws_id) else {
+                        set_async_job(&bg_job_id, json!({ "status": "error", "error": "未找到该工作坊" }));
+                        return;
+                    };
+                    let (mut updated_ws, frame) = run_infer(latest_ws, bg_model, port, live_frames).await;
+                    let _ = bg_state.store.save_workshop(&mut updated_ws);
+                    set_async_job(&bg_job_id, json!({
+                        "status": "done",
+                        "result": { "workshop": updated_ws, "frame": frame }
+                    }));
+                });
+                return Json(json!({ "jobId": job_id, "status": "running" })).into_response();
+            } else {
+                let (updated_ws, _frame) = run_infer(ws, model.clone(), port, live_frames).await;
+                ws = updated_ws;
+            }
+        }
         ("regenerate_storyboard_frames", 4) => {
             let count = body
                 .get("count")

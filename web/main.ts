@@ -7459,8 +7459,54 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         });
         voiceSbBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
 
+        const isPlaceholderCard =
+          !frame.dataUrl &&
+          (frame.title.includes('延伸场景') ||
+            frame.desc.includes('补充下一步用户互动细节') ||
+            !(frame.imagePrompt || '').trim());
+
+        const inferBtn = document.createElement('button');
+        inferBtn.type = 'button';
+        inferBtn.className = isPlaceholderCard ? 'accent' : 'ghost';
+        inferBtn.style.cssText = 'width:100%;font-size:12px;padding:6px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:5px';
+        inferBtn.disabled = busy;
+        inferBtn.textContent = isPlaceholderCard
+          ? t(`✨ AI 结合上下文推演第 ${numLabel} 格内容`, `✨ AI Infer Frame ${numLabel} from Context`)
+          : t(`✨ AI 推演优化本格文案与画面词`, `✨ AI Re-infer Frame Content`);
+        inferBtn.onclick = async () => {
+          if (!workshop || busy) return;
+          const live = collectLiveFrames();
+          busy = true;
+          inferBtn.disabled = true;
+          inferBtn.textContent = t(`⏳ AI 正在结合前后格推演第 ${numLabel} 格…`, `⏳ Inferring frame ${numLabel}…`);
+          renderTopbar();
+          try {
+            const done = await apiWithJobPoll<{ workshop: Workshop }>(
+              `/api/workshops/${workshop.id}/steps/4/action`,
+              {
+                action: 'infer_storyboard_frame',
+                frameIndex: fIdx,
+                frames: live,
+                engine: currentEnginePayload(),
+              }
+            );
+            if (done.workshop) workshop = done.workshop;
+            await syncMaterializedArtifacts(4, [6]);
+            showToast(
+              t(`✓ 已结合上下文推演第 ${numLabel} 格内容与画面提示词，可直接点「🎨 生成第 ${numLabel} 格」出图！`, `✓ Inferred frame ${numLabel} content & prompt from context!`),
+              'ok'
+            );
+          } catch (err) {
+            showToast((err as Error).message || t('AI 推演失败，请重试', 'AI inference failed'), 'error');
+          } finally {
+            busy = false;
+            renderTopbar();
+            render();
+          }
+        };
+
         cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
-        card.append(cardBtnRow);
+        card.append(inferBtn, cardBtnRow);
         framesGrid.append(card);
       });
       box.append(framesGrid);
