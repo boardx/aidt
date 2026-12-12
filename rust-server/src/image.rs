@@ -376,10 +376,24 @@ pub async fn generate_with_sdcpp_model(
                 .arg("--strength")
                 .arg(format!("{:.2}", strength.clamp(0.4, 0.9)));
         }
-        let output = cmd
+        let child = cmd
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("启动 stable-diffusion.cpp 失败：{e}"))?;
+        let pid = child.id();
+        if let Ok(mut pids) = SDCPP_RUNNING_PIDS.lock() {
+            pids.push(pid);
+        }
+        let output_res = child.wait_with_output();
+        if let Ok(mut pids) = SDCPP_RUNNING_PIDS.lock() {
+            pids.retain(|p| *p != pid);
+        }
+        let output = output_res.map_err(|e| format!("stable-diffusion.cpp 运行异常：{e}"))?;
+        if SDCPP_CANCELLED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err("已停止生成".to_string());
+        }
         if !output.status.success() || !out_clone.is_file() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let tail: String = stderr.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
@@ -2217,4 +2231,30 @@ pub async fn generate_storyboard_frame_image(
             "seed": eff_seed
         }
     }))
+}
+
+
+static SDCPP_RUNNING_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static SDCPP_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Immediately terminate any running stable-diffusion.cpp generation (user pressed Stop).
+pub fn cancel_running_generations() -> usize {
+    let pids: Vec<u32> = SDCPP_RUNNING_PIDS.lock().map(|p| p.clone()).unwrap_or_default();
+    if pids.is_empty() {
+        return 0;
+    }
+    SDCPP_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    for pid in &pids {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+        }
+        #[cfg(windows)]
+        {
+            let mut k = Command::new("taskkill");
+            configure_hidden_cmd(&mut k);
+            let _ = k.args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+        }
+    }
+    pids.len()
 }

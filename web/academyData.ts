@@ -1,4 +1,5 @@
 // AIDT Learning Hub (DT Academy) — Publication-grade bilingual Design Thinking data & custom SVG illustrations
+import { CONCEPT_VIDEOS } from './academyContent/conceptVideos';
 
 export interface BiText {
   zh: string;
@@ -32,22 +33,6 @@ export interface MindsetItem {
   color: string;
 }
 
-export interface MethodToolItem {
-  id: string;
-  stepIndex: number;
-  stepBadge: BiText;
-  name: BiText;
-  duration: BiText;
-  difficulty?: BiText;
-  groupSize?: BiText;
-  scenarioTag?: BiText;
-  goal: BiText;
-  whenToUse: BiText;
-  steps: BiText[];
-  pitfall: BiText;
-  videoId?: string;
-}
-
 export interface MicroVideoScene {
   durationSec: number;
   headline: BiText;
@@ -65,6 +50,10 @@ export interface MicroVideoItem {
   voice: 'Ethan' | 'Cherry';
   voiceLabel: BiText;
   stepIndex?: number;
+  /** Concept id (learning-center tool) this video explains — one video, one concept. */
+  conceptId?: string;
+  /** Languages that have a matching studio-recorded narration in /academy-audio. Others use browser TTS. */
+  recordedAudio?: Array<'zh' | 'en'>;
   coverBg: string;
   coverSvg: string;
   scenes: MicroVideoScene[];
@@ -87,12 +76,12 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Herbert A. Simon (Nobel Laureate)',
     },
     summary: {
-      zh: '诺贝尔经济学奖得主赫伯特·西蒙在《人工科学》中首次提出：“凡是将现有情境转化为理想情境的行动方案，皆为设计。”他将设计从单纯的造型工艺提升为一种普适的认知与问题求解范式。',
-      en: 'In The Sciences of the Artificial, Nobel laureate Herbert Simon declared that everyone designs who devises courses of action aimed at changing existing situations into preferred ones—elevating design from craft into a universal mode of inquiry.',
+      zh: '赫伯特·西蒙（1978 年获诺贝尔经济学奖）在 1969 年出版的《人工科学》中提出：“凡是将现有情境转化为理想情境的行动方案，皆为设计。”他将设计从单纯的造型工艺提升为一种普适的认知与问题求解范式。',
+      en: 'In The Sciences of the Artificial (1969), Herbert Simon—later a 1978 Nobel laureate—argued that everyone designs who devises courses of action aimed at changing existing situations into preferred ones—elevating design from craft into a universal mode of inquiry.',
     },
     impact: {
-      zh: '确立了“快速原型 + 迭代观察”的科学方法论雏形，为跨学科设计研究奠基。',
-      en: 'Established rapid prototyping and iterative observation as rigorous problem-solving methods across disciplines.',
+      zh: '把设计描述为“生成方案—检验方案”的循环求解过程，为后来的设计方法研究与跨学科设计教育奠基。',
+      en: 'Framed design as a generate-and-test problem-solving cycle, laying groundwork for design-methods research across disciplines.',
     },
     quote: {
       zh: '“凡是将现有情境转化为理想情境的行动方案，皆为设计。”——赫伯特·西蒙《人工科学》',
@@ -120,12 +109,12 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Harvard GSD dean Peter Rowe published Design Thinking, systematically documenting how architects and urban planners navigate ill-defined “wicked problems” through iterative framing, sketching, and hypothesis testing.',
     },
     impact: {
-      zh: '“Design Thinking”一词正式进入学术与专业词典，成为可被教授、拆解与研究的思维过程。',
-      en: 'Brought the term “Design Thinking” into academic canon as a teachable, structured cognitive process.',
+      zh: '“Design Thinking”一词并非首创于此书，但这本同名专著让它作为可被研究与教授的思维过程广为人知。',
+      en: 'The term predates the book, but Rowe’s title made “Design Thinking” widely known as a teachable, researchable process.',
     },
     quote: {
-      zh: '“面对没有标准答案的棘手问题，设计是一场在约束中不断试探与重构的对话。”——彼得·罗',
-      en: '“With wicked problems, design is an episodic dialogue of framing, sketching, and testing against real-world constraints.” — Peter G. Rowe',
+      zh: '观点概述：面对没有标准答案的棘手问题，设计者会在约束中反复提出假设、试探与重构问题。（据彼得·罗《设计思维》）',
+      en: 'Paraphrase: facing wicked problems, designers repeatedly frame, conjecture, and test against constraints. (after Peter G. Rowe, Design Thinking)',
     },
     whyNow: {
       zh: '当你发现课题越聊越复杂、找不到唯一正确答案时别焦虑——正是因为没有标准答案，设计思维才派得上用场。',
@@ -141,20 +130,20 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'IDEO Founded: Human-Centered Innovation',
     },
     figure: {
-      zh: '大卫·凯利 (David Kelley) & 蒂姆·布朗 (Tim Brown)',
-      en: 'David Kelley & Tim Brown',
+      zh: '大卫·凯利 (David Kelley)、比尔·莫格里奇 (Bill Moggridge)、迈克·纳托尔 (Mike Nuttall)',
+      en: 'David Kelley, Bill Moggridge & Mike Nuttall',
     },
     summary: {
-      zh: 'IDEO 将设计思维从学术象牙塔推向商业与社会创新一线：深入真实场景观察用户、用低保真纸板原型快速验证、在跨学科团队中鼓励大胆发散，打造出苹果首款鼠标、Palm V 等标志性产品。',
-      en: 'IDEO brought Design Thinking from academia into commercial and social innovation—pioneering deep field empathy, rapid cardboard prototyping, and multidisciplinary studios behind icons like Apple’s first mouse and the Palm V.',
+      zh: 'IDEO 将设计思维从学术象牙塔推向商业与社会创新一线：深入真实场景观察用户、用低保真纸板原型快速验证、在跨学科团队中鼓励大胆发散。其前身 Hovey-Kelley 设计公司曾为苹果设计早期量产鼠标，IDEO 后来又设计了 Palm V 等标志性产品。',
+      en: 'IDEO brought Design Thinking from academia into commercial and social innovation—pioneering deep field empathy, rapid cardboard prototyping, and multidisciplinary studios. Its predecessor Hovey-Kelley designed an early Apple mouse, and IDEO later designed icons like the Palm V.',
     },
     impact: {
-      zh: '提出创新三要素交集：用户渴望度（Desirability）、技术可行性（Feasibility）与商业可持续性（Viability）。',
+      zh: '推广创新三要素交集（后由蒂姆·布朗等人广泛传播）：用户渴望度（Desirability）、技术可行性（Feasibility）与商业可持续性（Viability）。',
       en: 'Popularized the innovation sweet spot: Human Desirability, Technical Feasibility, and Business Viability.',
     },
     quote: {
-      zh: '“早点失败，就能早点成功；在纸板上犯的错，永远比在产线上便宜。”——大卫·凯利',
-      en: '“Fail often in order to succeed sooner—a mistake made in cardboard is infinitely cheaper than one shipped in code.” — David Kelley',
+      zh: '“经常失败，才能更快成功。”（Fail faster to succeed sooner）——大卫·凯利',
+      en: '“Fail faster to succeed sooner.” — David Kelley',
     },
     whyNow: {
       zh: '走进工作室，拿起胶带、废纸和便利贴：把“先做出一个丑东西来测”变成团队的肌肉记忆，而不是在会议室里空转。',
@@ -174,16 +163,16 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Stanford d.school & UK Design Council',
     },
     summary: {
-      zh: '同年两大经典框架诞生：斯坦福 d.school 将流程凝练为“同理心—定义—构思—原型—测试”五阶段模型；英国设计委员会发布双钻模型（Double Diamond），以“发散—收敛”双节奏精准区分问题空间与方案空间。',
-      en: 'Two enduring frameworks emerged in parallel: Stanford d.school’s 5-stage process (Empathize, Define, Ideate, Prototype, Test) and the UK Design Council’s Double Diamond separating Problem Space from Solution Space via Diverge–Converge cycles.',
+      zh: '2004–2005 年斯坦福 d.school（哈索·普拉特纳设计学院）成立，其教学逐步凝练为“共情—定义—构思—原型—测试”五个模式（2010 年前后经《Bootcamp Bootleg》广泛传播）；2005 年英国设计委员会发布双钻模型（Double Diamond），以“发散—收敛”双节奏区分问题空间与方案空间。',
+      en: 'Stanford’s d.school (Hasso Plattner Institute of Design) opened in 2004–05; its teaching crystallized into five modes (Empathize, Define, Ideate, Prototype, Test), widely spread by the 2010 Bootcamp Bootleg. In 2005 the UK Design Council published the Double Diamond, separating Problem Space from Solution Space via Diverge–Converge cycles.',
     },
     impact: {
       zh: '成为全球高校与创新工作坊最通用的教学标准，让非设计背景的学习者也能在数小时内上手共创。',
       en: 'Became the global pedagogical standard, enabling non-designers worldwide to practice human-centered innovation.',
     },
     quote: {
-      zh: '“先确保我们在做正确的事，然后再全力把这件事做正确。”——英国设计委员会双钻宣言',
-      en: '“First, design the right thing; only then, design things right.” — UK Design Council Double Diamond',
+      zh: '“先设计正确的事，再把事设计正确。”——双钻模型的常见概括（源自比尔·巴克斯顿“Getting the right design, and the design right”）',
+      en: '“Design the right thing, then design the thing right.” — common summary of the Double Diamond (after Bill Buxton)',
     },
     whyNow: {
       zh: '这两套框架至今仍是每场工作坊的“节拍器”：提醒我们在该发散时别踩刹车，在该收敛时别犹豫不决。',
@@ -211,8 +200,8 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Expanded beyond physical products into service design, organizational culture, healthcare, and public policy.',
     },
     quote: {
-      zh: '“好设计就是好生意；当整个组织都以用户结果对齐，墙就会消失。”——IBM Enterprise Design Thinking',
-      en: '“Good design is good business—when an entire organization aligns around human outcomes, silos dissolve.” — IBM Design Thinking',
+      zh: '“好设计就是好生意。”——小托马斯·沃森（IBM，1973）',
+      en: '“Good design is good business.” — Thomas J. Watson Jr., IBM (1973)',
     },
     whyNow: {
       zh: '它证明设计思维不是小作坊里的头脑风暴游戏，而是能驱动跨部门协作、服务医院与城市公共治理的通用操作系统。',
@@ -261,8 +250,8 @@ export const HISTORY_MILESTONES: HistoryMilestone[] = [
       en: 'Local LLM Facilitation · Live ASR · Rapid SD Prototyping',
     },
     summary: {
-      zh: 'AIDT 将端侧大模型引导、离线实时访谈转写、自动观点提炼与 Stable Diffusion 概念可视化无缝融入 7 步标准工作坊：AI 负责消除记录与制图摩擦，人类团队聚焦深度共情、价值判断与创造性飞跃。',
-      en: 'AIDT weaves local LLM facilitation, real-time offline interview transcription, automated insight synthesis, and rapid Stable Diffusion prototyping into a 7-step studio—removing documentation friction so teams focus on empathy, judgment, and creative leaps.',
+      zh: 'AIDT 将端侧大模型引导、离线实时访谈转写、自动观点提炼与 Stable Diffusion 概念可视化无缝融入“6 步 + 最终报告”的标准工作坊：AI 负责消除记录与制图摩擦，人类团队聚焦深度共情、价值判断与创造性飞跃。',
+      en: 'AIDT weaves local LLM facilitation, real-time offline interview transcription, automated insight synthesis, and rapid Stable Diffusion prototyping into a 6-step studio plus final report—removing documentation friction so teams focus on empathy, judgment, and creative leaps.',
     },
     impact: {
       zh: '全流程数据本地可控、支持离线教室部署，让每个 4 人小组都拥有 24 小时在线的 AI 助教与视觉制图师。',
@@ -558,7 +547,7 @@ export function DOUBLE_DIAMOND_SVG(en: boolean): string {
         converge: '收敛 ↘',
       };
 
-  return `<svg viewBox="0 0 820 260" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${txt.aria}" style="display:block;font-family:'PingFang SC','Noto Sans SC',system-ui,-apple-system,sans-serif;">
+  return `<svg viewBox="0 0 820 260" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${txt.aria}" style="display:block;font-family:'PingFang SC','Noto Sans SC',system-ui,-apple-system,sans-serif;">
   <defs>
     <linearGradient id="dd-prob-fill" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#b83a3a" stop-opacity="0.14"/>
@@ -640,20 +629,20 @@ export function DOUBLE_DIAMOND_SVG(en: boolean): string {
 }
 
 // ---------------------------------------------------------------------------
-// 4. FRAMEWORK MAP SVG: Stanford d.school 5 Stages -> AIDT 7 Steps (820x220)
+// 4. FRAMEWORK MAP SVG: Stanford d.school 5 Modes -> AIDT 6 Steps + Report (820x220)
 // ---------------------------------------------------------------------------
 
 export function FRAMEWORK_MAP_SVG(en: boolean): string {
   const topLabel = en
-    ? 'STANFORD d.school · 5 CLASSIC STAGES'
-    : '斯坦福 d.school · 经典 5 阶段模型';
+    ? 'STANFORD d.school · 5 CLASSIC MODES'
+    : '斯坦福 d.school · 经典 5 模式';
   const botLabel = en
-    ? 'AIDT STUDIO · 7 STRUCTURED WORKSHOP STEPS'
-    : 'AIDT 智能工作坊 · 7 步结构化实战流程';
+    ? 'AIDT STUDIO · 6 WORKSHOP STEPS + FINAL REPORT'
+    : 'AIDT 智能工作坊 · 6 步实战流程 + 最终报告';
   const extTag = en ? 'AI Extension' : 'AIDT 扩展';
 
   const dschool = [
-    { x: 185, label: en ? 'Empathize' : '同理心', color: '#b83a3a' },
+    { x: 185, label: en ? 'Empathize' : '共情', color: '#b83a3a' },
     { x: 298, label: en ? 'Define' : '定义', color: '#c2410c' },
     { x: 410, label: en ? 'Ideate' : '构思', color: '#b4690e' },
     { x: 522, label: en ? 'Prototype' : '原型', color: '#0a7a61' },
@@ -661,13 +650,13 @@ export function FRAMEWORK_MAP_SVG(en: boolean): string {
   ];
 
   const aidt = [
-    { x: 72, num: '01', label: en ? 'Frame' : '界定议题', color: '#475569', ext: true },
-    { x: 185, num: '02', label: en ? 'Empathize' : '同理调研', color: '#b83a3a', ext: false },
-    { x: 298, num: '03', label: en ? 'Define' : '洞察定义', color: '#c2410c', ext: false },
-    { x: 410, num: '04', label: en ? 'Ideate' : '发散构思', color: '#b4690e', ext: false },
-    { x: 522, num: '05', label: en ? 'Prototype' : '快速原型', color: '#0a7a61', ext: false },
-    { x: 635, num: '06', label: en ? 'Test' : '用户测试', color: '#1d4ed8', ext: false },
-    { x: 748, num: '07', label: en ? 'Report' : '报告沉淀', color: '#6d28d9', ext: true },
+    { x: 72, num: '01', label: en ? 'Understand' : '理解', color: '#2563eb', ext: true, tag: en ? 'HPI model' : 'HPI 六步模型' },
+    { x: 185, num: '02', label: en ? 'Empathize' : '共情', color: '#b83a3a', ext: false, tag: '' },
+    { x: 298, num: '03', label: en ? 'Define' : '定义', color: '#c2410c', ext: false, tag: '' },
+    { x: 410, num: '04', label: en ? 'Ideate' : '创意', color: '#b4690e', ext: false, tag: '' },
+    { x: 522, num: '05', label: en ? 'Prototype' : '原型', color: '#0a7a61', ext: false, tag: '' },
+    { x: 635, num: '06', label: en ? 'Test' : '测试', color: '#1d4ed8', ext: false, tag: '' },
+    { x: 748, num: 'END', label: en ? 'Report' : '最终报告', color: '#6d28d9', ext: true, tag: extTag },
   ];
 
   const topNodes = dschool
@@ -699,9 +688,9 @@ export function FRAMEWORK_MAP_SVG(en: boolean): string {
       (s) => `
     <g>
       <rect x="${s.x - 48}" y="142" width="96" height="46" rx="10" fill="${s.ext ? '#f7f6f3' : '#ffffff'}" stroke="${s.color}" stroke-width="${s.ext ? '1.6' : '1.8'}" ${s.ext ? 'stroke-dasharray="4 3"' : ''}/>
-      <text x="${s.x}" y="160" text-anchor="middle" font-size="10.5" font-weight="800" fill="${s.color}" letter-spacing="0.06em">STEP ${s.num}</text>
+      <text x="${s.x}" y="160" text-anchor="middle" font-size="10.5" font-weight="800" fill="${s.color}" letter-spacing="0.06em">${s.num === 'END' ? 'FINAL' : `STEP ${s.num}`}</text>
       <text x="${s.x}" y="177" text-anchor="middle" font-size="12" font-weight="700" fill="#18181b">${s.label}</text>
-      ${s.ext ? `<rect x="${s.x - 32}" y="114" width="64" height="18" rx="9" fill="${s.color}" fill-opacity="0.12"/><text x="${s.x}" y="126.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="${s.color}">${extTag}</text>` : ''}
+      ${s.ext ? `<rect x="${s.x - 38}" y="114" width="76" height="18" rx="9" fill="${s.color}" fill-opacity="0.12"/><text x="${s.x}" y="126.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="${s.color}">${s.tag}</text>` : ''}
     </g>`
     )
     .join('');
@@ -713,7 +702,7 @@ export function FRAMEWORK_MAP_SVG(en: boolean): string {
     )
     .join('');
 
-  return `<svg viewBox="0 0 820 220" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${topLabel} -> ${botLabel}" style="display:block;font-family:'PingFang SC','Noto Sans SC',system-ui,-apple-system,sans-serif;">
+  return `<svg viewBox="0 0 820 220" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${topLabel} -> ${botLabel}" style="display:block;font-family:'PingFang SC','Noto Sans SC',system-ui,-apple-system,sans-serif;">
   <defs>
     <marker id="fm-arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
       <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#a8a29e"/>
@@ -738,422 +727,20 @@ export function FRAMEWORK_MAP_SVG(en: boolean): string {
 }
 
 // ---------------------------------------------------------------------------
-// 5. METHOD TOOLS (10 Hands-On Workshop Tools covering Steps 01-06)
+// 6. FOUNDATION MICRO-VIDEOS (history · double diamond · mindsets · interview)
 // ---------------------------------------------------------------------------
 
-export const METHOD_TOOLS: MethodToolItem[] = [
-  {
-    id: 'tool-framing-canvas',
-    stepIndex: 0,
-    stepBadge: { zh: 'Step 01 · 界定议题', en: 'Step 01 · Frame' },
-    name: {
-      zh: '问题界定画布 (Problem Framing Canvas)',
-      en: 'Problem Framing Canvas',
-    },
-    duration: { zh: '15–20 分钟', en: '15–20 mins' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '3–6 人小组', en: '3–6 people' },
-    scenarioTag: { zh: '破题对齐', en: 'Kickoff Alignment' },
-    goal: {
-      zh: '把模糊宽泛的命题收敛为清晰、可调研、有边界的初始设计挑战。',
-      en: 'Align the team on a sharp, researchable design challenge with clear scope and constraints.',
-    },
-    whenToUse: {
-      zh: '工作坊开场阶段，团队对“到底要解决谁的什么问题”尚有分歧时。',
-      en: 'At kickoff, whenever teammates hold different assumptions about who the user is or what success means.',
-    },
-    steps: [
-      {
-        zh: '明确核心受益人群与具体发生场景（何时、何地、何事）。',
-        en: 'Identify the primary user group and the concrete moment/context where friction occurs.',
-      },
-      {
-        zh: '写下现状痛点与团队希望撬动的正向改变（不写具体产品形态）。',
-        en: 'Articulate the current pain and desired outcome without prescribing a specific product.',
-      },
-      {
-        zh: '列出已知约束（时间、预算、政策、技术）与待验证的核心假设。',
-        en: 'List hard constraints (time, policy, budget) alongside key assumptions to test in fieldwork.',
-      },
-    ],
-    pitfall: {
-      zh: '把“做一个小程序/买一台设备”这种预设方案直接写进问题定义，锁死了探索空间。',
-      en: 'Baking a pre-decided solution (“build an app”) into the problem statement prematurely.',
-    },
-  },
-  {
-    id: 'tool-5-whys',
-    stepIndex: 0,
-    stepBadge: { zh: 'Step 01 · 界定议题', en: 'Step 01 · Frame' },
-    name: {
-      zh: '五问法根因追问 (5 Whys Root-Cause Inquiry)',
-      en: '5 Whys Root-Cause Inquiry',
-    },
-    duration: { zh: '10–15 分钟', en: '10–15 mins' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '2–5 人小组', en: '2–5 people' },
-    scenarioTag: { zh: '根因深挖', en: 'Root-Cause Drill' },
-    goal: {
-      zh: '穿透表层症状，层层剥离出真正值得解决的系统性根因。',
-      en: 'Peel back surface symptoms to uncover the underlying human or systemic root cause.',
-    },
-    whenToUse: {
-      zh: '初始痛点听起来过于笼统（如“用户不活跃”“流程太慢”）需要往下深挖时。',
-      en: 'When an initial complaint sounds superficial (“users drop off” or “queues are slow”).',
-    },
-    steps: [
-      {
-        zh: '写下观察到的具体现象作为起点（例如：老年人很少使用社区自助挂号机）。',
-        en: 'State one concrete observed symptom (e.g., seniors rarely use clinic self-service kiosks).',
-      },
-      {
-        zh: '连续追问 3–5 次“为什么会发生这种情况？”，每次回答必须基于事实或可验证线索。',
-        en: 'Ask “Why does this happen?” 3–5 times in sequence, grounding each answer in observable reality.',
-      },
-      {
-        zh: '将最底层的结构性或情绪根因标注为下一步同理心访谈的重点验证方向。',
-        en: 'Flag the deepest behavioral or systemic cause as a priority hypothesis for empathy interviews.',
-      },
-    ],
-    pitfall: {
-      zh: '把“为什么”变成审讯式指责（“为什么用户这么懒？”），或纯靠猜测编造因果链。',
-      en: 'Turning “Why?” into blame (“Why are users lazy?”) or fabricating unverified causal chains.',
-    },
-  },
-  {
-    id: 'tool-interview-guide',
-    stepIndex: 1,
-    stepBadge: { zh: 'Step 02 · 同理调研', en: 'Step 02 · Empathize' },
-    name: {
-      zh: '同理心访谈指南 (Empathy Interview Guide)',
-      en: 'Empathy Interview Guide',
-    },
-    duration: { zh: '20–30 分钟 / 位', en: '20–30 mins / user' },
-    difficulty: { zh: '进阶', en: 'Intermediate' },
-    groupSize: { zh: '2 人搭档 + 1 受访者', en: '2 researchers + 1 user' },
-    scenarioTag: { zh: '实地深访', en: 'Field Interview' },
-    goal: {
-      zh: '通过故事化、无偏见的深度对话，挖掘用户真实行为、情绪转折与未被满足的渴望。',
-      en: 'Uncover lived stories, emotional turning points, and unmet needs through unbiased conversation.',
-    },
-    whenToUse: {
-      zh: '在调研阶段面对真实用户或利益相关者进行一对一深度访谈时。',
-      en: 'During one-on-one field or remote interviews with target users and stakeholders.',
-    },
-    steps: [
-      {
-        zh: '破冰建信：从日常背景聊起，说明“没有对错答案，你才是这段经历的专家”。',
-        en: 'Build rapport: open warmly and reassure them there are no right or wrong answers.',
-      },
-      {
-        zh: '引导讲故事：聚焦“最近一次具体经历”，多用“当时发生了什么？你心里怎么想？”。',
-        en: 'Evoke specific stories: focus on the last time it happened, probing feelings and workarounds.',
-      },
-      {
-        zh: '善用沉默与复述：对方停顿时等待 3 秒，往往能听见最深层的真实顾虑。',
-        en: 'Embrace 3-second pauses and mirror back key words—the richest insights follow the pause.',
-      },
-    ],
-    pitfall: {
-      zh: '一口气问二选一封闭问题，或者在受访者吐槽时急着解释“其实我们的产品不是那样的”。',
-      en: 'Asking yes/no closed questions or interrupting to defend an idea when users voice frustration.',
-    },
-    videoId: 'vid-interview',
-  },
-  {
-    id: 'tool-empathy-map',
-    stepIndex: 1,
-    stepBadge: { zh: 'Step 02 · 同理调研', en: 'Step 02 · Empathize' },
-    name: {
-      zh: '同理心地图 (Say / Think / Do / Feel)',
-      en: 'Empathy Map (Say / Think / Do / Feel)',
-    },
-    duration: { zh: '15–20 分钟', en: '15–20 mins' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '3–5 人小组', en: '3–5 people' },
-    scenarioTag: { zh: '访谈复盘', en: 'Interview Debrief' },
-    goal: {
-      zh: '将杂乱的访谈录音与观察笔记结构化，暴露用户“言行不一”背后的核心洞察。',
-      en: 'Synthesize raw interview quotes and observations to spot revealing gaps between words and actions.',
-    },
-    whenToUse: {
-      zh: '访谈刚结束、记忆最鲜活时，团队一起把录音转写和便签归类上墙。',
-      en: 'Immediately after interviews while quotes, tone, and body language are still vivid.',
-    },
-    steps: [
-      {
-        zh: '左侧填入客观证据：Say（原话引用）与 Do（观察到的实际动作与替代做法）。',
-        en: 'Fill objective evidence first: Say (verbatim quotes) and Do (observed actions and workarounds).',
-      },
-      {
-        zh: '右侧推演内心世界：Think（潜台词与顾虑）与 Feel（焦虑、期待、自豪等情绪词）。',
-        en: 'Infer the inner world: Think (unstated beliefs/worries) and Feel (dominant emotions).',
-      },
-      {
-        zh: '圈出“嘴上说没关系，动作却很犹豫”的矛盾点，提炼成核心洞察便签。',
-        en: 'Circle contradictions—where Say conflicts with Do—as prime goldmines for design insights.',
-      },
-    ],
-    pitfall: {
-      zh: '在 Say 象限里写团队自己的概括总结，而不是保留用户鲜活的真实原话。',
-      en: 'Paraphrasing summaries in the Say quadrant instead of preserving vivid verbatim quotes.',
-    },
-    videoId: 'vid-interview',
-  },
-  {
-    id: 'tool-persona',
-    stepIndex: 2,
-    stepBadge: { zh: 'Step 03 · 洞察定义', en: 'Step 03 · Define' },
-    name: {
-      zh: '用户画像 (A1 横版深度人物卡)',
-      en: 'User Persona (A1 Landscape Canvas)',
-    },
-    duration: { zh: '20 分钟', en: '20 mins' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '3–6 人小组', en: '3–6 people' },
-    scenarioTag: { zh: '人物凝练', en: 'Archetype Synthesis' },
-    goal: {
-      zh: '将多份调研样本凝练为一个有血有肉的典型人物原型，让后续所有设计决策都有具体对象。',
-      en: 'Distill research patterns into a vivid, evidence-backed archetype that anchors every design choice.',
-    },
-    whenToUse: {
-      zh: '完成多组访谈与同理心地图后，进入问题聚焦与头脑风暴前。',
-      en: 'After synthesizing multiple empathy maps and before framing HMW questions.',
-    },
-    steps: [
-      {
-        zh: '赋予真实感强的姓名、生活/工作片段与一句最具代表性的原话金句。',
-        en: 'Give the persona a grounded name, context snapshot, and one signature verbatim quote.',
-      },
-      {
-        zh: '提炼 3 条核心目标（想要达成什么）与 3 条高频受挫点（被什么卡住）。',
-        en: 'Synthesize 3 core goals (what they strive for) and 3 recurring frustrations (what blocks them).',
-      },
-      {
-        zh: '补充典型一天的时间线或关键决策习惯，让团队随时能问“TA 会怎么看这个设计？”。',
-        en: 'Add behavioral habits or a day-in-the-life moment so the team can test ideas against them.',
-      },
-    ],
-    pitfall: {
-      zh: '只堆砌“25岁、本科、爱喝咖啡”等人口统计学标签，却看不到与课题相关的行为动机与痛点。',
-      en: 'Filling the card with generic demographics (“25, likes coffee”) instead of real behavioral motivations.',
-    },
-  },
-  {
-    id: 'tool-hmw',
-    stepIndex: 2,
-    stepBadge: { zh: 'Step 03 · 洞察定义', en: 'Step 03 · Define' },
-    name: {
-      zh: 'HMW 问题重构 (How Might We)',
-      en: 'How Might We (HMW) Reframing',
-    },
-    duration: { zh: '15 分钟', en: '15 mins' },
-    difficulty: { zh: '进阶', en: 'Intermediate' },
-    groupSize: { zh: '3–6 人小组', en: '3–6 people' },
-    scenarioTag: { zh: '双钻中点聚焦', en: 'Mid-Diamond Pivot' },
-    goal: {
-      zh: '将调研洞察转化为充满启发性的正向发问，架起“问题空间”通往“方案空间”的桥梁。',
-      en: 'Transform research insights into energizing opportunity questions that bridge Problem and Solution spaces.',
-    },
-    whenToUse: {
-      zh: '在双钻模型中点，准备从“定义收敛”切换到“构思发散”的关键转折时刻。',
-      en: 'At the center pivot of the Double Diamond, right before launching team ideation.',
-    },
-    steps: [
-      {
-        zh: '先写出 POV 洞察句：[某类用户] 需要 [核心需求]，因为 [令人意外的洞察]。',
-        en: 'Draft a Point of View (POV): [User] needs [Need] because [Surprising Insight].',
-      },
-      {
-        zh: '围绕同一洞察改写出 5–8 个不同切入角的“我们如何能够（HMW）……”问题。',
-        en: 'Spin 5–8 “How might we…” questions from different angles (amplify good, remove friction, flip status quo).',
-      },
-      {
-        zh: '筛选宽窄适中的 1–2 条 HMW：足够聚焦有方向感，又足够开放能激发 10 种以上方案。',
-        en: 'Select 1–2 Goldilocks HMWs—focused enough to guide action, broad enough for 10+ distinct ideas.',
-      },
-    ],
-    pitfall: {
-      zh: 'HMW 写得太宽（“如何提升幸福感？”）或太窄（“如何把提交按钮改成绿色？”）。',
-      en: 'Writing an HMW that is too broad (“make life better”) or too narrow (“make the button green”).',
-    },
-  },
-  {
-    id: 'tool-crazy8s',
-    stepIndex: 3,
-    stepBadge: { zh: 'Step 04 · 发散构思', en: 'Step 04 · Ideate' },
-    name: {
-      zh: '疯狂八分钟速写 (Crazy 8s Rapid Sketching)',
-      en: 'Crazy 8s Rapid Sketching',
-    },
-    duration: { zh: '8 分钟 + 10 分钟分享', en: '8 mins + 10 min share' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '1 人独立 → 全组上墙', en: 'Solo → Full Team' },
-    scenarioTag: { zh: '极速发散', en: 'Rapid Divergence' },
-    goal: {
-      zh: '借助高强度倒计时突破思维惯性，在 8 分钟内逼出前 3 个常规点子之后的惊喜创意。',
-      en: 'Break past obvious first-thought ideas by sketching 8 distinct concepts in 8 intense minutes.',
-    },
-    whenToUse: {
-      zh: '锁定核心 HMW 后，需要迅速产出大量差异化视觉构想时。',
-      en: 'Right after selecting the HMW question, when the team needs rapid visual divergence.',
-    },
-    steps: [
-      {
-        zh: '每人拿一张 A4 纸对折 3 次展平为 8 个方格，设定每格 60 秒倒计时。',
-        en: 'Fold an A4 sheet 3 times into 8 panels and start a 60-second timer per panel.',
-      },
-      {
-        zh: '每分钟只画 1 个核心构想，用火柴人、方框和关键词表达即可，绝不停笔修改。',
-        en: 'Sketch one distinct idea per minute using stick figures, boxes, and keywords—never erase.',
-      },
-      {
-        zh: '8 分钟结束后每人 2 分钟上墙讲解最满意的 2–3 格，禁止评判，鼓励组合延伸。',
-        en: 'Pin all sheets up; each member takes 2 minutes to walk through their top 2–3 frames.',
-      },
-    ],
-    pitfall: {
-      zh: '花 5 分钟精雕细琢第 1 格画工，导致后面 6 格空白，失去疯狂发散的意义。',
-      en: 'Spending 5 minutes polishing panel #1 like fine art and leaving panels 3–8 blank.',
-    },
-    videoId: 'vid-proto',
-  },
-  {
-    id: 'tool-scamper-dot',
-    stepIndex: 3,
-    stepBadge: { zh: 'Step 04 · 发散构思', en: 'Step 04 · Ideate' },
-    name: {
-      zh: 'SCAMPER 创意激发与圆点投票',
-      en: 'SCAMPER & Dot-Voting',
-    },
-    duration: { zh: '15–20 分钟', en: '15–20 mins' },
-    difficulty: { zh: '进阶', en: 'Intermediate' },
-    groupSize: { zh: '4–8 人小组', en: '4–8 people' },
-    scenarioTag: { zh: '破局与民主收敛', en: 'Provoke & Converge' },
-    goal: {
-      zh: '用 7 个结构化动词撬动灵感瓶颈，再用匿名圆点投票高效收敛出最具潜力的方案。',
-      en: 'Unblock ideation with 7 provocation lenses, then converge democratically via silent dot-voting.',
-    },
-    whenToUse: {
-      zh: '团队点子趋同需要二次破局，或便签满墙需要快速民主决策时。',
-      en: 'When ideas start feeling similar and again when converging dozens of sketches into 1–2 winners.',
-    },
-    steps: [
-      {
-        zh: '用 SCAMPER 追问现有方案：替代(S)、合并(C)、改造(A)、放大/缩小(M)、改作他用(P)、消除(E)、逆转(R)。',
-        en: 'Provoke ideas with SCAMPER: Substitute, Combine, Adapt, Modify, Put to another use, Eliminate, Reverse.',
-      },
-      {
-        zh: '归类合并相似创意，为每个候选方向起一个 6 字以内的响亮标题。',
-        en: 'Cluster overlapping notes and give each candidate concept a punchy, memorable title.',
-      },
-      {
-        zh: '每人发 3 枚圆点贴纸（可投给同一方案或分散投票），静默投票选出进入原型的 Top 1–2。',
-        en: 'Give everyone 3 dot votes to place silently—instantly surfacing the top 1–2 concepts to prototype.',
-      },
-    ],
-    pitfall: {
-      zh: '圆点投票变成“跟着队长投”的从众行为，忽略了最具惊喜感的小众高潜力创意。',
-      en: 'Letting dot-voting become herd-following instead of silent, independent judgment.',
-    },
-    videoId: 'vid-proto',
-  },
-  {
-    id: 'tool-storyboard-proto',
-    stepIndex: 4,
-    stepBadge: { zh: 'Step 05 · 快速原型', en: 'Step 05 · Prototype' },
-    name: {
-      zh: '故事板与低保真快速原型',
-      en: 'Rapid Prototyping & Storyboard',
-    },
-    duration: { zh: '25–40 分钟', en: '25–40 mins' },
-    difficulty: { zh: '进阶', en: 'Intermediate' },
-    groupSize: { zh: '3–5 人分工制作', en: '3–5 makers' },
-    scenarioTag: { zh: '具象化呈现', en: 'Tangible Mockup' },
-    goal: {
-      zh: '在最短时间内把抽象概念转化为可体验的 6 格使用流程、纸面界面或物理/AI 概念模型。',
-      en: 'Turn an abstract concept into a tangible 6-frame storyboard, paper UI, or visual mockup users can test.',
-    },
-    whenToUse: {
-      zh: '确定主攻方向后，准备拿给真实用户试玩与挑刺之前。',
-      en: 'Right after selecting the winning concept and before stepping into user testing.',
-    },
-    steps: [
-      {
-        zh: '先画 6 格故事板：触发场景 → 首次接触 → 核心交互 → 关键时刻 → 问题解决 → 后续回访。',
-        en: 'Map a 6-frame storyboard: Trigger → First Contact → Core Action → Magic Moment → Outcome → Follow-up.',
-      },
-      {
-        zh: '选择最省时的原型介质（纸面线框、纸板道具、角色扮演剧本，或 AIDT 概念生图）。',
-        en: 'Pick the fastest testable medium: paper wireframes, cardboard props, role-play, or AIDT visual renders.',
-      },
-      {
-        zh: '内部先完整走查一遍体验路径，确保受测者能独立看懂并上手操作核心环节。',
-        en: 'Run a 2-minute dry run internally so test users can interact without constant explanation.',
-      },
-    ],
-    pitfall: {
-      zh: '陷入像素级 UI 配色和无关登录页细节，却漏掉了最关键的核心价值体验环节。',
-      en: 'Obsessing over login screens and pixel polish while skipping the core value moment.',
-    },
-    videoId: 'vid-proto',
-  },
-  {
-    id: 'tool-feedback-grid',
-    stepIndex: 5,
-    stepBadge: { zh: 'Step 06 · 用户测试', en: 'Step 06 · Test' },
-    name: {
-      zh: '四象限反馈捕获网格 (+ / − / ? / ✦)',
-      en: '4-Quadrant Feedback Grid (+ / − / ? / ✦)',
-    },
-    duration: { zh: '15–20 分钟', en: '15–20 mins' },
-    difficulty: { zh: '入门', en: 'Beginner' },
-    groupSize: { zh: '2 人测试 + 3–5 位用户', en: '2 testers + 3–5 users' },
-    scenarioTag: { zh: '实战验证复盘', en: 'Live Test Debrief' },
-    goal: {
-      zh: '在用户测试中结构化记录真实反应，把零散评价直接转化为下一轮迭代清单。',
-      en: 'Capture live user-testing reactions cleanly so raw feedback translates directly into next-sprint edits.',
-    },
-    whenToUse: {
-      zh: '邀请 3–5 位真实用户试用原型时同步记录，并在测试结束后立即复盘。',
-      en: 'Live during usability tests with 3–5 users and immediately afterward during debrief.',
-    },
-    steps: [
-      {
-        zh: '将白板或画布分为四格：+（用户喜欢与顺畅处）、−（卡顿与不满处）、?（引发的新疑问）、✦（现场冒出的新点子）。',
-        en: 'Divide the canvas into four quadrants: + (Worked well), − (Friction/Critique), ? (Questions raised), ✦ (New ideas).',
-      },
-      {
-        zh: '测试时保持“递上原型—退后观察—鼓励出声思考”，由记录员实时将原话填入对应象限。',
-        en: 'Hand over the prototype, step back, invite think-aloud narration, and log verbatim notes in real time.',
-      },
-      {
-        zh: '复盘时按“高频且致命”原则圈出 Top 3 必改项，明确下一轮原型要调整的具体步骤。',
-        en: 'Debrief by circling the top 3 high-frequency blockers and turning them into concrete iteration tasks.',
-      },
-    ],
-    pitfall: {
-      zh: '把测试变成“产品发布会”不停替用户点击和解释，结果只收获了礼貌性的“挺好的”。',
-      en: 'Pitching the prototype and over-explaining every screen, resulting only in polite compliments.',
-    },
-  },
-];
-
-// ---------------------------------------------------------------------------
-// 6. INTERACTIVE MOTION MICRO-VIDEOS (5 Videos x 4 Scenes each)
-// ---------------------------------------------------------------------------
-
-export const MICRO_VIDEOS: MicroVideoItem[] = [
+export const FOUNDATION_VIDEOS: MicroVideoItem[] = [
   // =========================================================================
   // VIDEO 1: 55 Years of Design Thinking in 60s
   // =========================================================================
   {
     id: 'vid-history',
     title: {
-      zh: '60秒看懂设计思维 55 年演进史',
-      en: '55 Years of Design Thinking in 60s',
+      zh: '看懂设计思维 55 年演进史',
+      en: '55 Years of Design Thinking',
     },
-    durationLabel: { zh: '00:40 · 4 幕动画', en: '00:40 · 4 Scenes' },
+    durationLabel: { zh: '01:05 · 4 幕动画', en: '01:05 · 4 Scenes' },
     category: { zh: '历史演进', en: 'History' },
     voice: 'Ethan',
     voiceLabel: { zh: 'Ethan · 纪录片男声', en: 'Ethan · Documentary Male' },
@@ -1178,12 +765,12 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
           en: '1969–1987 · When Design Became a Science',
         },
         subtitle: {
-          zh: '西蒙与彼得·罗打破“造型”边界，将设计升华为改写现实的思维方式。',
-          en: 'Simon and Rowe lifted design beyond aesthetics into a universal discipline for reshaping reality.',
+          zh: '西蒙把设计定义为“改变现状”的思维方式；彼得·罗的同名专著让“设计思维”广为人知。',
+          en: 'Simon framed design as changing situations; Rowe’s 1987 book made “Design Thinking” widely known.',
         },
         narration: {
-          zh: '1969年，诺贝尔奖得主赫伯特·西蒙抛出了一个改写世界的想法——凡是将现状变成理想的过程，都是设计。十八年后，哈佛学者彼得·罗正式命名“设计思维”，让破解复杂难题有了清晰的起点。',
-          en: 'In 1969, Nobel laureate Herbert Simon offered a radical idea—anyone changing an existing situation into a preferred one is designing. Eighteen years later, Harvard’s Peter Rowe gave that craft its enduring name: Design Thinking.',
+          zh: '1969年，后来获得诺贝尔奖的赫伯特·西蒙提出：凡是把现状变成更理想状态的行动，都是设计。1987年，哈佛学者彼得·罗出版专著《设计思维》，让这个词广为人知。',
+          en: 'In 1969, Herbert Simon—a future Nobel laureate—argued that anyone changing an existing situation into a preferred one is designing. In 1987, Harvard’s Peter Rowe published the book Design Thinking, making the term widely known.',
         },
         bg: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
         visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
@@ -1218,7 +805,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
           en: 'Stepping into real streets to unite what people desire with what endures.',
         },
         narration: {
-          zh: '时间来到1991年，IDEO 把设计思维带出书斋，推向烟火气十足的街头。他们先静静观察普通人的困惑，再用胶带和纸板搭出第一版原型——因为真正的创新，总藏在渴望、技术与商业的交汇处。',
+          zh: '1991年，IDEO 成立，把以人为本的设计方法带进商业与社会创新。他们先观察普通人的困惑，再用胶带和纸板快速做原型——寻找用户渴望、技术可行与商业可持续的交汇点。',
           en: 'In 1991, IDEO carried Design Thinking out of academia and into messy, living streets. Watching real people first and prototyping with tape and cardboard, they searched the sweet spot where desire, feasibility, and viability meet.',
         },
         bg: 'linear-gradient(135deg, #451a03 0%, #92400e 100%)',
@@ -1244,16 +831,16 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
       {
         durationSec: 10,
         headline: {
-          zh: '2005 · 两座灯塔，一种全球共创语言',
-          en: '2005 · Two Landmarks, One Global Language',
+          zh: '2004–2005 · 两座灯塔，一种全球共创语言',
+          en: '2004–05 · Two Landmarks, One Global Language',
         },
         subtitle: {
           zh: '斯坦福五步法与英国双钻模型，让每一个学科都能携手推开创新的门。',
           en: 'Stanford’s five stages and the Double Diamond gave every discipline a shared map to innovate.',
         },
         narration: {
-          zh: '2005年，两座灯塔同时点亮。斯坦福设计学院凝练出五步法，英国设计委员会绘出双钻模型——从此，无论你是工程师、医生还是学生，都能沿着“先发散、再收敛”的节拍，一起推开创新的门。',
-          en: 'In 2005, two landmarks lit the map together. Stanford’s d.school distilled five intuitive stages, while the UK Design Council unveiled the Double Diamond—handing engineers, teachers, and students everywhere a shared rhythm to co-create.',
+          zh: '2004年前后，斯坦福 d.school 成立，后来把教学凝练为共情、定义、构思、原型、测试五个模式；2005年，英国设计委员会发布双钻模型。从此，工程师、医生和学生都能沿着“先发散、再收敛”的节拍一起创新。',
+          en: 'Around 2004, Stanford’s d.school opened and later distilled its teaching into five modes—empathize, define, ideate, prototype, test. In 2005 the UK Design Council published the Double Diamond, giving engineers, doctors and students a shared diverge-then-converge rhythm.',
         },
         bg: 'linear-gradient(135deg, #7f1d1d 0%, #b83a3a 100%)',
         visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
@@ -1282,7 +869,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
               <animate attributeName="cx" values="48;160;272;384;496;48" dur="5s" repeatCount="indefinite"/>
             </circle>
           </g>
-          <text x="320" y="246" text-anchor="middle" font-size="13" font-weight="600" fill="#fee2e2" letter-spacing="0.06em">STANFORD d.school · 5 STAGES + DOUBLE DIAMOND</text>
+          <text x="320" y="246" text-anchor="middle" font-size="13" font-weight="600" fill="#fee2e2" letter-spacing="0.06em">d.school 5 MODES · DOUBLE DIAMOND (2005)</text>
         </svg>`,
       },
       {
@@ -1296,8 +883,8 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
           en: 'Local AI handles the friction so humans can focus on listening, judgment, and bold leaps.',
         },
         narration: {
-          zh: '今天，故事写到你眼前。AIDT 把本地大模型、实时转写与概念生图融入设计思维工作坊——当 AI 接管繁琐记录，人类便拥有了最奢侈的礼物：去倾听一声叹气，去构想一个更温柔的未来。',
-          en: 'Today, the next chapter opens with you. AIDT weaves local AI, live transcription, and instant visual renders into a seven-step studio—freeing humans from clerical noise to listen deeper, judge wisely, and imagine a kinder future.',
+          zh: '今天，故事写到你眼前。AIDT 把本地大模型、实时转写与概念生图融入“六步加最终报告”的工作坊：理解、共情、定义、创意、原型、测试。AI 接管繁琐记录，人类专注倾听与想象。',
+          en: 'Today, the next chapter opens with you. AIDT weaves local AI, live transcription and instant visuals into six steps plus a final report: understand, empathize, define, ideate, prototype, test—so humans can listen deeper and imagine boldly.',
         },
         bg: 'linear-gradient(135deg, #312e81 0%, #6d28d9 100%)',
         visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
@@ -1329,6 +916,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
   // =========================================================================
   {
     id: 'vid-diamond',
+    recordedAudio: ['zh', 'en'],
     title: {
       zh: '双钻模型：为什么必须先发散再收敛？',
       en: 'Double Diamond: Diverge Before Converge',
@@ -1462,6 +1050,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
   // =========================================================================
   {
     id: 'vid-mindset',
+    recordedAudio: ['zh', 'en'],
     title: {
       zh: '新手必学：设计思维 6 大核心 Mindset',
       en: '6 Essential Design Thinking Mindsets',
@@ -1605,6 +1194,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
   // =========================================================================
   {
     id: 'vid-interview',
+    recordedAudio: ['zh', 'en'],
     title: {
       zh: '如何做好一场不带偏见的同理心访谈',
       en: 'Running an Unbiased Empathy Interview',
@@ -1742,171 +1332,7 @@ export const MICRO_VIDEOS: MicroVideoItem[] = [
     ],
   },
 
-  // =========================================================================
-  // VIDEO 5: Crazy 8s + Storyboard in 10 Mins (Step 05)
-  // =========================================================================
-  {
-    id: 'vid-proto',
-    title: {
-      zh: 'Crazy 8s + Storyboard：10 分钟做出可测原型',
-      en: 'Crazy 8s + Storyboard in 10 Mins',
-    },
-    durationLabel: { zh: '00:40 · 4 幕动画', en: '00:40 · 4 Scenes' },
-    category: { zh: 'Step 04–05 实战', en: 'Step 04–05 Practice' },
-    voice: 'Cherry',
-    voiceLabel: { zh: 'Cherry · 导师女声', en: 'Cherry · Mentor Female' },
-    stepIndex: 4,
-    coverBg: 'linear-gradient(135deg, #065f46 0%, #1d4ed8 100%)',
-    coverSvg: `<svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
-      <g fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.4">
-        <rect x="36" y="34" width="56" height="50" rx="6"/>
-        <rect x="100" y="34" width="56" height="50" rx="6"/>
-        <rect x="164" y="34" width="56" height="50" rx="6"/>
-        <rect x="228" y="34" width="56" height="50" rx="6"/>
-        <rect x="36" y="94" width="56" height="50" rx="6"/>
-        <rect x="100" y="94" width="56" height="50" rx="6"/>
-        <rect x="164" y="94" width="56" height="50" rx="6"/>
-        <rect x="228" y="94" width="56" height="50" rx="6"/>
-      </g>
-      <circle cx="192" cy="119" r="9" fill="#fde047"/>
-      <text x="160" y="166" text-anchor="middle" font-size="11" font-weight="700" fill="#d1fae5" font-family="system-ui">8 MINS SKETCH → 6-FRAME STORYBOARD</text>
-    </svg>`,
-    scenes: [
-      {
-        durationSec: 10,
-        headline: {
-          zh: '第一步：折出 8 格，逼出第 5 格之后的魔法',
-          en: 'Step 1: Fold 8 Panels, Unlock Panel-Five Magic',
-        },
-        subtitle: {
-          zh: '别怕画得丑——用 60 秒倒计时和火柴人，把惯性脑海里的惊喜逼出来。',
-          en: 'Forget neat art—60-second stick-figure sprints push past obvious answers into breakthroughs.',
-        },
-        narration: {
-          zh: '别怕画得丑——拿起一张 A4 纸对折三次，我们就用疯狂八分钟打破大脑惯性。每六十秒画一个截然不同的解法：前两格往往很平庸，真正的魔法，总在第五到第八格悄然降临。',
-          en: 'Forget drawing beautifully—fold one sheet into eight panels and let Crazy 8s break your mental autopilot. One fresh sketch every sixty seconds: the first three feel obvious, while the real magic wakes up in panels five through eight.',
-        },
-        bg: 'linear-gradient(135deg, #064e3b 0%, #0f766e 100%)',
-        visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
-          <g transform="translate(80, 54)" fill="#ffffff" fill-opacity="0.14" stroke="#99f6e4" stroke-width="1.6">
-            <rect x="0" y="0" width="110" height="96" rx="10"/>
-            <rect x="124" y="0" width="110" height="96" rx="10"/>
-            <rect x="248" y="0" width="110" height="96" rx="10"/>
-            <rect x="372" y="0" width="110" height="96" rx="10"/>
-            <rect x="0" y="112" width="110" height="96" rx="10"/>
-            <rect x="124" y="112" width="110" height="96" rx="10"/>
-            <rect x="248" y="112" width="110" height="96" rx="10" fill="#fde047" fill-opacity="0.28" stroke="#fde047" stroke-width="2.4"/>
-            <rect x="372" y="112" width="110" height="96" rx="10"/>
-          </g>
-          <text x="135" y="108" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#1</text>
-          <text x="259" y="108" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#2</text>
-          <text x="383" y="108" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#3</text>
-          <text x="507" y="108" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#4</text>
-          <text x="135" y="220" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#5</text>
-          <text x="259" y="220" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#6</text>
-          <text x="383" y="220" text-anchor="middle" font-size="15" font-weight="800" fill="#fde047">#7 ★</text>
-          <text x="507" y="220" text-anchor="middle" font-size="14" font-weight="800" fill="#ccfbf1">#8</text>
-        </svg>`,
-      },
-      {
-        durationSec: 10,
-        headline: {
-          zh: '第二步：静默圆点投票，30 秒看见共识',
-          en: 'Step 2: Silent Dot-Voting, Clarity in 30 Seconds',
-        },
-        subtitle: {
-          zh: '草图上墙、每人三票静默落点，告别会议室拉锯，让好点子自己发光。',
-          en: 'Pin every sheet, place three quiet dots each, and let the sharpest idea rise effortlessly.',
-        },
-        narration: {
-          zh: '倒计时一响，立刻停笔上墙！每人两分钟讲清核心巧思，接着领三枚彩色圆点静默投票。没有无休止的拉锯争辩，三十秒内，团队最具共鸣的方向就会从墙面跃然而出。',
-          en: 'When the bell rings, pens down and sheets up. After crisp two-minute walkthroughs, everyone casts three silent dot votes—no endless debates, just thirty quiet seconds for the sharpest direction to rise off the wall.',
-        },
-        bg: 'linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%)',
-        visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
-          <rect x="74" y="76" width="144" height="168" rx="14" fill="#ffffff" fill-opacity="0.14" stroke="#93c5fd" stroke-width="1.6"/>
-          <rect x="248" y="64" width="144" height="192" rx="14" fill="#ffffff" fill-opacity="0.22" stroke="#fde047" stroke-width="2.6"/>
-          <rect x="422" y="76" width="144" height="168" rx="14" fill="#ffffff" fill-opacity="0.14" stroke="#93c5fd" stroke-width="1.6"/>
-
-          <text x="146" y="122" text-anchor="middle" font-size="14" font-weight="700" fill="#dbeafe">Idea A</text>
-          <text x="320" y="114" text-anchor="middle" font-size="16" font-weight="800" fill="#fde047">Idea B · TOP</text>
-          <text x="494" y="122" text-anchor="middle" font-size="14" font-weight="700" fill="#dbeafe">Idea C</text>
-
-          <circle cx="146" cy="186" r="9" fill="#f87171"/>
-          <circle cx="290" cy="186" r="10" fill="#fde047"/>
-          <circle cx="320" cy="186" r="10" fill="#fde047"/>
-          <circle cx="350" cy="186" r="10" fill="#fde047"/>
-          <circle cx="305" cy="214" r="10" fill="#34d399"/>
-          <circle cx="335" cy="214" r="10" fill="#34d399"/>
-          <circle cx="480" cy="186" r="9" fill="#f87171"/>
-          <circle cx="508" cy="186" r="9" fill="#f87171"/>
-        </svg>`,
-      },
-      {
-        durationSec: 10,
-        headline: {
-          zh: '第三步：像导演一样，用 6 格故事板拍出体验',
-          en: 'Step 3: Direct the Journey in 6 Storyboard Frames',
-        },
-        subtitle: {
-          zh: '无需一行代码，六个画面就能串联起“遇见—触碰—惊艳—解决”的完整瞬间。',
-          en: 'No code required—six frames turn a concept into a vivid, end-to-end human moment.',
-        },
-        narration: {
-          zh: '接下来，像电影导演一样画出六格故事板：用户从哪儿遇见它、第一步怎么触碰、哪一秒眼前一亮、烦恼又如何消散。无需一行代码，这六格画面本身就是最鲜活的可测原型。',
-          en: 'Now think like a film director and sketch a six-frame storyboard: where the user meets it, their first touch, the spark of delight, and the problem dissolved. Without one line of code, you hold a living prototype.',
-        },
-        bg: 'linear-gradient(135deg, #312e81 0%, #0f766e 100%)',
-        visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
-          <g transform="translate(64, 62)" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.5">
-            <rect x="0" y="0" width="156" height="86" rx="10"/>
-            <rect x="178" y="0" width="156" height="86" rx="10"/>
-            <rect x="356" y="0" width="156" height="86" rx="10"/>
-            <rect x="0" y="108" width="156" height="86" rx="10" stroke="#fde047" stroke-width="2.2"/>
-            <rect x="178" y="108" width="156" height="86" rx="10"/>
-            <rect x="356" y="108" width="156" height="86" rx="10" stroke="#6ee7b7" stroke-width="2.2"/>
-          </g>
-          <text x="142" y="110" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">1. 触发场景</text>
-          <text x="320" y="110" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">2. 首次接触</text>
-          <text x="498" y="110" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">3. 核心操作</text>
-          <text x="142" y="218" text-anchor="middle" font-size="13" font-weight="800" fill="#fde047">4. 惊艳瞬间 ★</text>
-          <text x="320" y="218" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">5. 问题解决</text>
-          <text x="498" y="218" text-anchor="middle" font-size="13" font-weight="800" fill="#6ee7b7">6. 持续回访</text>
-        </svg>`,
-      },
-      {
-        durationSec: 10,
-        headline: {
-          zh: '第四步：递到真实手里，伟大的产品是改出来的',
-          en: 'Step 4: Place It in Real Hands, Iterate to Brilliance',
-        },
-        subtitle: {
-          zh: '用 AIDT 一键生成概念图，在四象限反馈里听见每一次迟疑与惊喜。',
-          en: 'Render crisp visuals in AIDT, observe without defending, and turn live reactions into iteration.',
-        },
-        narration: {
-          zh: '在 AIDT 第五步里，一键把故事板化作精致概念图，再立刻递给真实用户试用。少辩解、多观察，把每次迟疑与惊喜收进四象限——伟大的产品，从来都是改出来的，不是想出来的。',
-          en: 'In AIDT Step 05, turn that storyboard into vivid concept visuals in one click, then place it straight into real hands. Defend less, observe more, and log every reaction—great products are never guessed right; they are iterated into brilliance.',
-        },
-        bg: 'linear-gradient(135deg, #065f46 0%, #4c1d95 100%)',
-        visualSvg: `<svg viewBox="0 0 640 320" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:'PingFang SC',system-ui,sans-serif;">
-          <rect x="130" y="56" width="180" height="96" rx="12" fill="#10b981" fill-opacity="0.24" stroke="#6ee7b7" stroke-width="1.8"/>
-          <text x="220" y="102" text-anchor="middle" font-size="26" font-weight="800" fill="#6ee7b7">+</text>
-          <text x="220" y="128" text-anchor="middle" font-size="12" fill="#ffffff">顺畅与亮点</text>
-
-          <rect x="330" y="56" width="180" height="96" rx="12" fill="#ef4444" fill-opacity="0.24" stroke="#fca5a5" stroke-width="1.8"/>
-          <text x="420" y="102" text-anchor="middle" font-size="26" font-weight="800" fill="#fca5a5">−</text>
-          <text x="420" y="128" text-anchor="middle" font-size="12" fill="#ffffff">卡点与质疑</text>
-
-          <rect x="130" y="168" width="180" height="96" rx="12" fill="#3b82f6" fill-opacity="0.24" stroke="#93c5fd" stroke-width="1.8"/>
-          <text x="220" y="214" text-anchor="middle" font-size="26" font-weight="800" fill="#93c5fd">?</text>
-          <text x="220" y="240" text-anchor="middle" font-size="12" fill="#ffffff">新产生疑问</text>
-
-          <rect x="330" y="168" width="180" height="96" rx="12" fill="#f59e0b" fill-opacity="0.24" stroke="#fde047" stroke-width="1.8"/>
-          <text x="420" y="214" text-anchor="middle" font-size="24" font-weight="800" fill="#fde047">✦</text>
-          <text x="420" y="240" text-anchor="middle" font-size="12" fill="#ffffff">现场新灵感</text>
-        </svg>`,
-      },
-    ],
-  },
 ];
+
+// All short videos: 4 foundation videos + one video per concept (see academyContent/).
+export const MICRO_VIDEOS: MicroVideoItem[] = [...FOUNDATION_VIDEOS, ...CONCEPT_VIDEOS];

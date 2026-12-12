@@ -238,6 +238,8 @@ export interface Workshop {
   title: string;
   teamName?: string;
   members?: string;
+  tags?: string[];
+  coverVersion?: string;
   createdAt: string;
   updatedAt: string;
   engine: {
@@ -264,6 +266,8 @@ export interface WorkshopSummary {
   updatedAt: string;
   confirmedCount: number;
   reportConfirmed: boolean;
+  tags?: string[];
+  coverUrl?: string;
 }
 
 export interface LocalModelInfo {

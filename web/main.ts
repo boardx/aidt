@@ -3,7 +3,7 @@ import { marked } from 'marked';
 import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, WorkshopSummary } from './types';
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
-import { openStepMethodModal, renderAcademyPage } from './academy';
+import { openStepMethodModal, renderAcademyPage, renderAcademyConceptChipsHtml, bindAcademyConceptChips } from './academy';
 import { narratorVoice, narratorSelectHtml, FacilitatorVoiceController, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
@@ -340,6 +340,9 @@ let storyboardGenProgress = { current: 0, total: 0 };
 let storyboardCancelRequested = false;
 let storyboardUsePrevRef = false;
 let storyboardCountDraft: number | null = null;
+let sbFocusIdx = 0;
+let storyboardGeneratingIdx: number | null = null;
+const sbEdits = new Map<string, { title: string; desc: string; prompt: string }>();
 let pptGenStatus = '';
 let pptGenProgress = { current: 0, total: 0 };
 let pptCancelRequested = false;
@@ -904,10 +907,10 @@ const autoPersonaPhotoAttempted = new Set<string>();
 
 function getSavedRightPanePct(): number {
   try {
-    const raw = Number(localStorage.getItem('aidt_right_pane_pct'));
-    if (Number.isFinite(raw) && raw >= 26 && raw <= 74) return raw;
+    const raw = Number(localStorage.getItem('aidt_right_pane_pct_v2'));
+    if (Number.isFinite(raw) && raw >= 24 && raw <= 74) return raw;
   } catch {}
-  return 44;
+  return 33.3;
 }
 
 function bindStageResizer() {
@@ -920,9 +923,9 @@ function bindStageResizer() {
   handle.dataset.bound = '1';
 
   handle.addEventListener('dblclick', () => {
-    work.style.setProperty('--right-pane-pct', '44%');
+    work.style.setProperty('--right-pane-pct', '33.3%');
     try {
-      localStorage.setItem('aidt_right_pane_pct', '44');
+      localStorage.setItem('aidt_right_pane_pct_v2', '33.3');
     } catch {}
   });
 
@@ -935,7 +938,7 @@ function bindStageResizer() {
       const rect = work.getBoundingClientRect();
       if (rect.width <= 0) return;
       const rightPx = rect.right - e.clientX;
-      latestPct = Math.round(Math.max(26, Math.min(74, (rightPx / rect.width) * 100)) * 10) / 10;
+      latestPct = Math.round(Math.max(24, Math.min(74, (rightPx / rect.width) * 100)) * 10) / 10;
       work.style.setProperty('--right-pane-pct', `${latestPct}%`);
     };
 
@@ -944,7 +947,7 @@ function bindStageResizer() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       try {
-        localStorage.setItem('aidt_right_pane_pct', String(latestPct));
+        localStorage.setItem('aidt_right_pane_pct_v2', String(latestPct));
       } catch {}
     };
 
@@ -1763,8 +1766,11 @@ async function startLocalOllama() {
 }
 
 // --- Navigation ---
+let lastWorkPage: number | null = null;
+
 async function go(target: number) {
   if (!workshop && target !== 8 && target !== -2) return;
+  if (page !== 8 && page !== 9 && (target === 8 || target === 9)) lastWorkPage = page;
   if (
     dirtyCard &&
     !(await showConfirmDialog(
@@ -1905,7 +1911,8 @@ function renderTopbar() {
           <img src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
         </div>
       </div>
-      ${workshop && page !== -2 ? `<button type="button" class="topbar-team-pill" id="bc-lobby" title="${t('切换小组 / 项目', 'Switch Team / Project')}">${escapeHtml(teamOrTitle)}</button>` : ''}
+      ${workshop && page !== -2 && page !== 8 && page !== 9 ? `<button type="button" class="topbar-back-btn" id="bc-back" title="${escapeHtml(page === -1 ? t('返回项目列表', 'Back to Projects') : t('返回项目总览', 'Back to Overview'))}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg><span>${page === -1 ? t('项目列表', 'Projects') : t('总览', 'Overview')}</span></button>` : ''}
+      ${(page === 8 || page === 9) ? `<button type="button" class="topbar-back-btn" id="bc-back-generic" title="${t('返回', 'Back')}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg><span>${t('返回', 'Back')}</span></button>` : ''}
     </div>
     ${miniHexDockHtml}
     <div class="topbar-right">
@@ -1942,7 +1949,19 @@ function renderTopbar() {
     ev.stopPropagation();
     if (moreMenu) moreMenu.hidden = !moreMenu.hidden;
   });
-  document.addEventListener('click', closeMore, { once: true });
+  if (!(window as unknown as { __aidtMoreMenuBound?: boolean }).__aidtMoreMenuBound) {
+    (window as unknown as { __aidtMoreMenuBound?: boolean }).__aidtMoreMenuBound = true;
+    const closeAnyMoreMenu = (ev: Event) => {
+      const menu = document.getElementById('topbar-more-menu');
+      if (!menu || menu.hidden) return;
+      const wrap = menu.closest('.topbar-more-wrap');
+      if (wrap && ev.target instanceof Node && wrap.contains(ev.target) && !(ev.target as HTMLElement).closest('#topbar-more-menu button')) return;
+      menu.hidden = true;
+    };
+    document.addEventListener('pointerdown', closeAnyMoreMenu, true);
+    window.addEventListener('blur', () => { const m = document.getElementById('topbar-more-menu'); if (m) m.hidden = true; });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = document.getElementById('topbar-more-menu'); if (m) m.hidden = true; } });
+  }
 
   topbarEl.querySelectorAll<HTMLButtonElement>('[data-top-step]').forEach((btn) => {
     btn.addEventListener('click', () => go(Number(btn.dataset.topStep)));
@@ -1963,7 +1982,8 @@ function renderTopbar() {
     render();
   });
   topbarEl.querySelector('#nav-home')?.addEventListener('click', () => go(-2));
-  topbarEl.querySelector('#bc-lobby')?.addEventListener('click', () => go(-2));
+  topbarEl.querySelector('#bc-back')?.addEventListener('click', () => go(page === -1 ? -2 : -1));
+  topbarEl.querySelector('#bc-back-generic')?.addEventListener('click', () => go(workshop && lastWorkPage !== null ? lastWorkPage : -2));
   topbarEl.querySelector('#btn-lobby')?.addEventListener('click', () => { closeMore(); go(-2); });
   topbarEl.querySelector('#btn-overview')?.addEventListener('click', () => go(-1));
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
@@ -2080,33 +2100,6 @@ function renderDrawer() {
         </details>
         <div class="actions" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
           <button id="drawer-open-models" class="primary" type="button">${t('📦 打开本地模型管理（下载 / 断点续传）', '📦 Open Local Model Manager (Download / Resume)')}</button>
-        </div>
-      </div>
-      <div class="drawer-card">
-        <h3>
-          <span>${t('工作坊项目管理', 'Workshop Manager')}</span>
-          <button id="ws-new" class="primary" style="padding:4px 10px;font-size:12px">${t('+ 新建工作坊', '+ New Workshop')}</button>
-        </h3>
-        <div class="form-row">
-          <label style="flex:1">
-            ${t('当前工作坊名称', 'Current Workshop Name')}
-            <input id="ws-title-input" type="text" value="${escapeHtml(workshop.title)}" />
-          </label>
-          <button id="ws-save-title">${t('保存名称', 'Save Name')}</button>
-        </div>
-        <div class="ws-list">
-          ${workshops
-            .map((w) => {
-              const completed = w.confirmedCount + (w.reportConfirmed ? 1 : 0);
-              return `
-            <div class="ws-item ${w.id === workshop?.id ? 'active' : ''}">
-              <span><strong>${escapeHtml(w.title)}</strong> · ${t(`${completed}/7 步`, `${completed}/7 steps`)}${w.reportConfirmed ? t(' · 已成稿', ' · Report Done') : ''}</span>
-              <div>
-                ${w.id !== workshop?.id ? `<button data-load-ws="${w.id}" style="padding:3px 8px;font-size:12px">${t('切换', 'Switch')}</button>` : `<small style="color:var(--ok)">${t('当前', 'Active')}</small>`}
-              </div>
-            </div>`;
-            })
-            .join('')}
         </div>
       </div>
     </div>
@@ -2542,7 +2535,7 @@ function renderArtifactPanelHtml(indexes: number[], stepIdx?: number): string {
             <button data-pdf="${i}" class="${editingCard && selectedCard === i ? '' : 'primary'}">${t('导出 PDF', 'Export PDF')}</button>
           </div>
           <div class="status-line" role="status"></div>
-          <iframe class="artifact-frame" title="${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}${t('预览', ' Preview')}" scrolling="no"></iframe>
+          <div class="artifact-scale"><iframe class="artifact-frame" title="${escapeHtml(tArtifactTitle(CARD_TITLES[i]))}${t('预览', ' Preview')}" scrolling="no"></iframe></div>
         </section>
       `
         )
@@ -2568,15 +2561,38 @@ function mountArtifactIframes() {
       frame.onload = () => {
         const doc = frame.contentDocument;
         if (!doc) return;
+        // Fit-to-width: render the card at a comfortable design width and scale it down
+        // so it stays legible when the output panel is narrow (default 1/3 of the screen).
+        const ARTIFACT_DESIGN_W = 780;
+        const wrap = frame.parentElement as HTMLElement | null;
         const resizeFrame = () => {
+          const avail = Math.max(240, wrap?.clientWidth || frame.clientWidth || ARTIFACT_DESIGN_W);
+          const designW = Math.max(ARTIFACT_DESIGN_W, avail);
+          const scale = avail / designW;
+          frame.style.width = `${designW}px`;
+          frame.style.transformOrigin = '0 0';
+          frame.style.transform = scale < 0.999 ? `scale(${scale})` : '';
           const articles = Array.from(doc.querySelectorAll('article'));
+          let h = 420;
           if (articles.length > 0) {
             const lastBottom = Math.ceil(articles[articles.length - 1].getBoundingClientRect().bottom + 24);
             const bodyH = Math.ceil((doc.body?.scrollHeight || 0) + 16);
-            frame.style.height = Math.max(420, lastBottom, bodyH) + 'px';
+            h = Math.max(420, lastBottom, bodyH);
           }
+          frame.style.height = h + 'px';
+          if (wrap) wrap.style.height = `${Math.ceil(h * scale)}px`;
         };
         resizeFrame();
+        if (wrap && 'ResizeObserver' in window) {
+          let lastW = 0;
+          const ro = new ResizeObserver(() => {
+            if (!frame.isConnected) { ro.disconnect(); return; }
+            if (Math.abs(wrap.clientWidth - lastW) < 2) return;
+            lastW = wrap.clientWidth;
+            requestAnimationFrame(resizeFrame);
+          });
+          ro.observe(wrap);
+        }
         if (idx === 6) {
           doc.querySelectorAll<HTMLButtonElement>('.proto-filter-chip').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -2968,52 +2984,107 @@ function formatUpdatedDate(iso: string): string {
 // --- Team & Project Lobby Page ---
 let lobbyFilter: 'all' | 'active' | 'done' = 'all';
 
+let lobbyTagFilter = '';
+
+const DT_STEP_COLORS: Array<[string, string]> = [
+  ['#4f46e5', '#6366f1'],
+  ['#2563eb', '#60a5fa'],
+  ['#16a34a', '#22c55e'],
+  ['#ea580c', '#f59e0b'],
+  ['#e11d48', '#f97316'],
+  ['#991b1b', '#dc2626'],
+];
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Deterministic, on-brand default project cover (6-step palette + hexagon motif). */
+function defaultCoverDataUri(seed: string, label: string): string {
+  const h = hashString(seed || label || 'aidt');
+  const [c1, c2] = DT_STEP_COLORS[h % DT_STEP_COLORS.length];
+  const glyph = escapeHtml((label || 'A').trim().charAt(0) || 'A');
+  const hex = (cx: number, cy: number, r: number, op: number) => {
+    const pts = Array.from({ length: 6 }, (_, k) => {
+      const a = (Math.PI / 3) * k + Math.PI / 6;
+      return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
+    }).join(' ');
+    return `<polygon points="${pts}" fill="#ffffff" fill-opacity="${op}"/>`;
+  };
+  const ox = (h >> 4) % 120;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/>${hex(470 + ox / 3, 90, 120, 0.12)}${hex(560, 260, 80, 0.1)}${hex(120 - ox / 4, 300, 90, 0.08)}${hex(330, 40, 46, 0.1)}<text x="54" y="226" font-family="PingFang SC, -apple-system, sans-serif" font-size="150" font-weight="800" fill="#ffffff" fill-opacity="0.92">${glyph}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function renderHexProgressHtml(done: number, total = 6): string {
+  const items = Array.from({ length: total }, (_, i) => {
+    const on = i < done;
+    return `<svg class="hexp-cell ${on ? 'is-on' : ''}" viewBox="0 0 24 26" aria-hidden="true"><polygon points="12,1 23,7 23,19 12,25 1,19 1,7"/>${on ? '<path d="M7.5 13.2l3 3 6-6.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' : `<text x="12" y="16.6" text-anchor="middle">${i + 1}</text>`}</svg>`;
+  }).join('');
+  return `<div class="hexp" title="${t(`已完成 ${done} / ${total} 步`, `${done} / ${total} steps done`)}">${items}<span class="hexp-label tabular-nums">${done}/${total}</span></div>`;
+}
+
+function splitMembers(raw?: string): string[] {
+  return (raw || '')
+    .split(/[,，、;；\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function allLobbyTags(): string[] {
+  const set = new Map<string, number>();
+  for (const w of workshops) for (const tg of w.tags || []) set.set(tg, (set.get(tg) || 0) + 1);
+  return [...set.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+}
+
 function renderLobbyTeamGridHtml(list: WorkshopSummary[], query: string): string {
   if (!list.length) {
-    return query || lobbyFilter !== 'all'
-      ? `<p class="models-empty">${t(`未找到符合条件的小组或项目。`, `No matching teams or projects found.`)}</p>`
-      : `<p class="models-empty">${t('暂无已保存的小组项目，请在上方创建一个新小组开始工作坊。', 'No saved teams yet. Create a new team above to start your workshop.')}</p>`;
+    return query || lobbyFilter !== 'all' || lobbyTagFilter
+      ? `<p class="models-empty">${t('未找到符合条件的项目。', 'No matching projects found.')}</p>`
+      : `<div class="lobby-empty"><p>${t('还没有项目。点击右上角「新建项目」开始你的第一次设计思维工作坊。', 'No projects yet. Click “New Project” to start your first workshop.')}</p></div>`;
   }
   return `<div class="team-grid">
     ${list
       .map((w) => {
         const isActive = w.id === workshop?.id;
-        const displayName = w.teamName?.trim() || w.title;
-        const showProjectTitle = Boolean(w.teamName?.trim() && w.title && w.title !== w.teamName.trim());
-        const completedSteps = w.confirmedCount + (w.reportConfirmed ? 1 : 0);
-        const pct = Math.round((completedSteps / 7) * 100);
-        const memberChips = (w.members || '')
-          .split(/[,，、\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 5);
+        const title = w.title || w.teamName || t('未命名项目', 'Untitled');
+        const team = w.teamName?.trim() && w.teamName.trim() !== title ? w.teamName.trim() : '';
+        const done = Math.min(6, w.confirmedCount);
+        const members = splitMembers(w.members);
+        const cover = w.coverUrl || defaultCoverDataUri(w.id, title);
+        const tags = (w.tags || []).slice(0, 4);
         return `
-          <article class="team-card ${isActive ? 'active' : ''}" data-team-id="${escapeHtml(w.id)}">
-            <div class="team-card-head" data-card-enter="${escapeHtml(w.id)}" style="cursor:pointer">
-              <h3>${escapeHtml(displayName)}</h3>
-              ${isActive ? `<span class="team-current-tag">${t('当前', 'Active')}</span>` : ''}
+          <article class="team-card pcard ${isActive ? 'active' : ''}" data-team-id="${escapeHtml(w.id)}">
+            <div class="pcard-cover" data-card-enter="${escapeHtml(w.id)}">
+              <img src="${escapeHtml(cover)}" alt="" loading="lazy" />
+              ${w.reportConfirmed ? `<span class="pcard-badge">${t('✓ 已成稿', '✓ Report Done')}</span>` : isActive ? `<span class="pcard-badge is-current">${t('当前', 'Active')}</span>` : ''}
             </div>
-            ${showProjectTitle ? `<p class="team-project-title" data-card-enter="${escapeHtml(w.id)}" style="cursor:pointer">${escapeHtml(w.title)}</p>` : ''}
-            ${
-              memberChips.length
-                ? `<div class="team-member-chips">${memberChips.map((m) => `<span class="member-chip">👤 ${escapeHtml(m)}</span>`).join('')}</div>`
-                : ''
-            }
-            <div class="team-progress-row">
-              <div class="team-progress-bar" title="${t(`总进度 ${pct}%`, `Overall progress ${pct}%`)}">
-                <div class="team-progress-fill" style="width:${pct}%"></div>
+            <div class="pcard-body">
+              <h3 class="pcard-title" data-card-enter="${escapeHtml(w.id)}" title="${escapeHtml(title)}">${escapeHtml(title)}</h3>
+              ${team ? `<div class="pcard-team">${escapeHtml(team)}</div>` : ''}
+              ${
+                members.length
+                  ? `<div class="pcard-members">${members
+                      .slice(0, 4)
+                      .map((m) => `<span class="pcard-member"><i style="background:${DT_STEP_COLORS[hashString(m) % 6][0]}">${escapeHtml(m.charAt(0))}</i>${escapeHtml(m)}</span>`)
+                      .join('')}${members.length > 4 ? `<span class="pcard-member more">+${members.length - 4}</span>` : ''}</div>`
+                  : `<div class="pcard-members is-empty">${t('未填写成员', 'No members yet')}</div>`
+              }
+              ${tags.length ? `<div class="pcard-tags">${tags.map((tg) => `<button type="button" class="pcard-tag" data-tag-pick="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`).join('')}</div>` : ''}
+              <div class="pcard-foot">
+                ${renderHexProgressHtml(done)}
+                <span class="team-updated">${escapeHtml(formatUpdatedDate(w.updatedAt))}</span>
               </div>
-              <span class="team-progress-pct tabular-nums">${pct}%</span>
-            </div>
-            <div class="team-meta">
-              <span class="${completedSteps >= 7 ? 'badge-ok' : 'badge-muted'}">${t(`已完成 ${completedSteps} / 7 步`, `${completedSteps} / 7 steps done`)}</span>
-              ${w.reportConfirmed ? `<span class="badge-ok">${t('✓ 报告已确认', '✓ Report Done')}</span>` : ''}
-              <span class="team-updated">${t('更新于 ', 'Updated ')}${escapeHtml(formatUpdatedDate(w.updatedAt))}</span>
-            </div>
-            <div class="team-card-actions">
-              <button type="button" class="primary" data-enter-ws="${escapeHtml(w.id)}">${t('进入工作坊 →', 'Enter Workshop →')}</button>
-              <button type="button" data-rename-ws="${escapeHtml(w.id)}">${t('重命名', 'Rename')}</button>
-              <button type="button" class="ghost team-delete-btn" data-delete-ws="${escapeHtml(w.id)}">${t('删除', 'Delete')}</button>
+              <div class="team-card-actions pcard-actions">
+                <button type="button" class="primary" data-enter-ws="${escapeHtml(w.id)}">${t('进入', 'Open')}</button>
+                <button type="button" class="ghost" data-rename-ws="${escapeHtml(w.id)}">${t('编辑', 'Edit')}</button>
+                <button type="button" class="ghost team-delete-btn" data-delete-ws="${escapeHtml(w.id)}">${t('删除', 'Delete')}</button>
+              </div>
             </div>
           </article>
         `;
@@ -3022,87 +3093,292 @@ function renderLobbyTeamGridHtml(list: WorkshopSummary[], query: string): string
   </div>`;
 }
 
+async function fileToResizedDataUrl(file: File, maxSide = 1280): Promise<string> {
+  const raw: string = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ''));
+    r.onerror = () => reject(new Error(t('读取图片失败', 'Failed to read image')));
+    r.readAsDataURL(file);
+  });
+  const img = new Image();
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error(t('图片格式不支持', 'Unsupported image')));
+    img.src = raw;
+  });
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+/** New / Edit project modal: name, team, members, tags, cover (default · AI-generate · upload). */
+function openProjectModal(editId?: string) {
+  const existing = editId ? workshops.find((w) => w.id === editId) : undefined;
+  document.getElementById('project-modal')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'project-modal';
+  overlay.className = 'pm-overlay';
+  let tags: string[] = [...(existing?.tags || [])];
+  let coverData: string | null = null; // data URL chosen in this session
+  let coverCleared = false;
+  let generating = false;
+  const seed = existing?.id || `new-${Date.now()}`;
+  const suggestions = allLobbyTags();
+
+  overlay.innerHTML = `
+    <div class="pm-dialog" role="dialog" aria-modal="true">
+      <div class="pm-head">
+        <h2>${existing ? t('编辑项目', 'Edit Project') : t('新建项目', 'New Project')}</h2>
+        <button type="button" class="pm-close" data-pm-close aria-label="${t('关闭', 'Close')}">✕</button>
+      </div>
+      <div class="pm-body">
+        <div class="pm-cover">
+          <div class="pm-cover-frame" id="pm-cover-frame">
+            <img id="pm-cover-img" alt="" />
+            <div class="pm-cover-loading" id="pm-cover-loading" hidden><span class="pm-spinner"></span><em id="pm-cover-loading-text">${t('正在用本地图片模型生成封面…', 'Generating cover with local image model…')}</em></div>
+          </div>
+          <div class="pm-cover-actions">
+            <button type="button" class="primary" id="pm-gen">${t('✨ AI 生成封面', '✨ Generate with AI')}</button>
+            <button type="button" class="ghost" id="pm-upload">${t('上传图片', 'Upload')}</button>
+            <button type="button" class="ghost" id="pm-reset">${t('默认封面', 'Default')}</button>
+            <input type="file" id="pm-file" accept="image/*" hidden />
+          </div>
+          <p class="pm-hint" id="pm-cover-hint">${t('默认封面会根据项目名称自动生成；也可以让 AI 按名称画一张。', 'A default cover is generated from the name; or let AI draw one.')}</p>
+        </div>
+        <div class="pm-fields">
+          <label class="pm-field">
+            <span>${t('项目名称', 'Project Name')} <em>*</em></span>
+            <input id="pm-title" type="text" maxlength="80" placeholder="${t('例如：校园静音自习舱', 'e.g., Quiet Study Pods on Campus')}" value="${escapeHtml(existing?.title || '')}" />
+          </label>
+          <label class="pm-field">
+            <span>${t('小组名称', 'Team Name')}</span>
+            <input id="pm-team" type="text" maxlength="40" placeholder="${t('例如：第 1 组 · 静谧空间', 'e.g., Team 1')}" value="${escapeHtml(existing?.teamName || '')}" />
+          </label>
+          <label class="pm-field">
+            <span>${t('小组成员', 'Members')}</span>
+            <input id="pm-members" type="text" placeholder="${t('用逗号或空格分隔，例如：张三、李四、王五', 'Comma separated, e.g., Alice, Bob')}" value="${escapeHtml(existing?.members || '')}" />
+          </label>
+          <div class="pm-field">
+            <span>${t('标签', 'Tags')}</span>
+            <div class="pm-tags" id="pm-tags">
+              <input id="pm-tag-input" type="text" maxlength="16" placeholder="${t('输入标签后回车', 'Type and press Enter')}" />
+            </div>
+            ${suggestions.length ? `<div class="pm-tag-suggest">${suggestions.slice(0, 10).map((s) => `<button type="button" class="pm-tag-sug" data-sug="${escapeHtml(s)}">#${escapeHtml(s)}</button>`).join('')}</div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="pm-foot">
+        <button type="button" class="ghost" data-pm-close>${t('取消', 'Cancel')}</button>
+        <button type="button" class="accent" id="pm-submit">${existing ? t('保存', 'Save') : t('创建并进入 →', 'Create & Open →')}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const $ = <T extends HTMLElement>(sel: string) => overlay.querySelector(sel) as T;
+  const titleInput = $<HTMLInputElement>('#pm-title');
+  const coverImg = $<HTMLImageElement>('#pm-cover-img');
+  const tagBox = $<HTMLDivElement>('#pm-tags');
+  const tagInput = $<HTMLInputElement>('#pm-tag-input');
+  const genBtn = $<HTMLButtonElement>('#pm-gen');
+
+  const refreshCover = () => {
+    if (coverData) coverImg.src = coverData;
+    else if (existing?.coverUrl && !coverCleared) coverImg.src = existing.coverUrl;
+    else coverImg.src = defaultCoverDataUri(seed, titleInput.value.trim() || t('新项目', 'New'));
+  };
+  const renderTags = () => {
+    tagBox.querySelectorAll('.pm-tag').forEach((el) => el.remove());
+    tags.forEach((tg, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'pm-tag';
+      chip.innerHTML = `#${escapeHtml(tg)}<button type="button" aria-label="remove">×</button>`;
+      chip.querySelector('button')!.addEventListener('click', () => {
+        tags.splice(i, 1);
+        renderTags();
+      });
+      tagBox.insertBefore(chip, tagInput);
+    });
+  };
+  const addTag = (raw: string) => {
+    const v = raw.trim().replace(/^#/, '').slice(0, 16);
+    if (v && !tags.includes(v) && tags.length < 8) tags.push(v);
+    renderTags();
+  };
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !generating) {
+      e.stopPropagation();
+      close();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  overlay.addEventListener('pointerdown', (e) => {
+    if (e.target === overlay && !generating) close();
+  });
+  overlay.querySelectorAll('[data-pm-close]').forEach((b) => b.addEventListener('click', close));
+  titleInput.addEventListener('input', () => {
+    if (!coverData && (coverCleared || !existing?.coverUrl)) refreshCover();
+  });
+  tagInput.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ',' || e.key === '，') && tagInput.value.trim()) {
+      e.preventDefault();
+      addTag(tagInput.value);
+      tagInput.value = '';
+    } else if (e.key === 'Backspace' && !tagInput.value && tags.length) {
+      tags.pop();
+      renderTags();
+    }
+  });
+  tagInput.addEventListener('blur', () => {
+    if (tagInput.value.trim()) {
+      addTag(tagInput.value);
+      tagInput.value = '';
+    }
+  });
+  overlay.querySelectorAll<HTMLButtonElement>('[data-sug]').forEach((b) =>
+    b.addEventListener('click', () => addTag(b.dataset.sug || ''))
+  );
+
+  $('#pm-upload').addEventListener('click', () => $<HTMLInputElement>('#pm-file').click());
+  $<HTMLInputElement>('#pm-file').addEventListener('change', async (e) => {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      coverData = await fileToResizedDataUrl(f);
+      refreshCover();
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+    }
+  });
+  $('#pm-reset').addEventListener('click', () => {
+    coverData = null;
+    coverCleared = true;
+    refreshCover();
+  });
+  genBtn.addEventListener('click', async () => {
+    const name = titleInput.value.trim();
+    if (!name) {
+      titleInput.focus();
+      showToast(t('请先填写项目名称，AI 会根据名称生成封面', 'Enter a project name first'), 'error');
+      return;
+    }
+    generating = true;
+    genBtn.disabled = true;
+    $('#pm-cover-loading').hidden = false;
+    try {
+      type R = { ok: boolean; isBlack?: boolean; dataUrl: string; message: string; jobId?: string };
+      const prompt = `${name}，项目封面插画，简洁扁平矢量风格，柔和明亮的配色，干净留白，构图居中，无文字，无字母，无水印`;
+      const init = await api<R>('/api/image/test', {
+        method: 'POST',
+        body: JSON.stringify({ port: imagePort, imageBackend, prompt, asyncJob: true }),
+      });
+      const res = init.jobId ? await pollAsyncJobWithProgress<R>(init.jobId, undefined, 300_000) : init;
+      if (!res.ok || res.isBlack || !res.dataUrl) throw new Error(res.message || t('生成失败', 'Generation failed'));
+      coverData = res.dataUrl;
+      refreshCover();
+    } catch (err) {
+      showToast(t(`封面生成失败：${(err as Error).message}（请在模型管理中安装图片模型）`, `Cover generation failed: ${(err as Error).message}`), 'error');
+    } finally {
+      generating = false;
+      genBtn.disabled = false;
+      $('#pm-cover-loading').hidden = true;
+    }
+  });
+
+  $('#pm-submit').addEventListener('click', async () => {
+    const title = titleInput.value.trim();
+    if (!title) {
+      titleInput.focus();
+      return;
+    }
+    if (tagInput.value.trim()) addTag(tagInput.value);
+    const payload: Record<string, unknown> = {
+      title,
+      teamName: $<HTMLInputElement>('#pm-team').value.trim(),
+      members: $<HTMLInputElement>('#pm-members').value.trim(),
+      tags,
+    };
+    if (coverData) payload.coverImage = coverData;
+    else if (coverCleared && existing) payload.coverImage = '';
+    const btn = $<HTMLButtonElement>('#pm-submit');
+    btn.disabled = true;
+    try {
+      if (existing) {
+        const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>(`/api/workshops/${existing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        workshops = res.workshops;
+        if (workshop?.id === existing.id) workshop = res.workshop;
+        close();
+        render();
+      } else {
+        const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>('/api/workshops', {
+          method: 'POST',
+          body: JSON.stringify({ ...payload, engine: currentEnginePayload() }),
+        });
+        workshop = res.workshop;
+        workshops = res.workshops;
+        step2SubStage = null;
+        stopInterviewRecording(false);
+        interviewTranscriptDraft = null;
+        clearAllInputDrafts();
+        close();
+        await go(-1);
+      }
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+      btn.disabled = false;
+    }
+  });
+
+  renderTags();
+  refreshCover();
+  window.setTimeout(() => titleInput.focus(), 30);
+}
+
 function renderLobby() {
   const query = lobbySearch.trim().toLowerCase();
   const isWorkshopDone = (w: WorkshopSummary) => w.confirmedCount >= 6 && Boolean(w.reportConfirmed);
   const doneCount = workshops.filter(isWorkshopDone).length;
   const activeCount = workshops.length - doneCount;
+  const tagList = allLobbyTags();
+  if (lobbyTagFilter && !tagList.includes(lobbyTagFilter)) lobbyTagFilter = '';
   const filterList = (q: string) =>
     workshops.filter((w) => {
       if (lobbyFilter === 'done' && !isWorkshopDone(w)) return false;
       if (lobbyFilter === 'active' && isWorkshopDone(w)) return false;
+      if (lobbyTagFilter && !(w.tags || []).includes(lobbyTagFilter)) return false;
       if (!q) return true;
-      return `${w.teamName || ''} ${w.title || ''} ${w.members || ''}`.toLowerCase().includes(q);
+      return `${w.teamName || ''} ${w.title || ''} ${w.members || ''} ${(w.tags || []).join(' ')}`.toLowerCase().includes(q);
     });
   const filteredWorkshops = filterList(query);
 
-  const preset1 = t('校园出行优化', 'Campus Commute Experience');
-  const preset2 = t('智慧图书馆体验', 'Smart Library Experience');
-  const preset3 = t('社区适老化改造', 'Age-Friendly Community Design');
-
   appEl.className = 'lobby-wrap';
   appEl.innerHTML = `
-    <div class="hero lobby-hero">
-      <div class="lobby-hero-main">
+    <div class="lobby-top">
+      <div class="lobby-top-main">
         <span class="hero-tag">${t('中国传媒大学 · 设计思维学院 · Powered by WorkspaceX', 'CUC School of Design Thinking · Powered by WorkspaceX')}</span>
-        <h1>${t('小组与项目工作台', 'Teams & Workshop Lobby')}</h1>
-        <p>${t('每个小组拥有独立的设计思维工作坊空间、对话记录、标准卡片产物与六章项目报告，创建或选择小组即可进入对应工作坊。', 'Each team gets a dedicated Design Thinking workspace with conversation logs, printable artifact cards, and a 6-chapter project report.')}</p>
+        <h1>${t('我的项目', 'My Projects')}</h1>
+        <p class="lobby-top-sub">${t(`共 ${workshops.length} 个项目 · 进行中 ${activeCount} · 已完成 ${doneCount}`, `${workshops.length} projects · ${activeCount} in progress · ${doneCount} done`)}</p>
       </div>
-      <div class="lobby-stats-strip">
-        <div class="lobby-stat"><strong class="tabular-nums">${workshops.length}</strong><span>${t('全部小组', 'Total Teams')}</span></div>
-        <div class="lobby-stat"><strong class="tabular-nums">${activeCount}</strong><span>${t('进行中', 'In Progress')}</span></div>
-        <div class="lobby-stat"><strong class="tabular-nums" style="color:var(--ok)">${doneCount}</strong><span>${t('已完成 7 步', '7/7 Done')}</span></div>
+      <div class="lobby-top-actions">
+        <button type="button" class="ghost lobby-learn-btn" id="lobby-open-academy">${t('📚 学习中心', '📚 Learning Hub')}</button>
+        <button type="button" class="accent lobby-new-btn" id="btn-lobby-new">${t('＋ 新建项目', '＋ New Project')}</button>
       </div>
     </div>
-
-    <div class="lobby-learn-banner" id="lobby-open-academy" role="button" tabindex="0">
-      <div>
-        <strong>${t('📚 初次接触设计思维？进入「设计思维学习中心」边学边练', '📚 New to Design Thinking? Explore the Learning Hub')}</strong>
-        <span>${t('图文掌握 55 年发展史、6 大 Mindset、双钻框架、10 大工具方法与 5 支 60 秒离线动画短视频 →', 'Visual history, 6 Mindsets, Double Diamond framework, 10 methods & 5 animated micro-videos →')}</span>
-      </div>
-      <span class="badge-next">${t('开始学习 →', 'Start Learning →')}</span>
-    </div>
-
-    <details class="lobby-create-card" ${workshops.length === 0 ? 'open' : ''}>
-      <summary class="lobby-section-head lobby-create-summary">
-        <div>
-          <h2>${t('+ 创建新小组 / 项目', '+ Create New Team / Project')}</h2>
-          <small>${t('创建后将自动为该小组初始化全新的设计思维工作坊进度', 'Automatically initializes a fresh Design Thinking workshop for this team')}</small>
-        </div>
-        <span class="lobby-create-toggle">${t('展开 / 收起 ▾', 'Toggle ▾')}</span>
-      </summary>
-      <form id="lobby-create-form" style="margin-top:12px">
-        <div class="lobby-form-grid">
-          <label>
-            <span>${t('小组名称 *', 'Team Name *')}</span>
-            <input id="lobby-team-name" type="text" required placeholder="${t('例如：第 1 组 · 创新先锋队', 'e.g., Team 1 · Innovators')}" />
-          </label>
-          <label>
-            <span>${t('项目主题（可选）', 'Project Topic (Optional)')}</span>
-            <input id="lobby-project-title" type="text" placeholder="${t('例如：校园低碳出行体验优化', 'e.g., Campus Low-Carbon Commute')}" />
-          </label>
-          <label>
-            <span>${t('小组成员（可选）', 'Team Members (Optional)')}</span>
-            <input id="lobby-members" type="text" placeholder="${t('例如：张三、李四、王五', 'e.g., Alice, Bob, Carol')}" />
-          </label>
-        </div>
-        <div class="field-pills" style="margin-top:10px;margin-bottom:4px">
-          <span style="font-size:12px;color:var(--muted);align-self:center">${t('快速填入参考主题：', 'Quick Sample Topics:')}</span>
-          <button type="button" class="field-pill" data-topic-preset="${escapeHtml(preset1)}">${escapeHtml(preset1)}</button>
-          <button type="button" class="field-pill" data-topic-preset="${escapeHtml(preset2)}">${escapeHtml(preset2)}</button>
-          <button type="button" class="field-pill" data-topic-preset="${escapeHtml(preset3)}">${escapeHtml(preset3)}</button>
-        </div>
-        <div class="lobby-form-actions">
-          <button type="submit" id="btn-lobby-create" class="accent">${t('+ 创建小组并进入工作坊 →', '+ Create Team & Enter Workshop →')}</button>
-        </div>
-      </form>
-    </details>
 
     <section class="lobby-teams-section">
-      <div class="lobby-search-bar">
-        <div class="lobby-section-head" style="margin:0">
-          <h2 id="lobby-count-heading">${t(`已有小组与项目（${filteredWorkshops.length}${query || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''} 个）`, `Teams & Projects (${filteredWorkshops.length}${query || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''})`)}</h2>
-          <small>${t('点击任意卡片或「进入工作坊」切换至该小组的设计思维工作坊', 'Click any card or "Enter Workshop" to open that team’s Design Thinking workshop')}</small>
+      <div class="lobby-filterbar">
+        <div class="lobby-tag-row" role="tablist">
+          <button type="button" class="lobby-tag-chip ${lobbyTagFilter ? '' : 'active'}" data-tag-filter="">${t('全部标签', 'All Tags')}</button>
+          ${tagList.map((tg) => `<button type="button" class="lobby-tag-chip ${lobbyTagFilter === tg ? 'active' : ''}" data-tag-filter="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`).join('')}
         </div>
         <div class="lobby-filter-controls">
           <div class="lobby-filter-pills">
@@ -3111,7 +3387,7 @@ function renderLobby() {
             <button type="button" class="field-pill ${lobbyFilter === 'done' ? 'active' : ''}" data-lobby-filter="done">${t('已完成', 'Completed')}</button>
           </div>
           <div class="lobby-search-wrap">
-            <input id="lobby-search" class="lobby-search-input" type="text" placeholder="${t('搜索小组名称、项目主题或成员…', 'Search team name, topic, or members…')}" value="${escapeHtml(lobbySearch)}" />
+            <input id="lobby-search" class="lobby-search-input" type="text" placeholder="${t('搜索项目、小组、成员或标签…', 'Search projects, teams, members, tags…')}" value="${escapeHtml(lobbySearch)}" />
             <button type="button" id="btn-lobby-search-clear" class="lobby-search-clear" ${lobbySearch ? '' : 'hidden'} title="${t('清空搜索', 'Clear search')}">✕</button>
           </div>
         </div>
@@ -3130,6 +3406,13 @@ function renderLobby() {
         const id = el.dataset.cardEnter;
         if (!id) return;
         listRoot.querySelector<HTMLButtonElement>(`[data-enter-ws="${id}"]`)?.click();
+      });
+    });
+    listRoot.querySelectorAll<HTMLButtonElement>('[data-tag-pick]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        lobbyTagFilter = btn.dataset.tagPick || '';
+        render();
       });
     });
     listRoot.querySelectorAll<HTMLButtonElement>('[data-enter-ws]').forEach((btn) => {
@@ -3153,50 +3436,17 @@ function renderLobby() {
       });
     });
     listRoot.querySelectorAll<HTMLButtonElement>('[data-rename-ws]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.renameWs;
-        const target = workshops.find((item) => item.id === id);
-        if (!id || !target) return;
-        const nextTeamName = await showPromptDialog(
-          t('重命名小组', 'Rename Team'),
-          t('请输入新的小组名称：', 'Enter a new team name:'),
-          target.teamName || target.title,
-          t('输入小组名称', 'Team name')
-        );
-        if (nextTeamName === null) return;
-        const nextTitle = await showPromptDialog(
-          t('修改项目主题', 'Edit Project Topic'),
-          t('请输入新的项目主题（留空保持原主题）：', 'Enter a new project topic (leave blank to keep current):'),
-          target.title,
-          t('输入项目主题', 'Project topic')
-        );
-        if (nextTitle === null) return;
-        const payload: { teamName?: string; title?: string } = { teamName: nextTeamName.trim() };
-        if (nextTitle.trim()) payload.title = nextTitle.trim();
-        else if (nextTeamName.trim() && !target.teamName) payload.title = nextTeamName.trim();
-        try {
-          const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>(`/api/workshops/${id}`, {
-            method: 'PATCH',
-            body: JSON.stringify(payload),
-          });
-          workshops = res.workshops;
-          if (workshop?.id === id) workshop = res.workshop;
-          if (drawerOpen) renderDrawer();
-          render();
-        } catch (err) {
-          showToast((err as Error).message, 'error');
-        }
-      });
+      btn.addEventListener('click', () => openProjectModal(btn.dataset.renameWs));
     });
     listRoot.querySelectorAll<HTMLButtonElement>('[data-delete-ws]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.deleteWs;
         const target = workshops.find((item) => item.id === id);
         if (!id || !target) return;
-        const label = target.teamName?.trim() || target.title;
+        const label = target.title || target.teamName || '';
         if (
           !(await showConfirmDialog(
-            t('删除小组', 'Delete Team'),
+            t('删除项目', 'Delete Project'),
             t(`确定删除「${label}」及其全部工作坊进度吗？此操作不可恢复。`, `Delete "${label}" and all of its workshop progress? This cannot be undone.`),
             t('确认删除', 'Delete')
           ))
@@ -3222,25 +3472,17 @@ function renderLobby() {
   };
 
   appEl.querySelector('#lobby-open-academy')?.addEventListener('click', () => void go(9));
+  appEl.querySelector('#btn-lobby-new')?.addEventListener('click', () => openProjectModal());
 
   const searchInput = appEl.querySelector('#lobby-search') as HTMLInputElement | null;
   const clearBtn = appEl.querySelector('#btn-lobby-search-clear') as HTMLButtonElement | null;
   const updateFilteredListOnly = () => {
     const q = lobbySearch.trim().toLowerCase();
-    const list = filterList(q);
     const listEl = appEl.querySelector('#lobby-teams-list');
-    const headingEl = appEl.querySelector('#lobby-count-heading');
-    if (listEl) listEl.innerHTML = renderLobbyTeamGridHtml(list, q);
-    if (headingEl) {
-      headingEl.textContent = t(
-        `已有小组与项目（${list.length}${q || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''} 个）`,
-        `Teams & Projects (${list.length}${q || lobbyFilter !== 'all' ? ` / ${workshops.length}` : ''})`
-      );
-    }
+    if (listEl) listEl.innerHTML = renderLobbyTeamGridHtml(filterList(q), q);
     if (clearBtn) clearBtn.hidden = !lobbySearch;
     bindLobbyCardActions();
   };
-
   searchInput?.addEventListener('input', () => {
     lobbySearch = searchInput.value;
     updateFilteredListOnly();
@@ -3253,71 +3495,19 @@ function renderLobby() {
     }
     updateFilteredListOnly();
   });
-
   appEl.querySelectorAll<HTMLButtonElement>('[data-lobby-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       lobbyFilter = (btn.dataset.lobbyFilter as 'all' | 'active' | 'done') || 'all';
       render();
     });
   });
-
-  bindLobbyCardActions();
-
-  appEl.querySelectorAll<HTMLButtonElement>('[data-topic-preset]').forEach((btn) => {
+  appEl.querySelectorAll<HTMLButtonElement>('[data-tag-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const teamNameInput = appEl.querySelector('#lobby-team-name') as HTMLInputElement | null;
-      const projectTitleInput = appEl.querySelector('#lobby-project-title') as HTMLInputElement | null;
-      if (teamNameInput && !teamNameInput.value.trim()) {
-        teamNameInput.value = t(`DT 小组 ${workshops.length + 1}`, `DT Team ${workshops.length + 1}`);
-      }
-      if (projectTitleInput) {
-        projectTitleInput.value = btn.dataset.topicPreset || '';
-        projectTitleInput.focus();
-      }
+      lobbyTagFilter = btn.dataset.tagFilter || '';
+      render();
     });
   });
-
-  const form = appEl.querySelector('#lobby-create-form') as HTMLFormElement | null;
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const teamNameInput = appEl.querySelector('#lobby-team-name') as HTMLInputElement;
-    const projectTitleInput = appEl.querySelector('#lobby-project-title') as HTMLInputElement;
-    const membersInput = appEl.querySelector('#lobby-members') as HTMLInputElement;
-    const submitBtn = appEl.querySelector('#btn-lobby-create') as HTMLButtonElement | null;
-
-    const teamName = teamNameInput.value.trim();
-    const title = projectTitleInput.value.trim();
-    const members = membersInput.value.trim();
-    if (!teamName) {
-      teamNameInput.focus();
-      return;
-    }
-
-    if (submitBtn) submitBtn.disabled = true;
-    try {
-      const res = await api<{ workshop: Workshop; workshops: WorkshopSummary[] }>('/api/workshops', {
-        method: 'POST',
-        body: JSON.stringify({
-          teamName,
-          title,
-          members,
-          engine: currentEnginePayload(),
-        }),
-      });
-      workshop = res.workshop;
-      workshops = res.workshops;
-      step2SubStage = null;
-  stopInterviewRecording(false);
-      interviewTranscriptDraft = null;
-      clearAllInputDrafts();
-      if (drawerOpen) renderDrawer();
-      await go(-1);
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  });
+  bindLobbyCardActions();
 }
 
 // --- Overview Page ---
@@ -3514,6 +3704,7 @@ function createPerImageVoiceOptimizeButton(opts: {
     captured = '';
     recording = true;
     btn.classList.add('is-recording');
+    lockButtonWidth(btn, [idleLabel, t('⏹ 说完点此优化', '⏹ Stop & Apply'), t('⏳ 转写中…', '⏳ Transcribing…')]);
     btn.textContent = t('⏹ 说完点此优化', '⏹ Stop & Apply');
     showToast(t('🎙 正在录音：请直接说出这张图的修改要求，说完再点一次按钮…', '🎙 Listening… speak your image tweak, then click Stop & Apply'), 'ok');
     recHandle = startSenseVoiceLiveRecorder({
@@ -3536,11 +3727,28 @@ function createPerImageVoiceOptimizeButton(opts: {
   return btn;
 }
 
+
+/** Keep a button's width constant while its label cycles through states (prevents neighbours from jumping). */
+function lockButtonWidth(btn: HTMLButtonElement, labels: string[]) {
+  const prev = btn.textContent;
+  const prevMin = btn.style.minWidth;
+  btn.style.minWidth = '';
+  let maxW = btn.getBoundingClientRect().width;
+  for (const l of labels) {
+    btn.textContent = l;
+    maxW = Math.max(maxW, btn.getBoundingClientRect().width);
+  }
+  btn.textContent = prev;
+  btn.style.minWidth = maxW > 0 ? `${Math.ceil(maxW)}px` : prevMin;
+  btn.style.justifyContent = 'center';
+  btn.style.textAlign = 'center';
+}
+
 function openImageLightbox(src: string, title: string) {
   document.getElementById('aidt-lightbox')?.remove();
   const box = document.createElement('div');
   box.id = 'aidt-lightbox';
-  box.className = 'activity-overlay';
+  box.className = 'activity-overlay aidt-lightbox-top';
   box.innerHTML = `
     <div style="max-width:92vw;max-height:90vh;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);gap:12px;">
@@ -4011,6 +4219,7 @@ function renderStage() {
             </button>${chevron}`;
           })
           .join('')}
+        <span class="academy-inline-chips" title="${t('边做边学：点开即看一分钟方法短视频', 'Learn as you go: 1-minute method videos')}">${renderAcademyConceptChipsHtml(idx, 3)}</span>
       </div>
       <div class="linked-pin-card" id="step-table-action-card" ${showPinByDefault ? '' : 'hidden'} data-pin-subtask="${escapeHtml(initialPinTask?.id || '')}">
         <span class="linked-pin-arrow" aria-hidden="true"></span>
@@ -4363,6 +4572,7 @@ function renderStage() {
       launchStepActivityTimer(idx);
     }
   });
+  bindAcademyConceptChips(appEl);
   appEl.querySelector('#btn-step-method-guide')?.addEventListener('click', () => {
     openStepMethodModal(idx, () => void go(9));
   });
@@ -4906,7 +5116,13 @@ function createOptionIterationPanel(opts: {
     localRec = true;
     activeIterSpeechStop = stopLocalSpeech;
     micBtn.classList.add('is-recording');
-    micBtn.textContent = t('⏹ 停止录音（离线识别中）', '⏹ Stop (Listening)');
+    lockButtonWidth(micBtn, [
+      t('⏹ 停止录音 · 离线识别中', '⏹ Stop · Listening'),
+      `⏹ ${t('停止录音', 'Stop')} · ${t('离线录音中', 'Recording')}`,
+      `⏹ ${t('停止录音', 'Stop')} · ${t('离线转写中…', 'Transcribing…')}`,
+      t('🎙 语音输入想法', '🎙 Voice Input'),
+    ]);
+    micBtn.textContent = t('⏹ 停止录音 · 离线识别中', '⏹ Stop · Listening');
     liveHandle = startSenseVoiceLiveRecorder({
       onText: (chunk) => {
         const clean = chunk.trim();
@@ -6585,7 +6801,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           : imageStatus.ok;
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma + Sand3D）', '🧊 3D Prototype Studio (AI + Forma + Sand3D)') : t('🎨 AI 原型生图工作台（Z-Image-Turbo / FLUX.2 Klein / SD 1.5）', '🎨 AI Prototype Image Studio (Z-Image / FLUX.2 / SD 1.5)')}</strong>
+        <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma + Sand3D）', '🧊 3D Prototype Studio (AI + Forma + Sand3D)') : t('🎨 原型工作台', '🎨 Prototype Studio')}</strong>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${
             curScenario === '3d-forma'
@@ -6596,7 +6812,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
                   <option value="flux2-klein-4b" ${imageBackend === 'flux2-klein-4b' ? 'selected' : ''}>${t('⚡ FLUX.2 Klein 4B Q4（sd.cpp 4步极速）', '⚡ FLUX.2 Klein 4B Q4 (sd.cpp)')}</option>
                   <option value="sd15-lcm" ${imageBackend === 'sd15-lcm' ? 'selected' : ''}>${t('🎨 SD 1.5 + LCM（轻量兼容）', '🎨 SD 1.5 + LCM')}</option>
                 </select>
-          <span class="sd-param-pill tabular-nums">Steps ${sdParams.steps} · ${escapeHtml(sizeSummary)}</span>
           <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune')}</button>
           ${!zReady || !flux2Ready ? `<button type="button" class="ghost" id="btn-step5-dl-zimg" style="font-size:11.5px;padding:3px 8px;color:#0284c7;border-color:#bae6fd" title="${t('前往模型管理按需下载 Z-Image-Turbo Q4 或 FLUX.2 Klein 4B Q4', 'Download Z-Image-Turbo Q4 or FLUX.2 Klein 4B Q4 in Model Manager')}">⬇ ${t('下载高清生图模型', 'Get HD Models')}</button>` : ''}
           <span style="font-size:12px;font-weight:600;color:${selectedEngOk ? 'var(--ok)' : 'var(--warn)'}">
@@ -6613,6 +6828,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
       </p>
     `;
+    if (curScenario === 'storyboard') box.querySelector(':scope > p')?.remove();
     box.querySelector('#btn-step5-tune-sd')?.addEventListener('click', () => {
       drawerOpen = true;
       renderDrawer();
@@ -7068,128 +7284,59 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       }
       box.append(sec3d);
     } else if (curScenario === 'storyboard') {
-      // ② Style picker for Storyboard
-      const secSt = document.createElement('div');
-      secSt.style.marginBottom = '10px';
-      secSt.innerHTML = `<div class="proto-step-label">${t('② 选择分镜视觉风格（每一步独立生成一张单场景高清图，彻底告别糊成一团的多格拼图）', '② Storyboard Art Style (1 Dedicated Crisp Single-Scene Image per Step)')}</div>`;
-      const stChips = document.createElement('div');
-      stChips.className = 'proto-studio-chips';
-      STYLES.forEach((item) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = curStyle === item.id ? 'primary' : '';
-        b.textContent = item.label;
-        b.disabled = busy;
-        b.onclick = () => runStepAction(4, { action: 'set_prototype_config', scenario: curScenario, style: item.id }, []);
-        stChips.append(b);
-      });
-      secSt.append(stChips);
-      box.append(secSt);
-
-      // ③ Per-Step Storyboard Generator — NEVER auto-initialized; user explicitly triggers generation!
+      // ===== Apple-style 2-layer Storyboard Studio: filmstrip (browse / drag-reorder) + single-frame focus editor =====
       const frames = Array.isArray(st.storyboardFrames) ? st.storyboardFrames : [];
       const sbGallery = Array.isArray(st.storyboardGallery) ? st.storyboardGallery : [];
       const hasFrames = frames.length > 0;
+      const wsKey = workshop.id;
+      if (sbFocusIdx >= frames.length) sbFocusIdx = Math.max(0, frames.length - 1);
+      const isGenerating = storyboardGenProgress.total > 0 || storyboardGeneratingIdx !== null;
 
-      if (sbGallery.length > 0) {
-        const verBar = document.createElement('div');
-        verBar.style.cssText = 'margin:0 0 10px;padding:8px 10px;border-radius:9px;background:#faf8f3;border:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap';
-        verBar.innerHTML = `<span style="font-size:12px;font-weight:600;color:var(--ink)">📚 ${t(`已保存的故事板版本（共 ${sbGallery.length} 版 · 全部同步在右侧展示板）`, `Saved Storyboards (${sbGallery.length} · all shown on right board)`)}</span>`;
-        sbGallery.forEach((deck) => {
-          const isAct = st.activeStoryboardId === deck.id || (!st.activeStoryboardId && deck.id === sbGallery[sbGallery.length - 1]?.id);
-          const wrap = document.createElement('span');
-          wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px';
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = isAct ? 'primary' : 'ghost';
-          btn.style.cssText = 'font-size:11.5px;padding:3px 9px';
-          btn.disabled = busy;
-          btn.textContent = `V${deck.version} (${deck.frames.length}${t('格', 'f')})`;
-          btn.onclick = () => void runStepAction(4, { action: 'select_storyboard_version', versionId: deck.id }, [6]);
-          wrap.append(btn);
-          if (sbGallery.length > 1) {
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.className = 'ghost';
-            del.style.cssText = 'font-size:10px;padding:2px 5px;color:var(--muted)';
-            del.title = t('删除此版故事板', 'Delete storyboard version');
-            del.textContent = '✕';
-            del.disabled = busy;
-            del.onclick = () => void runStepAction(4, { action: 'delete_storyboard_version', versionId: deck.id }, [6]);
-            wrap.append(del);
-          }
-          verBar.append(wrap);
+      const editKey = (i: number) => `${wsKey}:${i}`;
+      const collectLiveFrames = () =>
+        frames.map((f, i) => {
+          const e = sbEdits.get(editKey(i));
+          return {
+            ...f,
+            index: i,
+            title: (e?.title ?? f.title) || `${String(i + 1).padStart(2, '0')}`,
+            desc: e?.desc ?? f.desc ?? '',
+            imagePrompt: e?.prompt ?? f.imagePrompt ?? f.englishPrompt ?? '',
+          };
         });
-        box.append(verBar);
-      }
-
-      const secGen = document.createElement('div');
-      secGen.style.cssText = 'padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center';
-      const collectLiveFrames = () => {
-        const cards = Array.from(box.querySelectorAll('.sb-frame-card'));
-        if (!cards.length) return frames.map((f, i) => ({ ...f, index: i }));
-        return cards.map((c, i) => ({
-          ...frames[i],
-          index: i,
-          title: (c.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frames[i]?.title || `${String(i + 1).padStart(2, '0')}`,
-          desc: (c.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frames[i]?.desc || '',
-          imagePrompt: (c.querySelector('.sb-frame-prompt') as HTMLTextAreaElement)?.value.trim() || frames[i]?.imagePrompt || frames[i]?.englishPrompt || '',
-        }));
+      const reindex = (list: ReturnType<typeof collectLiveFrames>) =>
+        list.map((item, idx2) => {
+          const nn = String(idx2 + 1).padStart(2, '0');
+          const cleanedTitle = item.title.replace(/^\d{1,2}\s*[·.\-、]\s*/, '');
+          return { ...item, index: idx2, title: `${nn} · ${cleanedTitle || item.title}` };
+        });
+      const commitFrames = (list: ReturnType<typeof collectLiveFrames>) => {
+        for (const k of [...sbEdits.keys()]) if (k.startsWith(`${wsKey}:`)) sbEdits.delete(k);
+        return runStepAction(4, { action: 'update_storyboard_frames', frames: list }, [6]);
       };
-
-      const currentCount = storyboardCountDraft ?? (hasFrames ? frames.length : 6);
-      const countWrap = document.createElement('div');
-      countWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px';
-      countWrap.innerHTML = `
-        <span>${t('故事步骤数', 'Steps')}</span>
-        <button type="button" class="sb-preset-btn ${currentCount === 6 ? 'primary' : ''}" data-sb-preset="6" style="font-size:11.5px;padding:2px 8px">${t('6 步（六宫格）', '6 Steps')}</button>
-        <button type="button" class="sb-preset-btn ${currentCount === 9 ? 'primary' : ''}" data-sb-preset="9" style="font-size:11.5px;padding:2px 8px">${t('9 步（九宫格）', '9 Steps')}</button>
-        <input id="sb-step-count" type="number" min="3" max="12" value="${currentCount}" style="width:48px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:center" />
-      `;
-      const countInputEl = countWrap.querySelector('#sb-step-count') as HTMLInputElement;
-      countInputEl.addEventListener('input', () => {
-        const v = Number(countInputEl.value);
-        if (Number.isFinite(v) && v >= 3 && v <= 12) storyboardCountDraft = v;
-      });
-      countWrap.querySelectorAll<HTMLButtonElement>('.sb-preset-btn').forEach((pb) => {
-        pb.addEventListener('click', () => {
-          const v = Number(pb.dataset.sbPreset || 6);
-          storyboardCountDraft = v;
-          countInputEl.value = String(v);
-          countWrap.querySelectorAll<HTMLButtonElement>('.sb-preset-btn').forEach((x) => {
-            x.classList.toggle('primary', Number(x.dataset.sbPreset) === v);
-          });
-        });
-      });
-      secGen.append(countWrap);
 
       const triggerRegenStoryboardAsync = async (feedback: string) => {
         if (!workshop || busy) return;
-        const count = Math.max(3, Math.min(12, Number(countInputEl.value) || storyboardCountDraft || 6));
+        const count = Math.max(3, Math.min(12, storyboardCountDraft || (hasFrames ? frames.length : 6)));
         storyboardCountDraft = count;
         busy = true;
         renderTopbar();
         render();
-        showToast(t(`⏳ 正在以主人公视角按戏剧结构生成 ${count} 步分镜故事线与场景画面提示词…`, `⏳ Generating ${count}-step protagonist dramatic storyboard…`), 'ok');
         try {
-          const done = await apiWithJobPoll<{ workshop: Workshop }>(
-            `/api/workshops/${workshop.id}/steps/4/action`,
-            {
-              action: 'regenerate_storyboard_frames',
-              count,
-              lang: isEn() ? 'en' : 'zh',
-              feedback,
-              engine: currentEnginePayload(),
-            }
-          );
-          if (done.workshop) {
-            workshop = done.workshop;
-          }
+          const done = await apiWithJobPoll<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/4/action`, {
+            action: 'regenerate_storyboard_frames',
+            count,
+            lang: isEn() ? 'en' : 'zh',
+            feedback,
+            engine: currentEnginePayload(),
+          });
+          if (done.workshop) workshop = done.workshop;
           storyboardCountDraft = workshop.steps[4]?.storyboardFrames?.length || count;
+          sbFocusIdx = 0;
           await syncMaterializedArtifacts(4, [6]);
-          showToast(t(`✓ 已按戏剧结构生成 ${storyboardCountDraft} 步分镜故事线`, `✓ Generated ${storyboardCountDraft}-step dramatic storyboard`), 'ok');
+          showToast(t(`✓ 已生成 ${storyboardCountDraft} 格故事线，接下来生成画面`, `✓ ${storyboardCountDraft}-frame storyline ready`), 'ok');
         } catch (err) {
-          showToast((err as Error).message || t('生成分镜故事线失败，请重试', 'Failed to generate storyboard'), 'error');
+          showToast((err as Error).message || t('生成故事线失败，请重试', 'Failed to generate storyline'), 'error');
         } finally {
           busy = false;
           renderTopbar();
@@ -7197,370 +7344,274 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
       };
 
-      const regenStoryBtn = document.createElement('button');
-      regenStoryBtn.type = 'button';
-      regenStoryBtn.className = hasFrames ? 'primary' : 'accent';
-      regenStoryBtn.style.fontSize = hasFrames ? '12px' : '13px';
-      regenStoryBtn.disabled = busy;
-      regenStoryBtn.textContent = hasFrames
-        ? t(`➕ 新建一版故事板（V${sbGallery.length + 1} · 保留旧版）`, `➕ New Storyboard (V${sbGallery.length + 1})`)
-        : t('✨ 生成分镜故事线', '✨ Generate Storyboard Script');
-      regenStoryBtn.onclick = () => {
-        const fb = iterDraftByKey.get(`step4-sb-${workshop?.id || ''}`) || '';
-        void triggerRegenStoryboardAsync(fb);
-      };
-      secGen.append(regenStoryBtn);
-      const sbIterDetails = document.createElement('details');
-      sbIterDetails.style.cssText = 'width:100%;margin-top:4px';
-      sbIterDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${hasFrames ? t('可选：补充剧情新想法并迭代故事板分镜', 'Optional: Add story ideas & iterate storyboard') : t('可选：生成前先补充剧情想法或关键场景', 'Optional: Add story ideas or key scenes before generating')}</summary>`;
-      const sbIterWrap = createOptionIterationPanel({
-        draftKey: `step4-sb-${workshop?.id || ''}`,
-        title: t('💡 补充剧情想法与场景要求', '💡 Add Story & Scene Requirements'),
-        placeholder: t('输入或语音补充主人公所处环境、关键动作、转折或结尾画面…', 'Type or speak protagonist setting, key actions, turning point, or ending scenes…'),
-        buttonLabel: hasFrames ? t('🔄 按新想法重新规划故事线', '🔄 Iterate Storyline') : t('✨ 按想法生成故事线', '✨ Generate Storyline'),
-        disabled: busy,
-        onSubmit: (feedback) => triggerRegenStoryboardAsync(feedback),
-      });
-      sbIterWrap.style.width = '100%';
-      sbIterDetails.append(sbIterWrap);
-      secGen.append(sbIterDetails);
+      const studio = document.createElement('div');
+      studio.className = 'sb2';
 
-      if (hasFrames) {
-        const translatePromptBtn = document.createElement('button');
-        translatePromptBtn.type = 'button';
-        translatePromptBtn.className = 'ghost';
-        translatePromptBtn.style.fontSize = '12px';
-        translatePromptBtn.disabled = busy;
-        translatePromptBtn.textContent = t('✨ 优化全套场景生图提示词', '✨ Optimize Scene Prompts');
-        translatePromptBtn.onclick = () => {
-          void runStepAction(4, { action: 'translate_storyboard_prompts', frames: collectLiveFrames(), style: curStyle, lang: isEn() ? 'en' : 'zh' }, []);
-        };
-        secGen.append(translatePromptBtn);
+      // --- Layer 0 · compact toolbar (style · frame count · version) ---
+      const curCount = storyboardCountDraft ?? (hasFrames ? frames.length : 6);
+      const toolbar = document.createElement('div');
+      toolbar.className = 'sb2-toolbar';
+      toolbar.innerHTML = `
+        <div class="sb2-seg" role="group" aria-label="${t('画面风格', 'Style')}">
+          ${STYLES.map((s) => `<button type="button" class="${curStyle === s.id ? 'is-on' : ''}" data-sb-style="${s.id}" ${busy ? 'disabled' : ''}>${s.id === 'illustration' ? t('✏️ 铅笔速写', '✏️ Pencil') : t('🎬 电影感', '🎬 Cinematic')}</button>`).join('')}
+        </div>
+        <div class="sb2-seg" role="group" aria-label="${t('格数', 'Frames')}">
+          ${[6, 9].map((n) => `<button type="button" class="${curCount === n ? 'is-on' : ''}" data-sb-count="${n}" ${busy ? 'disabled' : ''}>${n} ${t('格', 'frames')}</button>`).join('')}
+        </div>
+        ${
+          sbGallery.length > 1
+            ? `<select class="sb2-version" id="sb2-version" ${busy ? 'disabled' : ''} title="${t('切换故事板版本', 'Switch version')}">${sbGallery
+                .map((deck) => {
+                  const isAct = st.activeStoryboardId === deck.id || (!st.activeStoryboardId && deck.id === sbGallery[sbGallery.length - 1]?.id);
+                  return `<option value="${escapeHtml(deck.id)}" ${isAct ? 'selected' : ''}>V${deck.version} · ${deck.frames.length}${t('格', 'f')}</option>`;
+                })
+                .join('')}</select>`
+            : ''
+        }
+        <span class="sb2-spacer"></span>
+        ${hasFrames ? `<button type="button" class="ghost sb2-newver" id="sb2-newver" ${busy ? 'disabled' : ''}>${t('＋ 新版本', '＋ New version')}</button>` : ''}
+      `;
+      toolbar.querySelectorAll<HTMLButtonElement>('[data-sb-style]').forEach((b) =>
+        b.addEventListener('click', () => void runStepAction(4, { action: 'set_prototype_config', scenario: curScenario, style: b.dataset.sbStyle }, []))
+      );
+      toolbar.querySelectorAll<HTMLButtonElement>('[data-sb-count]').forEach((b) =>
+        b.addEventListener('click', () => {
+          storyboardCountDraft = Number(b.dataset.sbCount) || 6;
+          render();
+        })
+      );
+      toolbar.querySelector<HTMLSelectElement>('#sb2-version')?.addEventListener('change', (e) =>
+        void runStepAction(4, { action: 'select_storyboard_version', versionId: (e.target as HTMLSelectElement).value }, [6])
+      );
+      toolbar.querySelector('#sb2-newver')?.addEventListener('click', () => void triggerRegenStoryboardAsync(iterDraftByKey.get(`step4-sb-${wsKey}`) || ''));
+      studio.append(toolbar);
 
-        const prevRefLbl = document.createElement('label');
-        prevRefLbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface)';
-        prevRefLbl.title = t('默认关闭，避免上一格构图限制下一格场景视角；如需强风格延续可手动勾选', 'Off by default so each frame gets a fresh wide scene composition; enable optionally for tighter visual carryover.');
-        prevRefLbl.innerHTML = `<input type="checkbox" id="sb-prev-ref" ${storyboardUsePrevRef ? 'checked' : ''} /><span>${t('🔗 延续上一帧画面（可选）', '🔗 Chain Prev Frame (Optional)')}</span>`;
-        prevRefLbl.querySelector('#sb-prev-ref')?.addEventListener('change', (e) => {
-          storyboardUsePrevRef = (e.target as HTMLInputElement).checked;
+      // --- Primary action / live progress bar ---
+      const doneImgCount = frames.filter((f) => Boolean(f.dataUrl)).length;
+      const missingImgCount = frames.length - doneImgCount;
+      const actionBar = document.createElement('div');
+      actionBar.className = 'sb2-actionbar';
+      if (isGenerating) {
+        const curIdx = storyboardGeneratingIdx ?? 0;
+        const pct = storyboardGenProgress.total > 0 ? Math.round(((storyboardGenProgress.current - 1) / storyboardGenProgress.total) * 100) : 0;
+        actionBar.innerHTML = `
+          <div class="sb2-progress">
+            <span class="sb-spinner sb2-spin-sm"></span>
+            <div class="sb2-progress-text">
+              <strong>${storyboardGenProgress.total > 0 ? t(`正在绘制第 ${curIdx + 1} 格`, `Drawing frame ${curIdx + 1}`) : t(`正在绘制第 ${curIdx + 1} 格`, `Drawing frame ${curIdx + 1}`)}</strong>
+              <small>${storyboardGenProgress.total > 0 ? t(`${storyboardGenProgress.current} / ${storyboardGenProgress.total} · ${activeImageEngineMeta().shortName}`, `${storyboardGenProgress.current} / ${storyboardGenProgress.total} · ${activeImageEngineMeta().shortName}`) : activeImageEngineMeta().shortName}</small>
+            </div>
+            <div class="sb2-progress-track"><i style="width:${Math.max(4, pct)}%"></i></div>
+          </div>
+          <button type="button" class="sb2-stop" id="sb2-stop" ${storyboardCancelRequested ? 'disabled' : ''}>${storyboardCancelRequested ? t('正在停止…', 'Stopping…') : t('⏹ 停止', '⏹ Stop')}</button>`;
+        actionBar.querySelector('#sb2-stop')?.addEventListener('click', () => {
+          storyboardCancelRequested = true;
+          void api('/api/image/cancel', { method: 'POST', body: '{}' }).catch(() => {});
+          render();
         });
-        secGen.append(prevRefLbl);
-
-        const doneImgCount = frames.filter((f) => Boolean(f.dataUrl)).length;
-        const missingImgCount = frames.length - doneImgCount;
-
-        if (missingImgCount > 0 && doneImgCount > 0) {
-          const genMissingBtn = document.createElement('button');
-          genMissingBtn.type = 'button';
-          genMissingBtn.className = 'accent';
-          genMissingBtn.disabled = busy;
-          genMissingBtn.textContent = storyboardGenStatus
-            ? storyboardGenStatus
-            : t(`🎨 仅生成待出图的 ${missingImgCount} 格（保留已有 ${doneImgCount} 格）`, `🎨 Generate ${missingImgCount} Missing Frames Only`);
-          genMissingBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), true);
-          secGen.append(genMissingBtn);
-        }
-
-        const genAllBtn = document.createElement('button');
-        genAllBtn.type = 'button';
-        genAllBtn.className = missingImgCount > 0 && doneImgCount > 0 ? 'ghost' : 'accent';
-        genAllBtn.disabled = busy;
-        genAllBtn.textContent = storyboardGenStatus
-          ? storyboardGenStatus
-          : doneImgCount === frames.length
-            ? t(`🔄 重新绘制全部 ${frames.length} 格`, `🔄 Redraw All ${frames.length} Frames`)
-            : t(`🎞️ 一键逐格生成全部 ${frames.length} 张分镜图`, `🎞️ Generate All ${frames.length} Frames`);
-        genAllBtn.onclick = () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), false);
-        secGen.append(genAllBtn);
-
-        const progressBadge = document.createElement('span');
-        progressBadge.className = 'sd-param-pill tabular-nums';
-        progressBadge.textContent = t(
-          `出图进度 ${doneImgCount}/${frames.length} · ${activeImageEngineMeta().shortName}`,
-          `Rendered ${doneImgCount}/${frames.length} · ${activeImageEngineMeta().shortName}`
-        );
-        secGen.append(progressBadge);
-
-        if (storyboardGenProgress.total > 0) {
-          const stopBtn = document.createElement('button');
-          stopBtn.type = 'button';
-          stopBtn.className = 'ghost';
-          stopBtn.style.fontSize = '12px';
-          stopBtn.textContent = t('⏹ 停止批量生成', '⏹ Stop');
-          stopBtn.onclick = () => {
-            storyboardCancelRequested = true;
-          };
-          secGen.append(stopBtn);
-        }
-
-        if (frames.length < 12) {
-          const addFrameBtn = document.createElement('button');
-          addFrameBtn.type = 'button';
-          addFrameBtn.className = 'ghost';
-          addFrameBtn.style.fontSize = '12px';
-          addFrameBtn.disabled = busy;
-          addFrameBtn.textContent = t('+ 添加分镜步', '+ Add Step');
-          addFrameBtn.onclick = () => {
-            const live = collectLiveFrames();
-            const n = live.length + 1;
-            const numStr = String(n).padStart(2, '0');
-            live.push({ index: n - 1, title: `${numStr} · ${t('延伸场景', 'Next Scene')}`, desc: t('补充下一步用户互动细节', 'Describe next user step') });
-            void runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
-          };
-          secGen.append(addFrameBtn);
-        }
-
-        const saveSbBtn = document.createElement('button');
-        saveSbBtn.type = 'button';
-        saveSbBtn.className = 'ghost';
-        saveSbBtn.style.fontSize = '12px';
-        saveSbBtn.disabled = busy;
-        saveSbBtn.textContent = t('💾 保存分镜文案', '💾 Save Captions');
-        saveSbBtn.onclick = () => void runStepAction(4, { action: 'update_storyboard_frames', frames: collectLiveFrames() }, [6]);
-        secGen.append(saveSbBtn);
+      } else if (!hasFrames) {
+        actionBar.innerHTML = `<button type="button" class="accent sb2-primary" id="sb2-gen-story" ${busy ? 'disabled' : ''}>${busy ? t('⏳ 正在编写故事线…', '⏳ Writing storyline…') : t(`✨ 生成 ${curCount} 格故事线`, `✨ Generate ${curCount}-frame storyline`)}</button>`;
+        actionBar.querySelector('#sb2-gen-story')?.addEventListener('click', () => void triggerRegenStoryboardAsync(iterDraftByKey.get(`step4-sb-${wsKey}`) || ''));
+      } else {
+        actionBar.innerHTML = `
+          ${missingImgCount > 0 ? `<button type="button" class="accent sb2-primary" id="sb2-gen-missing" ${busy ? 'disabled' : ''}>${t(`🎨 绘制 ${missingImgCount} 格画面`, `🎨 Draw ${missingImgCount} frames`)}</button>` : ''}
+          <button type="button" class="${missingImgCount > 0 ? 'ghost' : 'primary'} sb2-secondary" id="sb2-gen-all" ${busy ? 'disabled' : ''}>${missingImgCount > 0 ? t('全部重绘', 'Redraw all') : t(`🔄 重绘全部 ${frames.length} 格`, `🔄 Redraw all ${frames.length}`)}</button>
+          <span class="sb2-count tabular-nums">${t(`已出图 ${doneImgCount}/${frames.length}`, `${doneImgCount}/${frames.length} drawn`)}</span>`;
+        actionBar.querySelector('#sb2-gen-missing')?.addEventListener('click', () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), true));
+        actionBar.querySelector('#sb2-gen-all')?.addEventListener('click', () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), false));
       }
-
-      box.append(secGen);
+      studio.append(actionBar);
 
       if (!hasFrames) {
-        const emptyHint = document.createElement('div');
-        emptyHint.style.cssText = 'margin-top:12px;padding:18px 16px;border-radius:10px;border:1.5px dashed var(--border);background:#faf8f3;text-align:center;color:var(--muted);font-size:13px;line-height:1.65';
-        emptyHint.innerHTML = `<div style="font-size:22px;margin-bottom:4px">🎬</div><strong style="color:var(--ink);display:block;margin-bottom:4px">${t('尚未生成故事板分镜', 'No Storyboard Generated Yet')}</strong>${t('请先选择 6 步（六宫格）或 9 步（九宫格）与视觉风格，然后点击上方「✨ 生成分镜故事线」按钮；生成后可逐格修改剧情文案、单独生图或上传手绘草图。', 'Pick 6 or 9 steps and a visual style above, then click "✨ Generate Storyboard Script". You can then edit each scene, generate images, or upload hand-drawn sketches.')}`;
-        box.append(emptyHint);
-      }
-
-      if (st.storyboardAnchor) {
-        const anchorBar = document.createElement('div');
-        anchorBar.style.cssText = 'margin-top:8px;padding:7px 10px;border-radius:8px;background:#f4f7fb;border:1px solid #d7e3f4;font-size:11.5px;color:#1e3a5f';
-        anchorBar.innerHTML = `<strong>${t('🎯 统一角色与场景锚点：', '🎯 Shared Character & Scene Anchor: ')}</strong>${escapeHtml(st.storyboardAnchor)}`;
-        box.append(anchorBar);
-      }
-
-      if (storyboardGenProgress.total > 0) {
-        const pct = Math.round((storyboardGenProgress.current / storyboardGenProgress.total) * 100);
-        const progWrap = document.createElement('div');
-        progWrap.style.cssText = 'margin-top:8px;background:#ece8df;height:6px;border-radius:999px;overflow:hidden';
-        progWrap.innerHTML = `<div style="width:${pct}%;height:100%;background:var(--accent);transition:width .25s ease"></div>`;
-        box.append(progWrap);
-      }
-
-      const framesGrid = document.createElement('div');
-      framesGrid.className = 'proto-gallery-grid';
-      framesGrid.style.cssText = 'margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:14px';
-      let dragSrcIdx: number | null = null;
-      frames.forEach((frame, fIdx) => {
-        const card = document.createElement('article');
-        card.className = `proto-ver-card sb-frame-card ${frame.dataUrl ? 'is-selected' : ''}`;
-        card.draggable = true;
-        card.dataset.frameIdx = String(fIdx);
-        const numLabel = String(fIdx + 1).padStart(2, '0');
-        const promptValue = isEn() ? (frame.imagePrompt || frame.englishPrompt || '') : (frame.imagePrompt || '');
-        card.innerHTML = `
-          <div class="proto-ver-img-wrap" style="min-height:130px;background:#f5f2eb;display:flex;align-items:center;justify-content:center;cursor:grab" title="${t('可拖拽卡片调整分镜顺序', 'Drag card to reorder')}">
-            ${
-              frame.dataUrl
-                ? `<img src="${frame.dataUrl}" alt="${escapeHtml(frame.title)}" /><span class="proto-ver-zoom" aria-hidden="true">🔍</span>`
-                : `<div style="font-size:12.5px;color:var(--muted);padding:16px;text-align:center">${t(`第 ${numLabel} 步待生成单场景分镜图`, `Frame ${numLabel} pending`)}</div>`
-            }
-            <span class="proto-ver-badge">⋮⋮ ${numLabel}</span>
-            ${frames.length > 1 ? `<button type="button" class="sb-del-btn" title="${t('删除此步骤', 'Delete step')}" style="position:absolute;top:6px;right:6px;background:rgba(24,24,27,0.72);color:#fff;border:0;border-radius:999px;width:22px;height:22px;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>` : ''}
-          </div>
-          <div class="proto-ver-meta" style="padding:10px 12px">
-            <input type="text" class="sb-frame-title" value="${escapeHtml(frame.title)}" style="width:100%;font-weight:700;font-size:13.5px;border:1px solid var(--border);border-radius:7px;padding:7px 9px;margin-bottom:6px;box-sizing:border-box" />
-            <textarea class="sb-frame-desc" rows="3" style="width:100%;font-size:13px;line-height:1.55;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(frame.desc)}</textarea>
-            <details style="margin-top:6px" ${promptValue ? 'open' : ''}>
-              <summary style="cursor:pointer;font-size:12px;color:var(--muted);white-space:nowrap">${t('🎯 画面提示词（中文，可微调）', '🎯 Image Prompt (Editable)')}</summary>
-              <textarea class="sb-frame-prompt" rows="3" placeholder="${t('点击上方「✨ 转化为生图提示词」自动生成中文画面描述，或手动微调', 'Click Translate Prompts above or edit prompt')}" style="width:100%;margin-top:5px;font-size:12.5px;line-height:1.5;border:1px solid var(--border);border-radius:7px;padding:7px 9px;resize:vertical;box-sizing:border-box">${escapeHtml(promptValue)}</textarea>
-            </details>
-            ${frame.elapsedMs ? `<small style="display:block;margin-top:4px;color:var(--muted)">${escapeHtml(frame.model || activeImageEngineMeta().shortName)} · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
-          </div>
-        `;
-        card.addEventListener('dragstart', (e) => {
-          const tag = (e.target as HTMLElement)?.tagName;
-          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+        const empty = document.createElement('div');
+        empty.className = 'sb2-empty';
+        empty.innerHTML = `
+          <div class="sb2-empty-strip">${Array.from({ length: curCount }, (_, i) => `<span>${String(i + 1).padStart(2, '0')}</span>`).join('')}</div>
+          <strong>${t('先写故事，再画画面', 'Story first, then pictures')}</strong>
+          <p>${t('AI 会以主人公视角写出起承转合的分镜故事；生成后你可以逐格修改、重绘或上传手绘草图。', 'AI writes a protagonist-driven storyline; then edit, redraw or upload sketches frame by frame.')}</p>`;
+        studio.append(empty);
+      } else {
+        // --- Layer 1 · Filmstrip (browse · switch · drag to reorder) ---
+        const strip = document.createElement('div');
+        strip.className = 'sb2-strip';
+        let dragSrc: number | null = null;
+        frames.forEach((f, i) => {
+          const th = document.createElement('button');
+          th.type = 'button';
+          const genHere = storyboardGeneratingIdx === i;
+          th.className = `sb2-thumb ${i === sbFocusIdx ? 'is-focus' : ''} ${f.dataUrl ? 'has-img' : ''} ${genHere ? 'is-gen' : ''}`;
+          th.draggable = !busy;
+          th.title = f.title;
+          th.innerHTML = `
+            ${f.dataUrl ? `<img src="${f.dataUrl}" alt="" />` : `<span class="sb2-thumb-empty"></span>`}
+            ${genHere ? '<span class="sb2-thumb-gen"><span class="sb-spinner"></span></span>' : ''}
+            <em class="sb2-thumb-no">${String(i + 1).padStart(2, '0')}</em>`;
+          th.addEventListener('click', () => {
+            sbFocusIdx = i;
+            render();
+          });
+          th.addEventListener('dragstart', (e) => {
+            dragSrc = i;
+            th.classList.add('is-drag');
+            e.dataTransfer?.setData('text/plain', String(i));
+            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          });
+          th.addEventListener('dragend', () => {
+            dragSrc = null;
+            strip.querySelectorAll('.sb2-thumb').forEach((x) => x.classList.remove('is-drag', 'is-over'));
+          });
+          th.addEventListener('dragover', (e) => {
+            if (dragSrc === null || dragSrc === i) return;
             e.preventDefault();
-            return;
-          }
-          dragSrcIdx = fIdx;
-          card.style.opacity = '0.55';
-          if (e.dataTransfer) {
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', String(fIdx));
-          }
-        });
-        card.addEventListener('dragend', () => {
-          dragSrcIdx = null;
-          card.style.opacity = '';
-          framesGrid.querySelectorAll<HTMLElement>('.sb-frame-card').forEach((c) => {
-            c.style.outline = '';
+            th.classList.add('is-over');
           });
-        });
-        card.addEventListener('dragover', (e) => {
-          if (dragSrcIdx === null || dragSrcIdx === fIdx) return;
-          e.preventDefault();
-          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-          card.style.outline = '2px dashed var(--accent)';
-        });
-        card.addEventListener('dragleave', () => {
-          card.style.outline = '';
-        });
-        card.addEventListener('drop', (e) => {
-          e.preventDefault();
-          card.style.outline = '';
-          if (dragSrcIdx === null || dragSrcIdx === fIdx) return;
-          const live = collectLiveFrames();
-          const [moved] = live.splice(dragSrcIdx, 1);
-          live.splice(fIdx, 0, moved);
-          const reindexed = live.map((item, idx2) => {
-            const nn = String(idx2 + 1).padStart(2, '0');
-            const cleanedTitle = item.title.replace(/^\d{1,2}\s*[·.\-、]\s*/, '');
-            return { ...item, index: idx2, title: `${nn} · ${cleanedTitle || item.title}` };
-          });
-          void runStepAction(4, { action: 'update_storyboard_frames', frames: reindexed }, [6]);
-        });
-        card.querySelector('.sb-del-btn')?.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const live = collectLiveFrames();
-          if (live.length <= 1) return;
-          live.splice(fIdx, 1);
-          const reindexed = live.map((item, idx2) => ({ ...item, index: idx2 }));
-          void runStepAction(4, { action: 'update_storyboard_frames', frames: reindexed }, [6]);
-        });
-        if (frame.dataUrl) {
-          card.querySelector('img')?.addEventListener('click', () => {
-            openImageLightbox(frame.dataUrl!, `${frame.title} · ${frame.desc}`);
-          });
-        }
-        const cardBtnRow = document.createElement('div');
-        cardBtnRow.style.cssText = 'display:flex;gap:6px;margin-top:6px';
-
-        const regenBtn = document.createElement('button');
-        regenBtn.type = 'button';
-        regenBtn.className = frame.dataUrl ? '' : 'primary';
-        regenBtn.style.cssText = 'flex:1;font-size:12px;padding:6px 8px';
-        regenBtn.disabled = busy;
-        regenBtn.textContent = frame.dataUrl
-          ? t(`🔄 重生第 ${numLabel} 格`, `🔄 Regen ${numLabel}`)
-          : t(`🎨 生成第 ${numLabel} 格`, `🎨 Gen ${numLabel}`);
-        regenBtn.onclick = () => {
-          const titleVal = (card.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frame.title;
-          const descVal = (card.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frame.desc;
-          const promptVal = (card.querySelector('.sb-frame-prompt') as HTMLTextAreaElement)?.value.trim() || frame.imagePrompt || '';
-          void triggerStep5StoryboardFrame(fIdx, frames.length, titleVal, descVal, '', promptVal);
-        };
-
-        const uploadInput = document.createElement('input');
-        uploadInput.type = 'file';
-        uploadInput.accept = 'image/*';
-        uploadInput.style.display = 'none';
-        uploadInput.onchange = async () => {
-          const file = uploadInput.files?.[0];
-          uploadInput.value = '';
-          if (!file) return;
-          try {
-            const rawUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result || ''));
-              reader.onerror = () => reject(new Error(t('读取图片失败', 'Failed to read image')));
-              reader.readAsDataURL(file);
-            });
-            // Keep original aspect ratio, cap max side to 1024px to keep workshop JSON & PDF fast
-            const dataUrl = await new Promise<string>((resolve) => {
-              const img = new Image();
-              img.onload = () => {
-                const maxSide = 1024;
-                let w = img.naturalWidth || img.width;
-                let h = img.naturalHeight || img.height;
-                if (w > maxSide || h > maxSide) {
-                  const ratio = Math.min(maxSide / w, maxSide / h);
-                  w = Math.round(w * ratio);
-                  h = Math.round(h * ratio);
-                }
-                const c = document.createElement('canvas');
-                c.width = w;
-                c.height = h;
-                const ctx = c.getContext('2d');
-                if (ctx) {
-                  ctx.drawImage(img, 0, 0, w, h);
-                  resolve(c.toDataURL('image/jpeg', 0.9));
-                } else {
-                  resolve(rawUrl);
-                }
-              };
-              img.onerror = () => resolve(rawUrl);
-              img.src = rawUrl;
-            });
+          th.addEventListener('dragleave', () => th.classList.remove('is-over'));
+          th.addEventListener('drop', (e) => {
+            e.preventDefault();
+            if (dragSrc === null || dragSrc === i) return;
             const live = collectLiveFrames();
-            if (live[fIdx]) {
-              live[fIdx] = { ...live[fIdx], dataUrl };
-            }
-            await runStepAction(4, { action: 'update_storyboard_frames', frames: live }, [6]);
-            showToast(t(`已上传第 ${numLabel} 格分镜照片`, `Uploaded photo for frame ${numLabel}`), 'ok');
-          } catch (err) {
-            showToast((err as Error).message, 'error');
+            const [moved] = live.splice(dragSrc, 1);
+            live.splice(i, 0, moved);
+            sbFocusIdx = i;
+            void commitFrames(reindex(live));
+          });
+          strip.append(th);
+        });
+        if (frames.length < 12) {
+          const add = document.createElement('button');
+          add.type = 'button';
+          add.className = 'sb2-thumb sb2-thumb-add';
+          add.disabled = busy;
+          add.title = t('在末尾添加一格', 'Add a frame at the end');
+          add.innerHTML = '<span>＋</span>';
+          add.addEventListener('click', () => {
+            const live = collectLiveFrames();
+            live.push({ index: live.length, title: `${String(live.length + 1).padStart(2, '0')} · ${t('新场景', 'New scene')}`, desc: '', imagePrompt: '' } as any);
+            sbFocusIdx = live.length - 1;
+            void commitFrames(live);
+          });
+          strip.append(add);
+        }
+        studio.append(strip);
+
+        // --- Layer 2 · Focus editor (one frame at a time, ← → to move) ---
+        const fIdx = sbFocusIdx;
+        const frame = frames[fIdx];
+        const live = collectLiveFrames()[fIdx];
+        const numLabel = String(fIdx + 1).padStart(2, '0');
+        const genHere = storyboardGeneratingIdx === fIdx;
+        const editor = document.createElement('div');
+        editor.className = 'sb2-editor';
+        editor.innerHTML = `
+          <div class="sb2-stage ${genHere ? 'is-gen' : ''}">
+            <button type="button" class="sb2-nav sb2-prev" ${fIdx === 0 ? 'disabled' : ''} aria-label="${t('上一格', 'Previous')}">‹</button>
+            <div class="sb2-canvas">
+              ${
+                genHere
+                  ? `<div class="sb2-loading"><div class="sb2-shimmer"></div><span class="sb-spinner"></span><strong>${t(`正在绘制第 ${numLabel} 格…`, `Drawing frame ${numLabel}…`)}</strong><small>${escapeHtml(activeImageEngineMeta().shortName)}</small></div>`
+                  : frame.dataUrl
+                    ? `<img src="${frame.dataUrl}" alt="${escapeHtml(frame.title)}" class="sb2-img" />`
+                    : `<div class="sb2-placeholder"><span>🎨</span><strong>${t('这一格还没有画面', 'No picture yet')}</strong><small>${t('点下方「绘制本格」，或上传你的手绘草图', 'Draw this frame or upload a sketch')}</small></div>`
+              }
+              <span class="sb2-badge">${numLabel} / ${String(frames.length).padStart(2, '0')}</span>
+            </div>
+            <button type="button" class="sb2-nav sb2-next" ${fIdx >= frames.length - 1 ? 'disabled' : ''} aria-label="${t('下一格', 'Next')}">›</button>
+          </div>
+          <div class="sb2-fields">
+            <input id="sb-ed-title" class="sb2-title" type="text" value="${escapeHtml(live.title)}" placeholder="${t('这一格的标题', 'Frame title')}" />
+            <textarea id="sb-ed-desc" class="sb2-desc" rows="3" placeholder="${t('以主人公视角描述这一格发生了什么…', 'What happens in this frame, from the protagonist’s view…')}">${escapeHtml(live.desc)}</textarea>
+            <details class="sb2-more">
+              <summary>${t('画面提示词', 'Image prompt')}</summary>
+              <textarea id="sb-ed-prompt" rows="3" placeholder="${t('留空则由 AI 根据描述自动生成', 'Leave blank to auto-generate from the description')}">${escapeHtml(live.imagePrompt || '')}</textarea>
+            </details>
+            <div class="sb2-ed-actions"></div>
+            <div class="sb2-ed-foot">
+              <button type="button" class="ghost sb2-move" data-move="-1" ${fIdx === 0 || busy ? 'disabled' : ''} title="${t('把这一格往前移', 'Move earlier')}">${t('← 前移', '← Earlier')}</button>
+              <button type="button" class="ghost sb2-move" data-move="1" ${fIdx >= frames.length - 1 || busy ? 'disabled' : ''} title="${t('把这一格往后移', 'Move later')}">${t('后移 →', 'Later →')}</button>
+              <span class="sb2-spacer"></span>
+              ${frame.elapsedMs ? `<small class="sb2-meta">${escapeHtml(frame.model || activeImageEngineMeta().shortName)} · ${(frame.elapsedMs / 1000).toFixed(1)}s</small>` : ''}
+              ${frames.length > 1 ? `<button type="button" class="ghost sb2-del" ${busy ? 'disabled' : ''}>${t('删除本格', 'Delete')}</button>` : ''}
+            </div>
+          </div>`;
+
+        const goFocus = (d: number) => {
+          const n = Math.max(0, Math.min(frames.length - 1, sbFocusIdx + d));
+          if (n !== sbFocusIdx) {
+            sbFocusIdx = n;
+            render();
           }
         };
+        editor.querySelector('.sb2-prev')?.addEventListener('click', () => goFocus(-1));
+        editor.querySelector('.sb2-next')?.addEventListener('click', () => goFocus(1));
+        editor.querySelector<HTMLImageElement>('.sb2-img')?.addEventListener('click', () => openImageLightbox(frame.dataUrl!, `${frame.title} · ${frame.desc}`));
 
-        const uploadBtn = document.createElement('button');
-        uploadBtn.type = 'button';
-        uploadBtn.className = 'ghost';
-        uploadBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
-        uploadBtn.disabled = busy;
-        uploadBtn.textContent = t('📷 上传照片', '📷 Upload');
-        uploadBtn.onclick = () => uploadInput.click();
+        const titleEl = editor.querySelector('#sb-ed-title') as HTMLInputElement;
+        const descEl = editor.querySelector('#sb-ed-desc') as HTMLTextAreaElement;
+        const promptEl = editor.querySelector('#sb-ed-prompt') as HTMLTextAreaElement;
+        const stash = () => sbEdits.set(editKey(fIdx), { title: titleEl.value, desc: descEl.value, prompt: promptEl.value });
+        [titleEl, descEl, promptEl].forEach((el) => {
+          el.addEventListener('input', stash);
+          el.addEventListener('change', () => {
+            if (!workshop || busy) return;
+            stash();
+            const list = collectLiveFrames();
+            void api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/4/action`, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'update_storyboard_frames', frames: list, engine: currentEnginePayload() }),
+            })
+              .then((res) => {
+                if (res?.workshop) workshop = res.workshop;
+              })
+              .catch(() => {});
+          });
+          el.addEventListener('keydown', (e) => e.stopPropagation());
+        });
 
-        const voiceSbBtn = createPerImageVoiceOptimizeButton({
-          label: t('🎤 语音优化', '🎤 Voice'),
+        const actions = editor.querySelector('.sb2-ed-actions') as HTMLElement;
+        const drawBtn = document.createElement('button');
+        drawBtn.type = 'button';
+        drawBtn.className = frame.dataUrl ? 'primary' : 'accent';
+        drawBtn.disabled = busy;
+        drawBtn.textContent = frame.dataUrl ? t('🔄 重绘本格', '🔄 Redraw') : t('🎨 绘制本格', '🎨 Draw frame');
+        drawBtn.onclick = () => {
+          stash();
+          const lf = collectLiveFrames()[fIdx];
+          void triggerStep5StoryboardFrame(fIdx, frames.length, lf.title, lf.desc, '', lf.imagePrompt || '');
+        };
+        const voiceBtn = createPerImageVoiceOptimizeButton({
+          label: t('🎤 说出修改', '🎤 Speak a tweak'),
           disabled: busy,
           onSpoken: (spoken) => {
-            const titleVal = (card.querySelector('.sb-frame-title') as HTMLInputElement)?.value.trim() || frame.title;
-            const descVal = (card.querySelector('.sb-frame-desc') as HTMLTextAreaElement)?.value.trim() || frame.desc;
-            const promptEl = card.querySelector('.sb-frame-prompt') as HTMLTextAreaElement | null;
-            const curPrompt = promptEl?.value.trim() || frame.imagePrompt || '';
-            const mergedPrompt = curPrompt ? `${curPrompt}；${spoken}` : spoken;
-            if (promptEl) promptEl.value = mergedPrompt;
-            void triggerStep5StoryboardFrame(fIdx, frames.length, titleVal, descVal, spoken, mergedPrompt);
+            stash();
+            const lf = collectLiveFrames()[fIdx];
+            const merged = lf.imagePrompt ? `${lf.imagePrompt}；${spoken}` : spoken;
+            sbEdits.set(editKey(fIdx), { title: lf.title, desc: lf.desc, prompt: merged });
+            void triggerStep5StoryboardFrame(fIdx, frames.length, lf.title, lf.desc, spoken, merged);
           },
         });
-        voiceSbBtn.style.cssText = 'font-size:12px;padding:6px 8px;white-space:nowrap';
-
-        const isPlaceholderCard =
-          !frame.dataUrl &&
-          (frame.title.includes('延伸场景') ||
-            frame.desc.includes('补充下一步用户互动细节') ||
-            !(frame.imagePrompt || '').trim());
-
         const inferBtn = document.createElement('button');
         inferBtn.type = 'button';
-        inferBtn.className = isPlaceholderCard ? 'accent' : 'ghost';
-        inferBtn.style.cssText = 'width:100%;font-size:12px;padding:6px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:5px';
+        inferBtn.className = 'ghost';
         inferBtn.disabled = busy;
-        inferBtn.textContent = isPlaceholderCard
-          ? t(`✨ AI 结合上下文推演第 ${numLabel} 格内容`, `✨ AI Infer Frame ${numLabel} from Context`)
-          : t(`✨ AI 推演优化本格文案与画面词`, `✨ AI Re-infer Frame Content`);
+        inferBtn.textContent = t('✨ AI 续写本格', '✨ AI rewrite');
+        inferBtn.title = t('结合前后格与项目上下文，推演这一格的剧情与画面', 'Infer this frame from neighbouring frames & project context');
         inferBtn.onclick = async () => {
           if (!workshop || busy) return;
-          const live = collectLiveFrames();
+          stash();
+          const list = collectLiveFrames();
           busy = true;
-          inferBtn.disabled = true;
-          inferBtn.textContent = t(`⏳ AI 正在结合前后格推演第 ${numLabel} 格…`, `⏳ Inferring frame ${numLabel}…`);
+          inferBtn.textContent = t('⏳ 推演中…', '⏳ Thinking…');
           renderTopbar();
           try {
-            const done = await apiWithJobPoll<{ workshop: Workshop }>(
-              `/api/workshops/${workshop.id}/steps/4/action`,
-              {
-                action: 'infer_storyboard_frame',
-                frameIndex: fIdx,
-                frames: live,
-                engine: currentEnginePayload(),
-              }
-            );
+            const done = await apiWithJobPoll<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/4/action`, {
+              action: 'infer_storyboard_frame',
+              frameIndex: fIdx,
+              frames: list,
+              engine: currentEnginePayload(),
+            });
             if (done.workshop) workshop = done.workshop;
+            sbEdits.delete(editKey(fIdx));
             await syncMaterializedArtifacts(4, [6]);
-            showToast(
-              t(`✓ 已结合上下文推演第 ${numLabel} 格内容与画面提示词，可直接点「🎨 生成第 ${numLabel} 格」出图！`, `✓ Inferred frame ${numLabel} content & prompt from context!`),
-              'ok'
-            );
           } catch (err) {
             showToast((err as Error).message || t('AI 推演失败，请重试', 'AI inference failed'), 'error');
           } finally {
@@ -7569,52 +7620,117 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
             render();
           }
         };
+        const uploadInput = document.createElement('input');
+        uploadInput.type = 'file';
+        uploadInput.accept = 'image/*';
+        uploadInput.hidden = true;
+        uploadInput.onchange = async () => {
+          const file = uploadInput.files?.[0];
+          uploadInput.value = '';
+          if (!file) return;
+          try {
+            const dataUrl = await fileToResizedDataUrl(file, 1024);
+            const list = collectLiveFrames();
+            list[fIdx] = { ...list[fIdx], dataUrl };
+            await commitFrames(list);
+          } catch (err) {
+            showToast((err as Error).message, 'error');
+          }
+        };
+        const uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'ghost';
+        uploadBtn.disabled = busy;
+        uploadBtn.textContent = t('📷 上传草图', '📷 Upload sketch');
+        uploadBtn.onclick = () => uploadInput.click();
+        actions.append(drawBtn, voiceBtn, inferBtn, uploadBtn, uploadInput);
 
-        // Auto-save frame caption/prompt quietly on blur (change) so edits are never lost
-        card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.sb-frame-title, .sb-frame-desc, .sb-frame-prompt').forEach((inp) => {
-          inp.addEventListener('change', () => {
-            if (!workshop || busy) return;
-            const live = collectLiveFrames();
-            void api<{ workshop: Workshop }>(`/api/workshops/${workshop.id}/steps/4/action`, {
-              method: 'POST',
-              body: JSON.stringify({ action: 'update_storyboard_frames', frames: live, engine: currentEnginePayload() }),
-            }).then((res) => {
-              if (res?.workshop) workshop = res.workshop;
-            }).catch(() => {});
-          });
+        editor.querySelectorAll<HTMLButtonElement>('.sb2-move').forEach((b) =>
+          b.addEventListener('click', () => {
+            const d = Number(b.dataset.move);
+            const list = collectLiveFrames();
+            const j = fIdx + d;
+            if (j < 0 || j >= list.length) return;
+            [list[fIdx], list[j]] = [list[j], list[fIdx]];
+            sbFocusIdx = j;
+            void commitFrames(reindex(list));
+          })
+        );
+        editor.querySelector('.sb2-del')?.addEventListener('click', async () => {
+          if (!(await showConfirmDialog(t('删除这一格？', 'Delete this frame?'), t(`第 ${numLabel} 格的文字和画面将被删除。`, `Frame ${numLabel} will be removed.`), t('删除', 'Delete')))) return;
+          const list = collectLiveFrames();
+          list.splice(fIdx, 1);
+          sbFocusIdx = Math.max(0, fIdx - 1);
+          void commitFrames(reindex(list));
         });
+        studio.append(editor);
 
-        // Quick insert a new frame right after this card (re-indexed 01..N)
-        if (frames.length < 12) {
-          const insBtn = document.createElement('button');
-          insBtn.type = 'button';
-          insBtn.className = 'ghost';
-          insBtn.style.cssText = 'font-size:11.5px;padding:4px 8px;margin-top:4px;width:100%;color:var(--muted);border-style:dashed';
-          insBtn.disabled = busy;
-          insBtn.textContent = t(`+ 在第 ${numLabel} 格后插入新分镜`, `+ Insert Frame After ${numLabel}`);
-          insBtn.onclick = () => {
-            const live = collectLiveFrames();
-            live.splice(fIdx + 1, 0, {
-              index: fIdx + 1,
-              title: `${String(fIdx + 2).padStart(2, '0')} · ${t('延伸场景', 'Next Scene')}`,
-              desc: t('补充下一步用户互动细节', 'Describe next user step'),
-            });
-            const reindexed = live.map((item, idx2) => {
-              const nn = String(idx2 + 1).padStart(2, '0');
-              const cleanedTitle = item.title.replace(/^\d{1,2}\s*[·.\-、]\s*/, '');
-              return { ...item, index: idx2, title: `${nn} · ${cleanedTitle || item.title}` };
-            });
-            void runStepAction(4, { action: 'update_storyboard_frames', frames: reindexed }, [6]);
-          };
-          cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
-          card.append(inferBtn, cardBtnRow, insBtn);
-        } else {
-          cardBtnRow.append(regenBtn, voiceSbBtn, uploadBtn, uploadInput);
-          card.append(inferBtn, cardBtnRow);
-        }
-        framesGrid.append(card);
-      });
-      box.append(framesGrid);
+        // keyboard ← → to move between frames (when not typing)
+        studio.tabIndex = -1;
+        studio.addEventListener('keydown', (e) => {
+          const tag = (e.target as HTMLElement)?.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+          if (e.key === 'ArrowLeft') goFocus(-1);
+          if (e.key === 'ArrowRight') goFocus(1);
+        });
+      }
+
+      // --- Advanced (progressive disclosure) ---
+      const adv = document.createElement('details');
+      adv.className = 'sb2-adv';
+      adv.innerHTML = `<summary>${t('更多选项', 'More options')}</summary>`;
+      const advBody = document.createElement('div');
+      advBody.className = 'sb2-adv-body';
+      if (st.storyboardAnchor) {
+        const anchor = document.createElement('p');
+        anchor.className = 'sb2-anchor';
+        anchor.innerHTML = `<strong>${t('角色与场景设定：', 'Character & setting: ')}</strong>${escapeHtml(st.storyboardAnchor)}`;
+        advBody.append(anchor);
+      }
+      const advRow = document.createElement('div');
+      advRow.className = 'sb2-adv-row';
+      if (hasFrames) {
+        const optBtn = document.createElement('button');
+        optBtn.type = 'button';
+        optBtn.className = 'ghost';
+        optBtn.disabled = busy;
+        optBtn.textContent = t('✨ 统一优化全部画面提示词', '✨ Optimize all prompts');
+        optBtn.onclick = () => void runStepAction(4, { action: 'translate_storyboard_prompts', frames: collectLiveFrames(), style: curStyle, lang: isEn() ? 'en' : 'zh' }, []);
+        const chain = document.createElement('label');
+        chain.className = 'sb2-check';
+        chain.innerHTML = `<input type="checkbox" ${storyboardUsePrevRef ? 'checked' : ''} /> ${t('延续上一格画面', 'Chain previous frame')}`;
+        chain.querySelector('input')?.addEventListener('change', (e) => {
+          storyboardUsePrevRef = (e.target as HTMLInputElement).checked;
+        });
+        advRow.append(optBtn, chain);
+      }
+      if (sbGallery.length > 1) {
+        const delVer = document.createElement('button');
+        delVer.type = 'button';
+        delVer.className = 'ghost';
+        delVer.disabled = busy;
+        delVer.textContent = t('删除当前版本', 'Delete this version');
+        delVer.onclick = () => {
+          const activeId = st.activeStoryboardId || sbGallery[sbGallery.length - 1]?.id;
+          if (activeId) void runStepAction(4, { action: 'delete_storyboard_version', versionId: activeId }, [6]);
+        };
+        advRow.append(delVer);
+      }
+      advBody.append(advRow);
+      advBody.append(
+        createOptionIterationPanel({
+          draftKey: `step4-sb-${wsKey}`,
+          title: t('补充剧情想法（可语音）', 'Add story ideas (voice OK)'),
+          placeholder: t('例如：主人公在雨夜的公交站第一次发现这个装置…', 'e.g., the protagonist first finds it at a rainy bus stop…'),
+          buttonLabel: hasFrames ? t('🔄 按新想法重写故事线', '🔄 Rewrite storyline') : t('✨ 按想法生成故事线', '✨ Generate storyline'),
+          disabled: busy,
+          onSubmit: (feedback) => triggerRegenStoryboardAsync(feedback),
+        })
+      );
+      adv.append(advBody);
+      studio.append(adv);
+
+      box.append(studio);
     } else if (curScenario === 'ppt') {
       // ② PPT Style Picker
       const secPptSt = document.createElement('div');
@@ -8392,7 +8508,9 @@ async function pollAsyncJobWithProgress<T>(
   throw new Error(t('处理耗时过长，请稍后重试。', 'Processing timed out.'));
 }
 
-async function apiWithJobPoll<T>(url: string, payload: Record<string, unknown>): Promise<T> {
+class GenerationCancelled extends Error {}
+
+async function apiWithJobPoll<T>(url: string, payload: Record<string, unknown>, shouldAbort?: () => boolean): Promise<T> {
   const startRes = await api<{ jobId?: string; status?: string } & T>(url, {
     method: 'POST',
     body: JSON.stringify({ ...payload, asyncJob: true }),
@@ -8403,12 +8521,17 @@ async function apiWithJobPoll<T>(url: string, payload: Record<string, unknown>):
   const jobId = startRes.jobId;
   const deadline = Date.now() + 480_000;
   while (Date.now() < deadline) {
-    await new Promise((r) => window.setTimeout(r, 1200));
+    for (let w = 0; w < 6; w++) {
+      if (shouldAbort?.()) throw new GenerationCancelled(t('已停止生成', 'Generation stopped'));
+      await new Promise((r) => window.setTimeout(r, 200));
+    }
+    if (shouldAbort?.()) throw new GenerationCancelled(t('已停止生成', 'Generation stopped'));
     const poll = await api<{ status: string; result?: T; error?: string }>(`/api/jobs/${encodeURIComponent(jobId)}`);
     if (poll.status === 'done' && poll.result !== undefined) {
       return poll.result;
     }
     if (poll.status === 'error') {
+      if (shouldAbort?.()) throw new GenerationCancelled(t('已停止生成', 'Generation stopped'));
       throw new Error(poll.error || t('本地生图执行失败', 'Local image generation failed'));
     }
   }
@@ -8495,6 +8618,9 @@ async function triggerStep5StoryboardFrame(
   const st = workshop.steps[4];
   const style = st.prototypeStyle || 'storyboard';
   busy = true;
+  storyboardCancelRequested = false;
+  storyboardGeneratingIdx = frameIndex;
+  sbFocusIdx = frameIndex;
   storyboardGenStatus = t(`🎨 正在生成第 ${frameIndex + 1}/${totalFrames} 格…`, `🎨 Generating frame ${frameIndex + 1}/${totalFrames}…`);
   renderTopbar();
   render();
@@ -8515,16 +8641,20 @@ async function triggerStep5StoryboardFrame(
         steps: sdParams.steps,
         sdParams: buildSdParamsPayload(),
         engine: currentEnginePayload(),
-      }
+      },
+      () => storyboardCancelRequested
     );
     workshop = res.workshop;
     await refreshImageEngine();
     await syncMaterializedArtifacts(4, [6]);
-    showToast(t(`已生成第 ${frameIndex + 1} 格高清分镜图！`, `Generated storyboard frame ${frameIndex + 1}!`), 'ok');
+    showToast(t(`已生成第 ${frameIndex + 1} 格画面`, `Frame ${frameIndex + 1} drawn`), 'ok');
   } catch (err) {
-    showToast((err as Error).message, 'error', 5000);
+    if (err instanceof GenerationCancelled) showToast(t('已停止生成', 'Generation stopped'), 'warn');
+    else showToast((err as Error).message, 'error', 5000);
   } finally {
     storyboardGenStatus = '';
+    storyboardGeneratingIdx = null;
+    storyboardCancelRequested = false;
     busy = false;
     renderTopbar();
     render();
@@ -8580,6 +8710,8 @@ async function triggerStep5StoryboardGenerateAll(
       const f = liveFrames[i];
       if (!f) continue;
       storyboardGenProgress = { current: step + 1, total: targetIndices.length };
+      storyboardGeneratingIdx = i;
+      sbFocusIdx = i;
       storyboardGenStatus = t(
         `🎞️ 正在生成第 ${i + 1} 格（${step + 1} / ${targetIndices.length}）…`,
         `🎞️ Generating frame ${i + 1} (${step + 1} / ${targetIndices.length})…`
@@ -8601,7 +8733,8 @@ async function triggerStep5StoryboardGenerateAll(
           steps: sdParams.steps,
           sdParams: buildSdParamsPayload(),
           engine: currentEnginePayload(),
-        }
+        },
+        () => storyboardCancelRequested
       );
       workshop = res.workshop;
       successCount++;
@@ -8616,7 +8749,10 @@ async function triggerStep5StoryboardGenerateAll(
       );
     }
   } catch (err) {
-    showToast(
+    if (err instanceof GenerationCancelled) {
+      showToast(t(`已停止（完成 ${successCount}/${targetIndices.length} 格）`, `Stopped (${successCount}/${targetIndices.length} done)`), 'warn');
+      try { await syncMaterializedArtifacts(4, [6]); } catch {}
+    } else showToast(
       t(
         `已完成 ${successCount}/${frames.length} 格，后续出错：${(err as Error).message}`,
         `Completed ${successCount}/${frames.length} frames; error: ${(err as Error).message}`
@@ -8630,6 +8766,7 @@ async function triggerStep5StoryboardGenerateAll(
     pptCancelRequested = false;
     storyboardGenStatus = '';
     storyboardGenProgress = { current: 0, total: 0 };
+    storyboardGeneratingIdx = null;
     storyboardCancelRequested = false;
     busy = false;
     renderTopbar();
@@ -10187,6 +10324,7 @@ function renderModelsPage() {
 // --- Root Render ---
 function render() {
   const prevRenderedPage = renderedPage;
+  document.body.dataset.dtStep = page >= 0 && page <= 5 ? String(page) : page === 7 ? 'report' : 'global';
 
   // Capture focus & unsent input drafts BEFORE replacing appEl DOM
   const activeEl = document.activeElement as (HTMLTextAreaElement | HTMLInputElement | null);

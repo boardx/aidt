@@ -384,6 +384,11 @@ async fn api_engine_test(Json(body): Json<Value>) -> Response {
     }
 }
 
+async fn api_image_cancel() -> Response {
+    let n = image::cancel_running_generations();
+    Json(json!({ "ok": true, "cancelled": n })).into_response()
+}
+
 async fn api_image_test(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
@@ -710,15 +715,61 @@ async fn api_create_workshop(
         format!("设计思维工作坊 · 第 {} 轮", state.store.list_workshops().len() + 1)
     };
     let mut ws = state.store.create_empty_workshop(&title, team_name, members);
+    if let Some(tags) = body.get("tags").and_then(|v| v.as_array()) {
+        ws["tags"] = json!(normalize_tags(tags));
+    }
     if let Some(port) = body.pointer("/engine/port").and_then(|v| v.as_u64()) {
         ws["engine"]["port"] = json!(port);
     }
     if let Some(model) = body.pointer("/engine/model").and_then(|v| v.as_str()) {
         ws["engine"]["model"] = json!(model);
     }
+    if let Some(cover) = body.get("coverImage").and_then(|v| v.as_str()).map(str::trim).filter(|s| s.starts_with("data:image")) {
+        let id = ws.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        match state.store.save_cover_data_url(&id, cover) {
+            Ok(ver) => ws["coverVersion"] = json!(ver),
+            Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
+        }
+    }
     match state.store.save_workshop(&mut ws) {
         Ok(saved) => Json(json!({ "workshop": saved, "workshops": state.store.list_workshops() })).into_response(),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+fn normalize_tags(tags: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        if let Some(s) = t.as_str() {
+            let clean: String = s.trim().trim_start_matches('#').chars().take(16).collect();
+            if !clean.is_empty() && !out.iter().any(|x| x == &clean) {
+                out.push(clean);
+            }
+        }
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
+async fn api_get_workshop_cover(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.store.find_cover(&id) {
+        Some((path, mime)) => match fs::read(&path) {
+            Ok(bytes) => (
+                [
+                    (axum::http::header::CONTENT_TYPE, mime),
+                    (axum::http::header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        },
+        None => json_err(StatusCode::NOT_FOUND, "暂无封面"),
     }
 }
 
@@ -748,6 +799,20 @@ async fn api_patch_workshop(
     }
     if let Some(mem) = body.get("members").and_then(|v| v.as_str()) {
         ws["members"] = json!(mem.trim());
+    }
+    if let Some(tags) = body.get("tags").and_then(|v| v.as_array()) {
+        ws["tags"] = json!(normalize_tags(tags));
+    }
+    if let Some(cover) = body.get("coverImage").and_then(|v| v.as_str()).map(str::trim) {
+        if cover.is_empty() {
+            state.store.remove_cover(&id);
+            ws["coverVersion"] = json!("");
+        } else if cover.starts_with("data:image") {
+            match state.store.save_cover_data_url(&id, cover) {
+                Ok(ver) => ws["coverVersion"] = json!(ver),
+                Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
+            }
+        }
     }
     if let Some(port) = body.pointer("/engine/port").and_then(|v| v.as_u64()) {
         ws["engine"]["port"] = json!(port);
@@ -6760,6 +6825,7 @@ async fn main() {
         .route("/api/image/status", get(api_image_status))
         .route("/api/image/start", post(api_image_start))
         .route("/api/image/test", post(api_image_test))
+        .route("/api/image/cancel", post(api_image_cancel))
         .route("/api/jobs/:job_id", get(api_get_job))
         .route("/api/models/catalog", get(api_models_catalog))
         .route("/api/models/download", post(api_models_download))
@@ -6767,6 +6833,7 @@ async fn main() {
         .route("/api/models/delete", post(api_models_delete))
         .route("/api/export/pdf", post(api_export_pdf))
         .route("/api/workshops", get(api_list_workshops).post(api_create_workshop))
+        .route("/api/workshops/:id/cover", get(api_get_workshop_cover))
         .route("/api/workshops/:id", get(api_get_workshop).patch(api_patch_workshop).delete(api_delete_workshop))
         .route("/api/workshops/:id/steps/:idx/enter", post(api_step_enter))
         .route("/api/workshops/:id/steps/:idx/message", post(api_step_message))

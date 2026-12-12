@@ -46,6 +46,60 @@ impl Store {
         }
     }
 
+    pub fn covers_dir(&self) -> PathBuf {
+        let dir = self
+            .data_dir
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("covers");
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn find_cover(&self, id: &str) -> Option<(PathBuf, &'static str)> {
+        let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        for (ext, mime) in [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp"), ("svg", "image/svg+xml")] {
+            let p = self.covers_dir().join(format!("{safe}.{ext}"));
+            if p.is_file() {
+                return Some((p, mime));
+            }
+        }
+        None
+    }
+
+    pub fn remove_cover(&self, id: &str) {
+        while let Some((p, _)) = self.find_cover(id) {
+            if fs::remove_file(&p).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// Save a data-URL cover image; returns a new cache-busting version string.
+    pub fn save_cover_data_url(&self, id: &str, data_url: &str) -> Result<String, String> {
+        use base64::Engine;
+        let (meta, payload) = data_url.split_once(";base64,").ok_or("封面图片格式无效")?;
+        let ext = if meta.contains("jpeg") || meta.contains("jpg") {
+            "jpg"
+        } else if meta.contains("webp") {
+            "webp"
+        } else if meta.contains("svg") {
+            "svg"
+        } else {
+            "png"
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .map_err(|e| format!("封面图片解码失败：{e}"))?;
+        if bytes.len() > 12 * 1024 * 1024 {
+            return Err("封面图片请控制在 12 MB 以内".into());
+        }
+        self.remove_cover(id);
+        let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        fs::write(self.covers_dir().join(format!("{safe}.{ext}")), bytes).map_err(|e| e.to_string())?;
+        Ok(Utc::now().timestamp_millis().to_string())
+    }
+
     pub fn create_empty_workshop(&self, title: &str, team_name: &str, members: &str) -> Value {
         let short_id = Uuid::new_v4().simple().to_string();
         let clean_title = if title.trim().is_empty() {
@@ -173,6 +227,17 @@ impl Store {
                             "updatedAt": data.get("updatedAt").or_else(|| data.get("createdAt")).and_then(|v| v.as_str()).unwrap_or(""),
                             "confirmedCount": confirmed_count,
                             "reportConfirmed": data.pointer("/report/confirmed").and_then(|v| v.as_bool()).unwrap_or(false),
+                            "tags": data.get("tags").cloned().filter(|v| v.is_array()).unwrap_or_else(|| json!([])),
+                            "coverUrl": data
+                                .get("coverVersion")
+                                .and_then(|v| v.as_str())
+                                .filter(|v| !v.is_empty())
+                                .map(|ver| format!(
+                                    "/api/workshops/{}/cover?v={}",
+                                    data.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+                                    ver
+                                ))
+                                .unwrap_or_default(),
                         });
                         cache.insert(path, (mtime, summary.clone()));
                         items.push(summary);
