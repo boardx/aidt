@@ -132,7 +132,15 @@ async fn api_voice_tts(
     let speaker = if raw_voice.starts_with("bl:") { "uncle_fu".to_string() } else { speaker };
     let root = state.store.root_dir.clone();
     match tokio::task::spawn_blocking(move || voice::synthesize_local_speech(&root, &text, &speaker)).await {
-        Ok(Ok(b64)) => Json(json!({ "audioBase64": b64, "mimeType": "audio/wav" })).into_response(),
+        Ok(Ok(b64)) => Json(json!({ "audioBase64": b64, "mimeType": "audio/wav", "engine": "qwen3-tts-q5-k" })).into_response(),
+        Ok(Err(e)) if e.starts_with("QWEN_TTS_NOT_INSTALLED:") => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "code": "QWEN_TTS_NOT_INSTALLED",
+                "error": e.trim_start_matches("QWEN_TTS_NOT_INSTALLED:").trim()
+            })),
+        )
+            .into_response(),
         Ok(Err(e)) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }

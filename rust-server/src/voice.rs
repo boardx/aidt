@@ -24,20 +24,32 @@ fn loopback_client(timeout_secs: u64) -> Client {
 
 pub fn find_qwen_runtime(root_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(models_dir) = std::env::var("AIDT_MODELS_DIR") {
+        if !models_dir.trim().is_empty() {
+            dirs.push(PathBuf::from(models_dir).join("qwen3-tts-q5-k"));
+        }
+    }
+    if let Ok(data_dir) = std::env::var("AIDT_DATA_DIR") {
+        if !data_dir.trim().is_empty() {
+            if let Some(parent) = PathBuf::from(data_dir).parent() {
+                dirs.push(parent.join("models").join("qwen3-tts-q5-k"));
+            }
+        }
+    }
+    dirs.push(root_dir.join("data").join("models").join("qwen3-tts-q5-k"));
+    dirs.push(root_dir.join("models").join("qwen3-tts-q5-k"));
     if let Ok(env_dir) = std::env::var("AIDT_SPEECH_RUNTIME") {
         if !env_dir.trim().is_empty() {
             dirs.push(PathBuf::from(env_dir));
         }
     }
-    dirs.push(root_dir.join("speech-output"));
-    if let Some(p) = root_dir.parent() {
-        dirs.push(p.join("speech-output"));
-    }
-    dirs.push(PathBuf::from("/Applications/FutureLab.app/Contents/Resources/speech-output"));
 
     for d in dirs {
         let bin = d.join(if cfg!(windows) { "speech.exe" } else { "speech" });
-        if bin.is_file() && d.join("model.gguf").is_file() {
+        let model = d.join("model.gguf");
+        let model_ok = model.is_file()
+            && fs::metadata(&model).map(|m| m.len()).unwrap_or(0) >= 100 * 1024 * 1024;
+        if bin.is_file() && model_ok {
             return Some((d, bin));
         }
     }
@@ -450,32 +462,36 @@ pub async fn check_voice_engine(root_dir: &Path, port: u16) -> Value {
     if stt_ready {
         return json!({
             "ok": true,
-            "mode": "sensevoice-local",
+            "mode": if qwen_ready { "qwen3-tts-q5-k" } else { "sensevoice-local" },
             "port": port,
-            "model": "SenseVoice-Small INT8 (内置中英离线实时语音)",
+            "model": if qwen_ready {
+                "Qwen3-TTS Q5_K (默认播报) + SenseVoice-Small INT8 (语音识别)"
+            } else {
+                "SenseVoice-Small INT8 (语音识别已就绪 · 待下载 Qwen3-TTS Q5_K)"
+            },
             "duplex": true,
             "sttReady": true,
             "qwenReady": qwen_ready,
-            "message": "内置中英离线实时语音已就绪 · SenseVoice-Small INT8"
+            "message": if qwen_ready {
+                "默认语音播报 Qwen3-TTS Q5_K 与离线识别 SenseVoice-Small INT8 均已就绪"
+            } else {
+                "离线识别已就绪；默认播报引擎 Qwen3-TTS Q5_K 尚未下载，请在「模型管理」中下载"
+            }
         });
     }
 
-    #[cfg(target_os = "windows")]
-    let has_native_tts = true;
-    #[cfg(not(target_os = "windows"))]
-    let has_native_tts = Path::new("/usr/bin/say").is_file();
     json!({
-        "ok": false,
-        "mode": if qwen_ready { "qwen3-tts-q5-k" } else if has_native_tts { "fallback-local-speech" } else { "browser-speech" },
+        "ok": qwen_ready,
+        "mode": if qwen_ready { "qwen3-tts-q5-k" } else { "qwen3-tts-missing" },
         "port": port,
-        "model": if qwen_ready { "Qwen3-TTS Q5_K (开源神经中文语音 · 音色 Dylan / Vivian)" } else { MODEL_LABEL },
+        "model": if qwen_ready { "Qwen3-TTS Q5_K (开源神经中文语音 · 音色 Dylan / Vivian)" } else { "Qwen3-TTS Q5_K (未下载)" },
         "duplex": false,
         "sttReady": stt_ready,
         "qwenReady": qwen_ready,
         "message": if qwen_ready {
-            format!("开源神经语音 Qwen3-TTS Q5_K 已就绪（MiniCPM-o 4.5 全双工端口 {port} 未启动）")
+            format!("默认语音播报引擎 Qwen3-TTS Q5_K 已就绪（MiniCPM-o 4.5 全双工端口 {port} 未启动）")
         } else {
-            format!("未检测到 127.0.0.1:{port} 的 MiniCPM-o 4.5 (4-bit) 服务，当前使用本机语音兜底模式")
+            "默认语音播报引擎 Qwen3-TTS Q5_K 尚未下载，请前往「模型管理」下载".to_string()
         }
     })
 }
@@ -675,76 +691,12 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
             .map_err(|e| e.to_string())
             .and_then(|status| {
                 if !status.success() {
-                    return Err("Qwen 播报生成失败".into());
+                    return Err("Qwen3-TTS Q5_K 播报生成失败".into());
                 }
                 fs::read(&wav).map_err(|e| e.to_string())
             })
     } else {
-        #[cfg(target_os = "macos")]
-        {
-            if Path::new("/usr/bin/say").is_file() {
-                let aiff = std::env::temp_dir().join(format!("aidt-{}.aiff", Uuid::new_v4()));
-                let mac_voice = if language == "en" {
-                    match speaker.to_lowercase().as_str() {
-                        "ryan" | "aiden" | "uncle_fu" | "dylan" | "eric" => "Daniel",
-                        _ => "Samantha",
-                    }
-                } else {
-                    "Tingting"
-                };
-                let say_ok = Command::new("/usr/bin/say")
-                    .args(["-v", mac_voice, "-o"])
-                    .arg(&aiff)
-                    .arg(&clean)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                let say_final = if say_ok && aiff.is_file() {
-                    true
-                } else {
-                    Command::new("/usr/bin/say")
-                        .args(["-o"])
-                        .arg(&aiff)
-                        .arg(&clean)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .map(|s| s.success() && aiff.is_file())
-                        .unwrap_or(false)
-                };
-                let res = if say_final {
-                    let conv_ok = Command::new("/usr/bin/afconvert")
-                        .args(["-f", "WAVE", "-d", "LEI16@22050", "-c", "1"])
-                        .arg(&aiff)
-                        .arg(&wav)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .map(|s| s.success() && wav.is_file())
-                        .unwrap_or(false);
-                    if conv_ok {
-                        fs::read(&wav).map_err(|e| e.to_string())
-                    } else {
-                        Err("本机音频转码失败".into())
-                    }
-                } else {
-                    Err("本机语音合成失败".into())
-                };
-                let _ = fs::remove_file(&aiff);
-                res
-            } else {
-                Err("缺少本地语音合成运行时".into())
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Err("缺少 Qwen Q5_K 播报运行时".into())
-        }
+        Err("QWEN_TTS_NOT_INSTALLED: 尚未下载默认语音播报引擎 Qwen3-TTS Q5_K，请先在「模型管理」中下载。".into())
     };
     let _ = fs::remove_file(&wav);
     let raw_bytes = normalize_wav_pcm16_loudness(bytes_result?);

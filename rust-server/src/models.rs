@@ -146,16 +146,16 @@ pub const CATALOG: &[CatalogItem] = &[
     },
     CatalogItem {
         id: "qwen3-tts-q5-k",
-        name: "Qwen3-TTS Q5_K (开源神经中文语音)",
+        name: "Qwen3-TTS Q5_K (开源神经中文语音 · 默认 TTS)",
         category: "voice",
         category_label: "开源神经语音播报",
-        provider: "bundled",
+        provider: "qwen3-tts-pack",
         ollama_model: "",
         repo: "sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF",
         local_subdir: "qwen3-tts-q5-k",
-        description: "已随 AIDT.app 内置的高品质开源神经中文语音（音色 Dylan / Vivian · Apache 2.0）",
-        size_label: "约 200 MB",
-        estimated_bytes: 209_715_200,
+        description: "需用户按需下载 · 开源离线中英双语神经语音播报（9 款高保真音色 · Apache 2.0，下载后作为默认语音播报引擎）",
+        size_label: "约 840 MB",
+        estimated_bytes: 880_686_079,
         recommended: true,
     },
     CatalogItem {
@@ -299,7 +299,7 @@ fn detect_hardware_recommendation_uncached() -> Value {
             "大内存工作站首选 9B 旗舰模型，中文引导与六章报告撰写质量最佳。",
             "内存充裕，推荐 FLUX.2 Klein 4B Q4（4 步极速生成极简线条故事板与原型草图）。",
             format!(
-                "检测到本机为 {} · {} GB 内存，算力充裕。推荐安装 Qwen3.5 9B（文本）+ SenseVoice（语音）+ FLUX.2 Klein 4B Q4（图片）全套旗舰本地模型。",
+                "检测到本机为 {} · {} GB 内存，算力充裕。推荐安装 Qwen3.5 9B（文本）+ Qwen3-TTS Q5_K（语音播报）+ FLUX.2 Klein 4B Q4（图片）全套旗舰本地模型。",
                 cpu_brand, memory_gb
             ),
         )
@@ -327,7 +327,7 @@ fn detect_hardware_recommendation_uncached() -> Value {
             },
             "16GB 内存黄金搭配，4 步极速生成手绘铅笔原型草图，速度快、占用低。",
             format!(
-                "检测到本机为 {} · {} GB 内存，推荐安装 {}（文本）+ SenseVoice（语音）+ FLUX.2 Klein 4B Q4（图片）均衡组合。",
+                "检测到本机为 {} · {} GB 内存，推荐安装 {}（文本）+ Qwen3-TTS Q5_K（语音播报）+ FLUX.2 Klein 4B Q4（图片）均衡组合。",
                 cpu_brand, memory_gb, primary_label
             ),
         )
@@ -341,22 +341,22 @@ fn detect_hardware_recommendation_uncached() -> Value {
             "轻量内存设备首选极速 1.5B 模型（< 1 秒响应），确保多任务流畅不卡顿。",
             "推荐 FLUX.2 Klein 4B Q4（4 步极速出图，支持 CPU 卸载与瓦片解码，低内存也能稳定完成故事板与原型草图）。",
             format!(
-                "检测到本机为 {} · {} GB 内存，推荐安装 Qwen2.5 1.5B（文本）+ SenseVoice（语音）+ FLUX.2 Klein 4B Q4（图片）轻量组合。",
+                "检测到本机为 {} · {} GB 内存，推荐安装 Qwen2.5 1.5B（文本）+ Qwen3-TTS Q5_K（语音播报）+ FLUX.2 Klein 4B Q4（图片）轻量组合。",
                 cpu_brand, memory_gb
             ),
         )
     };
 
-    let rec_voice_id = "sensevoice-small-int8";
-    let rec_voice_reason = "100% 离线中英双语实时语音识别与讨论转录，纯 CPU 毫秒级响应。";
+    let rec_voice_id = "qwen3-tts-q5-k";
+    let rec_voice_reason = "开源离线中英双语神经语音播报（9 款高保真音色），作为系统默认 TTS 引擎，需按需下载。";
 
     let rec_item = CATALOG.iter().find(|c| c.id == rec_id);
     let rec_name = rec_item.map(|c| c.name).unwrap_or("Qwen3.5 4B");
     let rec_size = rec_item.map(|c| c.size_label).unwrap_or("约 3.4 GB");
 
     let rec_voice_item = CATALOG.iter().find(|c| c.id == rec_voice_id);
-    let rec_voice_name = rec_voice_item.map(|c| c.name).unwrap_or("SenseVoice-Small INT8");
-    let rec_voice_size = rec_voice_item.map(|c| c.size_label).unwrap_or("约 165 MB");
+    let rec_voice_name = rec_voice_item.map(|c| c.name).unwrap_or("Qwen3-TTS Q5_K");
+    let rec_voice_size = rec_voice_item.map(|c| c.size_label).unwrap_or("约 840 MB");
 
     let rec_img_item = CATALOG.iter().find(|c| c.id == rec_img_id);
     let rec_img_name = rec_img_item.map(|c| c.name).unwrap_or("FLUX.2 Klein 4B Q4");
@@ -489,7 +489,6 @@ impl ModelManager {
         let tasks = self.tasks.lock().await;
 
         let is_apple_silicon = cfg!(target_os = "macos") && std::env::consts::ARCH == "aarch64";
-        let is_windows = cfg!(target_os = "windows");
 
         CATALOG
             .iter()
@@ -508,9 +507,9 @@ impl ModelManager {
                 let mut downloaded = t.downloaded_bytes;
                 let total = if t.total_bytes > 0 { t.total_bytes } else { item.estimated_bytes };
                 let mut status = if t.status.is_empty() { "idle".to_string() } else { t.status.clone() };
-                let mut display_name = item.name;
-                let mut display_desc = item.description;
-                let mut display_size = item.size_label;
+                let display_name = item.name;
+                let display_desc = item.description;
+                let display_size = item.size_label;
 
                 if item.provider == "ollama" {
                     installed = installed_ollama.iter().any(|n| n == item.ollama_model);
@@ -533,25 +532,21 @@ impl ModelManager {
                             downloaded = total;
                             local_path = "内置 Forma 0.4.4 + Sand3D 模板库".to_string();
                         }
-                    } else if !qwen_bundled {
+                    }
+                } else if item.provider == "qwen3-tts-pack" {
+                    let dir = models_dir.join(item.local_subdir);
+                    local_path = dir.to_string_lossy().to_string();
+                    let (bytes, has_part, complete) = Self::dir_bytes_and_parts(&dir);
+                    if (complete && qwen_bundled) || qwen_bundled {
                         installed = true;
                         status = "completed".to_string();
-                        downloaded = total;
-                        if is_windows {
-                            display_name = "Windows 原生中英语音播报 (SAPI)";
-                            display_desc = "Windows 系统已内置离线中英语音播报（学习中心 272 条微课已内置高保真离线音频，无需额外安装）";
-                            local_path = "Windows 系统原生语音 + 内置微课离线音频".to_string();
-                        } else {
-                            display_name = "macOS 原生中英语音播报 (系统内置)";
-                            display_desc = "macOS 系统已内置离线中英语音播报（学习中心 272 条微课已内置高保真离线音频，无需额外安装）";
-                            local_path = "macOS 系统原生语音 + 内置微课离线音频".to_string();
+                        downloaded = bytes.max(total);
+                    } else if status != "downloading" && (has_part || bytes > 0) {
+                        resumable = true;
+                        downloaded = bytes;
+                        if status == "idle" {
+                            status = "paused".to_string();
                         }
-                        display_size = "系统内置";
-                    } else {
-                        installed = true;
-                        status = "completed".to_string();
-                        downloaded = total;
-                        local_path = "内置 Qwen3-TTS Q5_K 运行时".to_string();
                     }
                 } else {
                     let dir = models_dir.join(item.local_subdir);
@@ -647,6 +642,8 @@ impl ModelManager {
             let res = if item_clone.provider == "ollama" {
                 let _ = ollama::start_local_engine(ollama_port).await;
                 pull_ollama_model(item_clone.ollama_model, ollama_port, &id_str, tasks_arc.clone()).await
+            } else if item_clone.provider == "qwen3-tts-pack" {
+                download_qwen3_tts_pack_resumable(&item_clone, &models_dir, &clean_mirror, tasks_arc.clone()).await
             } else if item_clone.provider == "z-image-pack" || item_clone.provider == "flux2-klein-pack" {
                 download_sdcpp_pack_resumable(&item_clone, &models_dir, &clean_mirror, tasks_arc.clone()).await
             } else {
@@ -699,7 +696,11 @@ impl ModelManager {
                 .json(&json!({ "name": item.ollama_model }))
                 .send()
                 .await;
-        } else if item.provider == "hf-repo" || item.provider == "z-image-pack" || item.provider == "flux2-klein-pack" {
+        } else if item.provider == "hf-repo"
+            || item.provider == "qwen3-tts-pack"
+            || item.provider == "z-image-pack"
+            || item.provider == "flux2-klein-pack"
+        {
             let dir = models_dir.join(item.local_subdir);
             if dir.exists() {
                 let _ = fs::remove_dir_all(&dir);
@@ -1490,4 +1491,257 @@ async fn download_sdcpp_pack_resumable(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Resumably download the Qwen3-TTS Q5_K runtime (`speech.cpp` v0.18.0) and GGUF weights
+/// (`Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf`) into `<models_dir>/qwen3-tts-q5-k/`.
+async fn download_qwen3_tts_pack_resumable(
+    item: &CatalogItem,
+    models_dir: &Path,
+    mirror: &str,
+    tasks: Arc<Mutex<HashMap<String, TaskState>>>,
+) -> Result<(), String> {
+    let target_dir = models_dir.join(item.local_subdir);
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+
+    let (runtime_archive, runtime_expected_size): (&str, u64) = {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            ("speech-0.18.0-macos-arm64-metal.zip", 6_791_935)
+        }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        {
+            ("speech-0.18.0-windows-x64-vulkan.zip", 30_192_722)
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            ("speech-0.18.0-linux-x64-cpu.zip", 7_130_928)
+        }
+        #[cfg(not(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+        )))]
+        {
+            return Err("当前系统架构暂不支持预编译 speech.cpp 运行时（需要 Apple Silicon macOS / Windows x64 / Linux x64）".to_string());
+        }
+    };
+
+    const MODEL_REMOTE_FILE: &str = "Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf";
+    const MODEL_EXPECTED_SIZE: u64 = 873_894_144;
+    let total_all = runtime_expected_size + MODEL_EXPECTED_SIZE;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(item.id) {
+            st.total_bytes = total_all;
+        }
+    }
+
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .user_agent("AIDT-ModelManager/2.2.77")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut completed_prefix: u64 = 0;
+
+    // Step 1: Download & extract speech.cpp runtime binary if missing
+    let speech_bin = target_dir.join(if cfg!(windows) { "speech.exe" } else { "speech" });
+    if speech_bin.is_file() {
+        completed_prefix += runtime_expected_size;
+    } else {
+        let zip_path = target_dir.join(runtime_archive);
+        let zip_url = format!(
+            "https://github.com/nyosegawa/speech.cpp/releases/download/v0.18.0/{runtime_archive}"
+        );
+        download_single_file_resumable(
+            &client,
+            &zip_url,
+            &zip_path,
+            runtime_archive,
+            item.id,
+            completed_prefix,
+            &tasks,
+        )
+        .await?;
+
+        {
+            let mut map = tasks.lock().await;
+            if let Some(st) = map.get_mut(item.id) {
+                st.current_file = format!("正在解压 {runtime_archive}…");
+                st.speed_bps = 0;
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let status = std::process::Command::new("unzip")
+                .args(["-oq"])
+                .arg(&zip_path)
+                .arg("-d")
+                .arg(&target_dir)
+                .status()
+                .map_err(|e| format!("解压 speech.cpp 运行时失败（缺少 unzip）：{e}"))?;
+            if !status.success() {
+                return Err("解压 speech.cpp 运行时压缩包失败".to_string());
+            }
+            if speech_bin.is_file() {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = fs::metadata(&speech_bin) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&speech_bin, perms);
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let tar_ok = std::process::Command::new("tar.exe")
+                .args(["-xf"])
+                .arg(&zip_path)
+                .arg("-C")
+                .arg(&target_dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !tar_ok {
+                let ps_cmd = format!(
+                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                    zip_path.display().to_string().replace('\'', "''"),
+                    target_dir.display().to_string().replace('\'', "''"),
+                );
+                let ps_ok = std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !ps_ok {
+                    return Err("解压 Windows speech.cpp 运行时失败".to_string());
+                }
+            }
+        }
+
+        let _ = fs::remove_file(&zip_path);
+        if !speech_bin.is_file() {
+            return Err("解压完成但未找到 speech 可执行文件".to_string());
+        }
+        completed_prefix += runtime_expected_size;
+    }
+
+    // Step 2: Download Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf -> model.gguf
+    let model_path = target_dir.join("model.gguf");
+    let model_ready = model_path.is_file()
+        && fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0) >= MODEL_EXPECTED_SIZE;
+    if !model_ready {
+        let model_url = format!("{mirror}/{}/resolve/main/{MODEL_REMOTE_FILE}", item.repo);
+        download_single_file_resumable(
+            &client,
+            &model_url,
+            &model_path,
+            MODEL_REMOTE_FILE,
+            item.id,
+            completed_prefix,
+            &tasks,
+        )
+        .await?;
+    }
+
+    fs::write(
+        target_dir.join(".complete.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": item.id,
+            "engine": "speech.cpp",
+            "version": "0.18.0",
+            "model": MODEL_REMOTE_FILE,
+            "completed": true
+        }))
+        .unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn download_single_file_resumable(
+    client: &Client,
+    url: &str,
+    final_path: &Path,
+    display_name: &str,
+    task_id: &str,
+    completed_prefix: u64,
+    tasks: &Arc<Mutex<HashMap<String, TaskState>>>,
+) -> Result<u64, String> {
+    let part_path = PathBuf::from(format!("{}.part", final_path.display()));
+    let existing_part = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+
+    let mut req = client.get(url);
+    if existing_part > 0 {
+        req = req.header("Range", format!("bytes={existing_part}-"));
+    }
+
+    let res = req.send().await.map_err(|e| format!("下载 {display_name} 失败：{e}"))?;
+    let status = res.status();
+    let append_mode = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_part > 0;
+    if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(format!("下载 {display_name} 返回 HTTP {status}"));
+    }
+
+    let mut file = if append_mode {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut file_bytes = if append_mode { existing_part } else { 0 };
+    let mut stream = res.bytes_stream();
+    let mut last_tick = Instant::now();
+    let mut tick_bytes = 0u64;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(task_id) {
+            st.current_file = display_name.to_string();
+            st.downloaded_bytes = completed_prefix + file_bytes;
+        }
+    }
+
+    while let Some(chunk) = stream.next().await {
+        let data = chunk.map_err(|e| format!("读取 {display_name} 中断：{e}"))?;
+        file.write_all(&data).await.map_err(|e| e.to_string())?;
+        file_bytes += data.len() as u64;
+        tick_bytes += data.len() as u64;
+
+        let elapsed = last_tick.elapsed().as_secs_f64();
+        if elapsed >= 0.4 {
+            let speed = (tick_bytes as f64 / elapsed) as u64;
+            last_tick = Instant::now();
+            tick_bytes = 0;
+            let mut map = tasks.lock().await;
+            if let Some(st) = map.get_mut(task_id) {
+                st.current_file = display_name.to_string();
+                st.downloaded_bytes = completed_prefix + file_bytes;
+                st.speed_bps = speed;
+            }
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+
+    fs::rename(&part_path, final_path).map_err(|e| e.to_string())?;
+    Ok(file_bytes)
 }

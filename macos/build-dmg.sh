@@ -56,11 +56,7 @@ cp -R "$root/public" "$app/Contents/Resources/app/public"
 cp -R "$root/voice" "$app/Contents/Resources/app/voice"
 cp -R "$root/image-engine" "$app/Contents/Resources/app/image-engine"
 
-speech_src="${AIDT_SPEECH_RUNTIME:-$root/speech-output}"
-if [ -d "$speech_src" ]; then
-  echo "    内置开源神经语音引擎 Qwen3-TTS Q5_K..."
-  cp -R "$speech_src" "$app/Contents/Resources/speech-output"
-fi
+# Qwen3-TTS Q5_K is intentionally NOT bundled by default; users download it on demand in Model Manager.
 
 stt_src="${AIDT_STT_RUNTIME:-$root/third_party/stt-runtime-macos}"
 if [ -f "$stt_src/sherpa-onnx-offline" ] && [ -f "$stt_src/sensevoice/model.int8.onnx" ]; then

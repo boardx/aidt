@@ -262,7 +262,7 @@ export function tScamper(zhMethod: string): string {
 const MODEL_NAME_EN: Record<string, string> = {
   'ollama:qwen2.5:1.5b': 'Qwen2.5 1.5B · Fast Lightweight Default',
   'sensevoice-small-int8': 'SenseVoice-Small INT8 (Built-in Offline Bilingual STT)',
-  'qwen3-tts-q5-k': 'Built-in Offline System Voice (TTS)',
+  'qwen3-tts-q5-k': 'Qwen3-TTS Q5_K (Default Offline Neural TTS)',
   'forma-3d-engine': 'Forma + Sand3D (Built-in 3D CAD Engine)',
   'flux2-klein-4b': 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4-Step Fast)',
 };
@@ -276,7 +276,7 @@ const MODEL_DESC_EN: Record<string, string> = {
   'ollama:razoring/bonsai-2.5:27b': 'High-parameter advanced model (27B · requires 32 GB+ RAM) · ~8.3 GB',
   'ollama:qwen3.5:4b-mlx': 'Apple Silicon MLX-accelerated build · ~4.0 GB',
   'sensevoice-small-int8': 'Bundled with installer · 100% offline bilingual real-time speech recognition · CPU millisecond latency, no download needed',
-  'qwen3-tts-q5-k': 'System built-in offline bilingual narration (272 Learning Center micro-lesson audio tracks bundled, no download needed)',
+  'qwen3-tts-q5-k': 'On-demand download · Open-source offline bilingual neural TTS (9 HD voices · Apache 2.0, default voice narrator)',
   'forma-3d-engine': 'Bundled with installer · 1.7 MB pure-Rust GPU-free 3D modeling (8 Sand3D templates · GLB & 3D-printable STL export)',
   'flux2-klein-4b': 'Optional on-demand download · Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B encoder + FLUX.2 VAE · 4-step fast generation via stable-diffusion.cpp (no Python) · ~5.06 GB',
 };

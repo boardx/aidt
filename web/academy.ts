@@ -1,4 +1,4 @@
-import { narratorVoice, isCloudVoiceReady } from './voice';
+import { narratorVoice } from './voice';
 // AIDT 学习中心 (Learning Center) — organized as Step → Tool → one short video per tool.
 // Public API used by main.ts:
 //   renderAcademyPage(container, opts)          full learning-center page (page === 9)
@@ -198,53 +198,29 @@ function stopVideoNarration() {
 
 function speakWithWebSpeech(text: string, rate: number, onEnd: () => void, isCancelled: () => boolean): boolean {
   if (isCancelled()) return false;
-  // Prefer the app narrator (Alibaba Bailian HD voice when configured, cached on disk)
-  if (isCloudVoiceReady()) {
-    void (async () => {
-      try {
-        const res = await fetch('/api/voice/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, voice: narratorVoice() }),
-        });
-        const data = res.ok ? await res.json() : null;
-        if (isCancelled()) return;
-        if (data?.audioBase64) {
-          const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
-          audio.playbackRate = rate;
-          activeAudio = audio;
-          audio.onended = () => { if (!isCancelled()) onEnd(); };
-          audio.onerror = () => { if (!isCancelled()) onEnd(); };
-          await audio.play();
-          return;
-        }
-      } catch {}
-      if (!isCancelled() && !speakWithBrowserVoice(text, rate, onEnd, isCancelled)) onEnd();
-    })();
-    return true;
-  }
-  return speakWithBrowserVoice(text, rate, onEnd, isCancelled);
-}
-
-function speakWithBrowserVoice(text: string, rate: number, onEnd: () => void, isCancelled: () => boolean): boolean {
-  if (isCancelled()) return false;
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  // Use Qwen3-TTS Q5_K via /api/voice/tts as the default TTS engine (no system speechSynthesis fallback)
+  void (async () => {
     try {
-      window.speechSynthesis.cancel();
-      const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = getSpeechLocale();
-      utt.rate = rate;
-      utt.onend = () => {
-        if (!isCancelled()) onEnd();
-      };
-      utt.onerror = () => {
-        if (!isCancelled()) onEnd();
-      };
-      window.speechSynthesis.speak(utt);
-      return true;
+      const res = await fetch('/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice: narratorVoice() }),
+      });
+      const data = res.ok ? await res.json() : null;
+      if (isCancelled()) return;
+      if (data?.audioBase64) {
+        const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+        audio.playbackRate = rate;
+        activeAudio = audio;
+        audio.onended = () => { if (!isCancelled()) onEnd(); };
+        audio.onerror = () => { if (!isCancelled()) onEnd(); };
+        await audio.play();
+        return;
+      }
     } catch {}
-  }
-  return false;
+    if (!isCancelled()) onEnd();
+  })();
+  return true;
 }
 
 function videoTotalSeconds(v: MicroVideoItem): number {

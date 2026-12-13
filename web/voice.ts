@@ -326,28 +326,22 @@ export class FacilitatorVoiceController {
           await this.playAudioBase64(data.audioBase64, data.mimeType || 'audio/wav', speed);
           return;
         }
+      } else {
+        const errData = await res.json().catch(() => null);
+        if (errData?.code === 'QWEN_TTS_NOT_INSTALLED') {
+          this.callbacks.onError(
+            t(
+              '尚未下载默认语音引擎 Qwen3-TTS Q5_K，请前往「模型管理」下载后即可播报。',
+              'Default TTS engine Qwen3-TTS Q5_K is not downloaded yet. Please download it in Model Manager.'
+            )
+          );
+          this.speaking = false;
+          this.syncNativeMute();
+          this.callbacks.onState(this.active ? 'listening' : 'idle');
+          return;
+        }
       }
-      // Graceful fallback to browser speechSynthesis if local TTS runtime is unavailable
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        await new Promise<void>((resolve) => {
-          try {
-            window.speechSynthesis.cancel();
-            const utter = new SpeechSynthesisUtterance(clean);
-            utter.lang = getSpeechLocale();
-            utter.rate = speed;
-            utter.onend = () => resolve();
-            utter.onerror = () => resolve();
-            window.speechSynthesis.speak(utter);
-          } catch {
-            resolve();
-          }
-        });
-        this.speaking = false;
-        this.syncNativeMute();
-        this.callbacks.onState(this.active ? 'listening' : 'idle');
-        return;
-      }
-      throw new Error('语音播报暂不可用');
+      throw new Error(t('Qwen3-TTS Q5_K 语音播报暂不可用，请检查模型管理状态。', 'Qwen3-TTS Q5_K voice synthesis is unavailable. Check Model Manager.'));
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
       this.callbacks.onError(String(error));

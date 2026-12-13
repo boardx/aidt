@@ -10195,7 +10195,7 @@ function renderModelsCatalogBody(container: HTMLElement) {
       );
     }
     if (role === 'voice') {
-      return modelCatalog.some((m) => m.id === 'sensevoice-small-int8' && isCatalogModelInstalled(m));
+      return modelCatalog.some((m) => m.id === 'qwen3-tts-q5-k' && isCatalogModelInstalled(m));
     }
     return modelCatalog.some(
       (m) => classifyModelGroup(m) === 'image' && m.id !== 'forma-3d-engine' && isCatalogModelInstalled(m)
@@ -10219,10 +10219,10 @@ function renderModelsCatalogBody(container: HTMLElement) {
       {
         role: 'voice',
         roleLabel: t('语音模型', 'Voice Engine'),
-        id: hardwareInfo.recommendedVoiceModelId || 'sensevoice-small-int8',
-        name: 'SenseVoice-Small INT8',
-        sizeLabel: t('约 165 MB', '~165 MB'),
-        reason: t('离线中英双语实时语音识别与讨论转录', 'Offline bilingual real-time ASR'),
+        id: hardwareInfo.recommendedVoiceModelId || 'qwen3-tts-q5-k',
+        name: 'Qwen3-TTS Q5_K',
+        sizeLabel: t('约 840 MB', '~840 MB'),
+        reason: t('开源离线中英双语神经语音播报（默认 TTS 引擎）', 'Open-source offline bilingual neural TTS (default TTS engine)'),
       },
       {
         role: 'image',
@@ -10644,6 +10644,58 @@ function escapeHtml(s: string): string {
 // --- Bootstrap ---
 let globalShortcutsRegistered = false;
 
+function showQwenTtsStartupPrompt() {
+  if (document.getElementById('aidt-qwen-tts-prompt-overlay')) return;
+  const qwenModel = modelCatalog.find((m) => m.id === 'qwen3-tts-q5-k');
+  const overlay = document.createElement('div');
+  overlay.id = 'aidt-qwen-tts-prompt-overlay';
+  overlay.className = 'update-modal-overlay';
+  overlay.innerHTML = `
+    <div class="update-modal" role="dialog" aria-modal="true" style="max-width:480px">
+      <div class="update-modal-head">
+        <div>
+          <strong style="font-size:17px;color:var(--ink)">${t('🎙 下载默认语音播报引擎 Qwen3-TTS Q5_K', '🎙 Download Default TTS Engine: Qwen3-TTS Q5_K')}</strong>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:3px">${t('约 840 MB · 100% 离线开源神经语音 · 9 款中英双语音色', '~840 MB · 100% Offline Open-Source Neural TTS · 9 Bilingual Voices')}</div>
+        </div>
+        <button type="button" class="ghost" id="qwen-tts-prompt-close" style="font-size:16px;padding:2px 8px">×</button>
+      </div>
+      <div class="update-modal-body">
+        <p style="margin:0;font-size:13.5px;line-height:1.65;color:var(--ink)">
+          ${t(
+            'AIDT 默认使用开源离线神经语音引擎 <strong>Qwen3-TTS Q5_K</strong> 进行工作坊引导师播报（不使用系统默认语音）。检测到本机尚未下载该语音模型，建议立即下载以开启完整语音播报体验。',
+            'AIDT uses the open-source offline neural engine <strong>Qwen3-TTS Q5_K</strong> as its default voice narrator (instead of system default TTS). Download it now to enable full voice narration.'
+          )}
+        </p>
+      </div>
+      <div class="update-modal-foot">
+        <button type="button" class="ghost" id="qwen-tts-prompt-later">${t('稍后再说', 'Later')}</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" id="qwen-tts-prompt-manage">${t('前往模型管理', 'Open Model Manager')}</button>
+          <button type="button" class="primary" id="qwen-tts-prompt-download">${t('⬇ 立即下载 Qwen3-TTS Q5_K', '⬇ Download Qwen3-TTS Q5_K')}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('#qwen-tts-prompt-close')?.addEventListener('click', close);
+  overlay.querySelector('#qwen-tts-prompt-later')?.addEventListener('click', close);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) close();
+  });
+  overlay.querySelector('#qwen-tts-prompt-manage')?.addEventListener('click', () => {
+    close();
+    void go(8);
+  });
+  overlay.querySelector('#qwen-tts-prompt-download')?.addEventListener('click', () => {
+    close();
+    void go(8);
+    if (qwenModel) {
+      void runModelAction('/api/models/download', qwenModel);
+    }
+  });
+}
+
 async function init() {
   if (!globalShortcutsRegistered) {
     globalShortcutsRegistered = true;
@@ -10723,7 +10775,7 @@ async function init() {
     engineStatus.models.length > 0 ||
     modelCatalog.some((m) => classifyModelGroup(m) === 'llm' && (m.installed || m.status === 'completed'));
   const hasLocalVoice = modelCatalog.some(
-    (m) => m.id === 'sensevoice-small-int8' && (m.installed || m.status === 'completed')
+    (m) => m.id === 'qwen3-tts-q5-k' && (m.installed || m.status === 'completed')
   );
   const hasLocalImage = modelCatalog.some(
     (m) => classifyModelGroup(m) === 'image' && m.id !== 'forma-3d-engine' && (m.installed || m.status === 'completed')
@@ -10759,6 +10811,11 @@ async function init() {
   } else {
     page = -2;
     render();
+  }
+
+  // Always prompt to download default TTS engine (Qwen3-TTS Q5_K) on startup when not installed
+  if (!hasLocalVoice && page !== 8) {
+    showQwenTtsStartupPrompt();
   }
 }
 

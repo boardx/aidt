@@ -34,10 +34,8 @@ cp -R "$root/voice" "$app/Contents/Resources/app/voice"
 cp -R "$root/image-engine" "$app/Contents/Resources/app/image-engine"
 rm -f "$app/Contents/Resources/runtime/node"
 
-speech_src="/Applications/FutureLab.app/Contents/Resources/speech-output"
-if [ ! -d "$app/Contents/Resources/speech-output" ] && [ -d "$speech_src" ]; then
-  cp -R "$speech_src" "$app/Contents/Resources/speech-output"
-fi
+# Qwen3-TTS Q5_K is intentionally NOT bundled by default; users download it on demand in Model Manager.
+rm -rf "$app/Contents/Resources/speech-output"
 
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-server" >/dev/null 2>&1
 codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf" >/dev/null 2>&1
