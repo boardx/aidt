@@ -396,10 +396,13 @@ final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
             let paginateJS = """
             (function() {
                 var pageH = \(String(format: "%.2f", cssPageH));
+                // Eliminate extra body top/bottom padding so CSS y=0 aligns exactly with PDF page 0
+                document.body.style.paddingTop = '0px';
+                document.body.style.paddingBottom = '0px';
                 var docH = document.documentElement.scrollHeight || document.body.scrollHeight || 0;
                 if (docH <= pageH + 10) return true;
 
-                // 1. If there is a cover page (.rep-cover), start the first chapter cleanly on Page 2
+                // 1. If there is a cover page (.rep-cover), align it cleanly to Page 1 so Chapter 1 starts at exact y = pageH
                 var cover = document.querySelector('.rep-cover');
                 if (cover) {
                     var cRect = cover.getBoundingClientRect();
@@ -407,52 +410,77 @@ final class PDFExporterDelegate: NSObject, WKNavigationDelegate {
                     if (cBottom < pageH) {
                         var nextEl = cover.nextElementSibling;
                         if (nextEl) {
-                            var pad = Math.ceil(pageH - cBottom) + 8;
+                            var pad = Math.ceil(pageH - cBottom);
                             nextEl.style.marginTop = (parseFloat(getComputedStyle(nextEl).marginTop || '0') + pad) + 'px';
                         }
                     }
                 }
 
-                // 2. Prevent atomic blocks & section headers from being orphaned or sliced across page boundaries
-                var sel = '.rep-sec-head, .rep-spotlight, .rep-quote, .rep-grid-2, .rep-grid-3, .rep-proto-hero, .rep-sb-card, .rep-fg-grid, .rep-fg, .rep-photo-grid, .rep-vote-list, .rep-narrative, .rep-md-card, .rep-md-body h2, .rep-md-body h3, .rep-md-body p';
-                var els = Array.from(document.querySelectorAll(sel));
-                for (var pass = 0; pass < 3; pass++) {
-                    for (var i = 0; i < els.length; i++) {
-                        var el = els[i];
-                        var r = el.getBoundingClientRect();
-                        if (!r || r.height <= 0 || r.height > pageH * 0.90) continue;
-                        var top = r.top + window.scrollY;
-                        var bottom = r.bottom + window.scrollY;
-                        // Keep section header attached to its immediately following content block
-                        if (el.classList.contains('rep-sec-head') && el.nextElementSibling) {
-                            var nr = el.nextElementSibling.getBoundingClientRect();
-                            if (nr && nr.height > 0 && (r.height + nr.height) < pageH * 0.85) {
-                                bottom = Math.max(bottom, nr.bottom + window.scrollY);
-                            }
+                // 2. Break 2-column storyboard/photo grids into paired row wrappers so rows never split mid-image
+                //    and individual CSS Grid cells never get mismatched marginTop.
+                var grids = Array.from(document.querySelectorAll('.rep-sb-grid, .rep-photo-grid'));
+                for (var gi = 0; gi < grids.length; gi++) {
+                    var g = grids[gi];
+                    var kids = Array.from(g.children);
+                    if (kids.length <= 2) continue;
+                    var cols = g.classList.contains('rep-photo-grid') ? 3 : 2;
+                    var frag = document.createDocumentFragment();
+                    for (var k = 0; k < kids.length; k += cols) {
+                        var row = document.createElement('div');
+                        row.className = 'rep-pdf-grid-row';
+                        row.style.display = 'grid';
+                        row.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+                        row.style.gap = getComputedStyle(g).gap || '12px';
+                        row.style.marginBottom = '12px';
+                        for (var c = 0; c < cols && (k + c) < kids.length; c++) {
+                            row.appendChild(kids[k + c]);
                         }
-                        var startPage = Math.floor((top + 2) / pageH);
-                        var endPage = Math.floor((bottom - 2) / pageH);
-                        if (endPage > startPage) {
-                            var targetTop = (startPage + 1) * pageH + 8;
-                            var delta = Math.ceil(targetTop - top);
-                            if (delta > 0 && delta < pageH) {
-                                var curMt = parseFloat(getComputedStyle(el).marginTop || '0') || 0;
-                                el.style.marginTop = (curMt + delta) + 'px';
-                            }
-                        }
+                        frag.appendChild(row);
                     }
+                    g.style.display = 'block';
+                    g.innerHTML = '';
+                    g.appendChild(frag);
                 }
 
-                // 3. After block alignment, honor explicit .break-before sections cleanly at the top of the next page
-                var breakEls = Array.from(document.querySelectorAll('.break-before'));
-                for (var bi = 0; bi < breakEls.length; bi++) {
-                    var be = breakEls[bi];
-                    var br = be.getBoundingClientRect();
-                    var bTop = br.top + window.scrollY;
-                    var mod = bTop % pageH;
-                    if (mod > 48) {
-                        var bPad = Math.ceil(pageH - mod) + 6;
-                        be.style.marginTop = (parseFloat(getComputedStyle(be).marginTop || '0') + bPad) + 'px';
+                // 3. Single strict top-to-bottom pagination pass (honoring .break-before IN ORDER so subsequent pages never drift!)
+                var sel = '.break-before, .rep-sec-head, .rep-spotlight, .rep-quote, .rep-proto-hero, .rep-pdf-grid-row, .rep-fg-grid, .rep-fg, .rep-vote-list, .rep-md-card, .rep-md-body h2, .rep-md-body h3, .rep-md-body p';
+                var els = Array.from(document.querySelectorAll(sel));
+                for (var i = 0; i < els.length; i++) {
+                    var el = els[i];
+                    var r = el.getBoundingClientRect();
+                    if (!r || r.height <= 0) continue;
+                    var top = r.top + window.scrollY;
+                    var bottom = r.bottom + window.scrollY;
+
+                    if (el.classList.contains('break-before')) {
+                        var mod = top % pageH;
+                        if (mod > 24 && mod < pageH - 4) {
+                            var bPad = Math.ceil(pageH - mod);
+                            var curMtB = parseFloat(getComputedStyle(el).marginTop || '0') || 0;
+                            el.style.marginTop = (curMtB + bPad) + 'px';
+                        }
+                        continue;
+                    }
+
+                    if (r.height > pageH * 0.88) continue;
+
+                    // Keep section header attached to its immediately following content block
+                    if (el.classList.contains('rep-sec-head') && el.nextElementSibling) {
+                        var nr = el.nextElementSibling.getBoundingClientRect();
+                        if (nr && nr.height > 0 && (r.height + nr.height) < pageH * 0.82) {
+                            bottom = Math.max(bottom, nr.bottom + window.scrollY);
+                        }
+                    }
+
+                    var startPage = Math.floor((top + 2) / pageH);
+                    var endPage = Math.floor((bottom - 2) / pageH);
+                    if (endPage > startPage) {
+                        var targetTop = (startPage + 1) * pageH;
+                        var delta = Math.ceil(targetTop - top);
+                        if (delta > 0 && delta < pageH) {
+                            var curMt = parseFloat(getComputedStyle(el).marginTop || '0') || 0;
+                            el.style.marginTop = (curMt + delta) + 'px';
+                        }
                     }
                 }
                 return true;

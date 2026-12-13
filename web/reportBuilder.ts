@@ -207,12 +207,13 @@ export const REPORT_PDF_CSS = `
 
   /* Chapters */
   .rep-section {
-    margin-bottom: 34px;
-    padding-top: 8px;
-    page-break-inside: avoid;
+    margin-bottom: 28px;
+    padding-top: 6px;
   }
-  .rep-section.break-before { page-break-before: always; }
+  .rep-section.break-before { page-break-before: always; break-before: page; }
   .rep-sec-head {
+    page-break-after: avoid;
+    break-after: avoid;
     display: flex;
     align-items: center;
     justify-content: space-between;

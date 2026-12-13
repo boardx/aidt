@@ -476,12 +476,80 @@ async fn api_image_test_sync(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
+    let project_name = body
+        .get("projectName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let project_tags: Vec<String> = body
+        .get("projectTags")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    let ollama_port = body
+        .get("ollamaPort")
+        .and_then(|v| v.as_u64())
+        .map(|p| p as u16)
+        .unwrap_or(11434);
+    let ollama_model_raw = body
+        .get("ollamaModel")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let models_dir = &state.store.models_dir;
-    let prompt = if !custom_prompt.is_empty() {
-        custom_prompt
+
+    let translated_cover_prompt: Option<String> = if !project_name.is_empty() {
+        let model = if !ollama_model_raw.is_empty() {
+            ollama_model_raw
+        } else {
+            ollama::check_engine(ollama_port, "")
+                .await
+                .get("activeModel")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let tags_line = if project_tags.is_empty() {
+            String::new()
+        } else {
+            format!("Tags: {}. ", project_tags.join(", "))
+        };
+        let mut built = None;
+        if !model.is_empty() {
+            let sys = "You are a visual art director for FLUX.2 image generation. Convert the given design-thinking project title into ONE concise English editorial illustration prompt (35-65 words). Concrete visual subjects, environment, objects, and people MUST directly depict the project title's real-world domain. Style: modern colorful editorial illustration, warm natural lighting, clean composition, full-bleed artwork, strictly NO text, NO letters, NO logos. Output ONLY the English prompt.";
+            let user_msg = format!("Project title: {project_name}\n{tags_line}Write the English visual illustration prompt:");
+            if let Ok(Ok(en)) = tokio::time::timeout(
+                std::time::Duration::from_secs(18),
+                ollama::generate_text(&model, ollama_port, sys, &user_msg, None, 0.35, 160),
+            )
+            .await
+            {
+                let cleaned = en.trim().trim_matches('"').trim_matches('\'').to_string();
+                if cleaned.len() >= 25 {
+                    built = Some(format!(
+                        "{cleaned}, modern colorful editorial illustration, rich vibrant scene, full-bleed cover artwork, warm natural lighting, no text, no watermark"
+                    ));
+                }
+            }
+        }
+        Some(built.unwrap_or_else(|| {
+            format!(
+                "Modern colorful editorial illustration vividly depicting the real-world scene of \"{project_name}\" ({tags_line}concrete subject matter and environment matching \"{project_name}\"), warm natural lighting, full-bleed design portfolio cover artwork, edge-to-edge color, no text, no watermark"
+            )
+        }))
     } else {
-        "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space. A ceramic coffee cup and an open sketchbook resting on a simple wooden table beside a window, clean contours and open white space."
+        None
     };
+
+    let prompt_owned = if let Some(p) = translated_cover_prompt {
+        p
+    } else if !custom_prompt.is_empty() {
+        custom_prompt.to_string()
+    } else {
+        "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space. A ceramic coffee cup and an open sketchbook resting on a simple wooden table beside a window, clean contours and open white space.".to_string()
+    };
+    let prompt = prompt_owned.as_str();
     let seed_opt = if custom_prompt.is_empty() { Some(42) } else { None };
     let steps = body.get("steps").and_then(|v| v.as_u64()).map(|s| s.clamp(2, 12) as i64).unwrap_or(4);
     let width = body.get("width").and_then(|v| v.as_u64()).map(|w| ((w.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
@@ -4139,16 +4207,20 @@ async fn api_step_action(
                 String::new()
             };
             let prompt = format!(
-                "请基于以下设计思维访谈证据，综合提炼 {req_count} 个差异明显、真实可信的典型候选用户画像（中文，每个画像有不同痛点侧重点）：\n\
+                "请基于以下设计思维项目定义与访谈证据，综合提炼 {req_count} 个真实可信、且**全部严格属于【核心目标用户】群体内部**的细分候选用户画像（中文，每个画像侧重不同细分场景或痛点）：\n\
                 【项目主题】{topic}\n\
+                【核心目标用户（硬性约束：全部 {req_count} 个画像都必须属于此人群，禁止偏离到无关人群）】{who_base}\n\
+                【核心待解决问题】{prob_base}\n\
                 【访谈证据】\n{evidence_block}{avoid_str}\n\
-                请返回 JSON 对象 {{\"personas\": [...]}}，每项包含：name（只写中国人的姓名或称呼，如「李阿姨」「老张」，不要带标签）、tagline（4-8 字类型标签，如「独居陪伴型」）、gender（男或女）、age（如「68岁」）、role（身份与职业）、summary（40字以内一句话定位）、coreNeed、scene、barrier、outcome。每个画像必须是不同的中国人。"
+                重要规则：\n\
+                1. 全部 {req_count} 个候选画像的身份（role）、年龄（age）和场景（scene）必须严格符合「{who_base}」这一目标群体，只是在该群体内部体现不同的行为习惯、使用频次或痛点侧重。\n\
+                2. 请返回 JSON 对象 {{\"personas\": [...]}}，严格包含 {req_count} 项，每项包含：name（只写中国人的姓名或称呼，不要带标签）、tagline（4-8 字细分特征标签）、gender（男或女）、age（与目标用户「{who_base}」相符的真实年龄，如「22岁」「35岁」）、role（具体身份与职业，必须属于「{who_base}」）、summary（40字以内一句话定位）、coreNeed、scene、barrier、outcome。每个画像必须是不同的中国人。"
             );
 
             let mut generated: Vec<Value> = Vec::new();
             let mut ai_powered = false;
             if !model.trim().is_empty() {
-                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.45, 1100).await {
+                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &prompt, schema, 0.4, 1800).await {
                     if let Some(arr) = res.get("personas").and_then(|v| v.as_array()) {
                         for item in arr.iter().take(req_count) {
                             let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -4409,44 +4481,15 @@ async fn api_step_action(
                 .map(|a| format!("{a}-year-old "))
                 .unwrap_or_default();
 
-            let zh_desc = format!("现代中国人，称呼：{name}，性别：{gender_inferred}，年龄：{age_raw}，职业/角色：{job}，典型场景：{scene}");
-            let mut en_prompt = String::new();
-            if let Ok(raw) = ollama::generate_text(
-                &model,
-                port,
-                "Translate the Chinese user persona into a concise 1-sentence English portrait photography prompt for Stable Diffusion 1.5. MUST depict a real contemporary 2025 Chinese person in modern everyday clothing (shirt, jacket, sweater, or workwear). NEVER describe traditional robes, hanfu, kimono, or historical attire. Output ONLY the English prompt, no markdown.",
-                &format!("Create a realistic contemporary candid portrait photograph prompt of a {age_en}{g_en} living in modern China: {zh_desc}. Modern everyday casual or workplace attire, warm natural daylight, authentic expression, realistic skin texture, shallow depth of field."),
-                None,
-                0.3,
-                120,
-            )
-            .await
-            {
-                let cleaned = raw.trim().trim_matches('"').to_string();
-                let lower_c = cleaned.to_lowercase();
-                let has_costume = ["hanfu", "kimono", "robe", "ancient", "traditional costume", "historical", "dynasty"]
-                    .iter()
-                    .any(|w| lower_c.contains(w));
-                if !has_costume && cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20 {
-                    en_prompt = format!("realistic candid photograph of a {age_en}{g_en} in modern China, {cleaned}, modern contemporary clothing, 35mm photography, natural lighting");
-                }
-            }
-            if en_prompt.is_empty() {
-                en_prompt = format!(
-                    "realistic candid editorial portrait photograph of a friendly {age_en}{g_en} in modern China, wearing contemporary casual jacket or shirt, warm authentic smile, modern Chinese urban indoor daylight background, 35mm DSLR photography, realistic skin texture, shallow depth of field"
-                );
-            }
-
-            let _ = &en_prompt;
             let models_dir = &state.store.models_dir;
             let seed = (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as u64;
-            let zh_portrait = format!(
-                "现代中国真实生活纪实人物肖像摄影，{zh_desc}，穿着现代日常便装，自然微笑，温暖柔和室内日光背景，35mm单反摄影，真实皮肤质感，绝非古装或卡通"
+            let portrait_prompt = format!(
+                "Realistic candid editorial portrait photograph of a {age_en}{g_en} living in modern China (role: {job}, setting: {scene}), wearing modern everyday casual or workplace attire, warm authentic expression, natural indoor daylight, 35mm DSLR photography, realistic skin texture, shallow depth of field, strictly no hanfu, no traditional costume, no cartoon, no text."
             );
             match image::generate_with_flux2_klein(
                 &state.store.root_dir,
                 models_dir,
-                &zh_portrait,
+                &portrait_prompt,
                 "",
                 512,
                 512,
@@ -4508,12 +4551,24 @@ async fn api_step_action(
                     "outcome": { "type": "string" }
                 }
             });
+            let persona_brief = json!({
+                "name": p.get("personName").or_else(|| p.get("name")).and_then(|v| v.as_str()).unwrap_or(""),
+                "tagline": p.get("tagline").and_then(|v| v.as_str()).unwrap_or(""),
+                "gender": p.get("gender").and_then(|v| v.as_str()).unwrap_or(""),
+                "age": p.get("age").and_then(|v| v.as_str()).unwrap_or(""),
+                "role": p.get("role").and_then(|v| v.as_str()).unwrap_or(""),
+                "summary": p.get("summary").and_then(|v| v.as_str()).unwrap_or(""),
+                "coreNeed": p.get("coreNeed").and_then(|v| v.as_str()).unwrap_or(""),
+                "scene": p.get("scene").and_then(|v| v.as_str()).unwrap_or(""),
+                "barrier": p.get("barrier").and_then(|v| v.as_str()).unwrap_or(""),
+                "outcome": p.get("outcome").and_then(|v| v.as_str()).unwrap_or(""),
+            });
             let prompt = format!(
-                "请根据小组针对单个用户画像的语音讨论意见，定向迭代优化以下用户画像（保留合理部分，吸收新反馈，中文输出）：\n\
+                "请根据小组针对单个用户画像的修改意见，定向迭代优化以下用户画像（必须真实采纳修改意见并体现到对应字段中，中文输出）：\n\
                 【原画像】{}\n\
                 【小组讨论与迭代意见】\n{}\n\
                 请输出更新后的 JSON（name 只写中国人姓名或称呼，tagline 为 4-8 字类型标签，另含 gender, age, role, summary, coreNeed, scene, barrier, outcome）。",
-                p, feedback
+                persona_brief, feedback
             );
             let mut ai_powered = false;
             if !model.trim().is_empty() {
@@ -4922,8 +4977,18 @@ async fn api_step_action(
                         "imagePrompt": { "type": "string" }
                     }
                 });
+                let has_existing_desc = cur_desc.chars().count() >= 10;
+                let task_instruction = if has_existing_desc {
+                    format!(
+                        "【续写扩充任务（重要）】本格已有开头内容：「{cur_desc}」。请在此基础上**真正向后续写与扩充情节**（严禁仅仅替换同义词或改动形容词！）：\n\
+                        - 保留原有开端，并往后新增具体的用户操作动作、产品/服务的实时反馈细节、以及这一步带来的情绪或结果变化；\n\
+                        - 续写后的 desc 长度为 70-110 个中文字，必须比原文明显更具体、更有画面动作感，并与下一格自然衔接。"
+                    )
+                } else {
+                    "【新写推演任务】本格目前为空，请自然衔接上一格的起因并平滑过渡到下一格，以主人公亲历视角撰写 55-85 个中文字的具体场景与交互动作。".to_string()
+                };
                 let prompt = format!(
-                    "请根据以下设计思维故事板的完整上下文，为【第 {num_label} 格（共 {total} 格）】推演一个承上启下、自然连贯的新分镜卡片内容。\n\n\
+                    "请根据以下设计思维故事板的完整上下文，为【第 {num_label} 格（共 {total} 格）】完成分镜续写与画面描述。\n\n\
                     【项目上下文】\n\
                     - 主人公/用户：{persona}\n\
                     - HMW 挑战：{hmw}\n\
@@ -4932,12 +4997,13 @@ async fn api_step_action(
                     【紧邻上下文】\n\
                     - 上一格：{prev_ctx}\n\
                     - 下一格：{next_ctx}\n\
-                    - 用户在本格留下的参考线索（如有）：标题「{cur_title}」，内容「{cur_desc}」\n\n\
+                    - 本格当前内容：标题「{cur_title}」，内容「{cur_desc}」\n\n\
+                    {task_instruction}\n\n\
                     【完整故事板大纲】\n{outline_all}\n\n\
                     【严格输出规范】\n\
                     1. title：严格格式「{num_label} · 4-7字简短标题」（如「{num_label} · 安心启程」）。\n\
-                    2. desc：以主人公亲历视角撰写 45-75 个中文字，自然衔接上一格的起因并平滑过渡到下一格，不要重复前后格文案。\n\
-                    3. imagePrompt：25-45 个中文字的极简铅笔线条单镜头画面描述（锁定同一主人公 + 1 个自然符合常识的全身/半身动作 + 1-2 个核心道具轮廓，严禁屏幕汉字、语音气泡、多格分镜或暖色调描述）。"
+                    2. desc：严格按上述任务要求输出有实质推进与交互细节的中文描述，禁止只是改写形容词，也不要重复前后格文案。\n\
+                    3. imagePrompt：30-55 个中文字的极简铅笔线条单镜头画面描述（必须准确对应续写后的具体动作与核心道具，锁定同一主人公，严禁屏幕汉字、语音气泡、多格分镜或暖色调描述）。"
                 );
 
                 let (mut new_title, mut new_desc, mut new_prompt) = (
@@ -4949,11 +5015,11 @@ async fn api_step_action(
                 if let Ok(res) = ollama::generate_json(
                     &bg_model,
                     bg_port,
-                    "你是专业设计思维故事板编剧。严格输出符合 JSON Schema 的中文结果，确保新分镜自然承上启下且画面提示词极简单场景。",
+                    "你是专业设计思维故事板编剧。严格输出符合 JSON Schema 的中文结果，续写时必须新增具体情节动作与产品交互细节，严禁只替换形容词。",
                     &prompt,
                     schema,
-                    0.55,
-                    600,
+                    0.68,
+                    800,
                 ).await {
                     if let Some(t) = res.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
                         let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '·' || c == '.' || c == ' ' || c == '-');

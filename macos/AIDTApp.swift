@@ -380,6 +380,10 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         )
         window.title = "AIDT 七步工作坊 · 中国传媒大学设计思维学院"
         window.minSize = NSSize(width: 900, height: 620)
+        // Zoom/maximize on the current Desktop Space instead of creating an isolated macOS Full-Screen Space,
+        // so opening other apps or files never switches Spaces away from AIDT.
+        window.collectionBehavior = [.fullScreenNone]
+        window.hidesOnDeactivate = false
         window.center()
         window.contentView = webView
         window.makeKeyAndOrderFront(nil)

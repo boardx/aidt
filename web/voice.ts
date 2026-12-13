@@ -133,38 +133,11 @@ export class FacilitatorVoiceController {
   private ctx: AudioContext | null = null;
 
   /**
-   * Route every narrator HTMLAudioElement (both pre-recorded .m4a and live TTS .wav)
-   * through a shared Web Audio broadcast dynamics leveler so volume stays steady.
+   * Keep narrator playback steady without aggressive Web Audio compressor pumping
+   * (server-side WAV output is already windowed-RMS leveled to -16 dBFS).
    */
   private attachVoiceLeveler(audio: HTMLAudioElement) {
-    try {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      if (!this.playbackCtx || this.playbackCtx.state === 'closed') {
-        const pctx = new AC();
-        const comp = pctx.createDynamicsCompressor();
-        comp.threshold.value = -22;
-        comp.knee.value = 18;
-        comp.ratio.value = 4.5;
-        comp.attack.value = 0.004;
-        comp.release.value = 0.14;
-        const gain = pctx.createGain();
-        gain.gain.value = 1.12;
-        comp.connect(gain);
-        gain.connect(pctx.destination);
-        this.playbackCtx = pctx;
-        this.playbackComp = comp;
-      }
-      if (this.playbackCtx.state === 'suspended') {
-        void this.playbackCtx.resume().catch(() => {});
-      }
-      if (this.playbackComp) {
-        const src = this.playbackCtx.createMediaElementSource(audio);
-        src.connect(this.playbackComp);
-      }
-    } catch {
-      // Fallback gracefully to direct element playback
-    }
+    audio.volume = 0.95;
   }
   private processor: ScriptProcessorNode | null = null;
   private recognition: any = null;

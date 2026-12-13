@@ -1104,8 +1104,8 @@ const appEl = document.getElementById('app') as HTMLElement;
 // --- API Helpers ---
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const isSlow = /\/report\/generate|\/image\/generate|\/generate-image|\/generate-storyboard-frame|\/generate-3d|\/image\/test|\/voice-duplex/.test(url);
-  const timeoutMs = isSlow ? 240_000 : 90_000;
+  const isSlow = /\/report\/generate|\/image\/generate|\/generate-image|\/generate-storyboard-frame|\/generate-3d|\/image\/test|\/voice-duplex|\/steps\/2\/action/.test(url);
+  const timeoutMs = isSlow ? 300_000 : 90_000;
   const tid = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -1341,7 +1341,7 @@ function playStepOpeningVoice(stepTarget: number) {
   const stepNum = stepTarget === 7 ? 7 : stepTarget + 1;
   if (stepNum < 1 || stepNum > 7) return;
   const v = narratorVoice();
-  if (isCloudVoiceId(v)) {
+  if (isEn() || isCloudVoiceId(v)) {
     const intro = (isEn() ? STEP_OPENING_TEXT_EN : STEP_OPENING_TEXT)[stepNum - 1];
     if (intro) void voiceController.speakText(intro, facilitatorSpeechSpeed);
   } else {
@@ -1943,7 +1943,36 @@ async function go(target: number) {
 }
 
 // --- Topbar & Engine Drawer ---
+let isPointerPressed = false;
+let deferredTopbarRender = false;
+let deferredModelsRender = false;
+
+window.addEventListener('pointerdown', () => {
+  isPointerPressed = true;
+}, true);
+const releasePointerGuard = () => {
+  if (!isPointerPressed) return;
+  isPointerPressed = false;
+  window.setTimeout(() => {
+    if (isPointerPressed) return;
+    if (deferredTopbarRender) {
+      deferredTopbarRender = false;
+      renderTopbar();
+    }
+    if (deferredModelsRender) {
+      deferredModelsRender = false;
+      if (page === 8) updateModelsBodyOrRender();
+    }
+  }, 60);
+};
+window.addEventListener('pointerup', releasePointerGuard, true);
+window.addEventListener('pointercancel', releasePointerGuard, true);
+
 function renderTopbar() {
+  if (isPointerPressed) {
+    deferredTopbarRender = true;
+    return;
+  }
   document.body.dataset.aidtBusy = busy ? '1' : '0';
   const dotState = busy ? 'busy' : engineStatus.ok ? 'ok' : 'off';
   const activeModelName = workshop?.engine.model || engineStatus.activeModel;
@@ -3345,10 +3374,12 @@ function openProjectModal(editId?: string) {
     }
   });
   tagInput.addEventListener('blur', () => {
-    if (tagInput.value.trim()) {
-      addTag(tagInput.value);
-      tagInput.value = '';
-    }
+    window.setTimeout(() => {
+      if (tagInput.value.trim()) {
+        addTag(tagInput.value);
+        tagInput.value = '';
+      }
+    }, 0);
   });
   overlay.querySelectorAll<HTMLButtonElement>('[data-sug]').forEach((b) =>
     b.addEventListener('click', () => addTag(b.dataset.sug || ''))
@@ -3382,12 +3413,25 @@ function openProjectModal(editId?: string) {
     $('#pm-cover-loading').hidden = false;
     try {
       type R = { ok: boolean; isBlack?: boolean; dataUrl: string; message: string; jobId?: string };
+      const tagsHint = tags.length ? ` (${tags.join(', ')})` : '';
       const prompt = isEn()
-        ? `modern colorful editorial illustration representing "${name}", rich vibrant scene, full-bleed composition, warm natural lighting, design portfolio cover artwork, edge-to-edge color, no text`
-        : `现代精致彩色编辑插画，主题：${name}，温暖鲜明的配色，完整饱满的场景构图，柔和自然光影，高品质设计作品集封面，画面铺满无白边，无文字`;
+        ? `modern colorful editorial illustration specifically depicting "${name}"${tagsHint}, rich vibrant scene clearly showing the theme of ${name}, full-bleed composition, warm natural lighting, design portfolio cover artwork, edge-to-edge color, no text, no watermark`
+        : `现代精致彩色编辑插画，核心主题：${name}${tagsHint}，画面内容必须紧扣「${name}」的具体场景与核心元素，温暖鲜明配色，完整饱满构图，无文字`;
       const init = await api<R>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port: imagePort, imageBackend, prompt, steps: 2, width: 512, height: 320, asyncJob: true }),
+        body: JSON.stringify({
+          port: imagePort,
+          imageBackend,
+          projectName: name,
+          projectTags: tags,
+          ollamaModel: workshop?.engine.model || engineStatus.activeModel || '',
+          ollamaPort: currentOllamaPort(),
+          prompt,
+          steps: 4,
+          width: 512,
+          height: 320,
+          asyncJob: true,
+        }),
       });
       const res = init.jobId ? await pollAsyncJobWithProgress<R>(init.jobId, undefined, 300_000) : init;
       if (!res.ok || res.isBlack || !res.dataUrl) throw new Error(res.message || t('生成失败', 'Generation failed'));
@@ -3489,7 +3533,11 @@ function renderLobby() {
       <div class="lobby-filterbar">
         <div class="lobby-tag-row" role="tablist">
           <button type="button" class="lobby-tag-chip ${lobbyTagFilter ? '' : 'active'}" data-tag-filter="">${t('全部标签', 'All Tags')}</button>
-          ${tagList.map((tg) => `<button type="button" class="lobby-tag-chip ${lobbyTagFilter === tg ? 'active' : ''}" data-tag-filter="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`).join('')}
+          ${
+            tagList.length > 0
+              ? tagList.map((tg) => `<button type="button" class="lobby-tag-chip ${lobbyTagFilter === tg ? 'active' : ''}" data-tag-filter="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`).join('')
+              : `<span class="lobby-tag-empty-hint">${t('暂无子标签（新建或编辑项目时可添加标签）', 'No sub-tags yet (add tags when creating or editing a project)')}</span>`
+          }
         </div>
         <div class="lobby-filter-controls">
           <div class="lobby-filter-pills">
@@ -3606,16 +3654,30 @@ function renderLobby() {
     }
     updateFilteredListOnly();
   });
+  const syncLobbyFilterButtons = () => {
+    appEl.querySelectorAll<HTMLButtonElement>('[data-lobby-filter]').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.lobbyFilter || 'all') === lobbyFilter);
+    });
+    appEl.querySelectorAll<HTMLButtonElement>('[data-tag-filter]').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.tagFilter || '') === lobbyTagFilter);
+    });
+  };
   appEl.querySelectorAll<HTMLButtonElement>('[data-lobby-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      lobbyFilter = (btn.dataset.lobbyFilter as 'all' | 'active' | 'done') || 'all';
-      render();
+      const next = (btn.dataset.lobbyFilter as 'all' | 'active' | 'done') || 'all';
+      if (next === lobbyFilter) return;
+      lobbyFilter = next;
+      syncLobbyFilterButtons();
+      updateFilteredListOnly();
     });
   });
   appEl.querySelectorAll<HTMLButtonElement>('[data-tag-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      lobbyTagFilter = btn.dataset.tagFilter || '';
-      render();
+      const next = btn.dataset.tagFilter || '';
+      if (next === lobbyTagFilter) return;
+      lobbyTagFilter = next;
+      syncLobbyFilterButtons();
+      updateFilteredListOnly();
     });
   });
   bindLobbyCardActions();
@@ -3785,10 +3847,30 @@ function createPerImageVoiceOptimizeButton(opts: {
   let recHandle: LiveRecorderHandle | null = null;
   let captured = '';
   let recording = false;
+  let recTimerId: number | null = null;
+  let recStartMs = 0;
+
+  const stopTimer = () => {
+    if (recTimerId !== null) {
+      window.clearInterval(recTimerId);
+      recTimerId = null;
+    }
+  };
+  const renderRecLabel = () => {
+    const sec = Math.floor((Date.now() - recStartMs) / 1000);
+    const mm = Math.floor(sec / 60);
+    const ss = String(sec % 60).padStart(2, '0');
+    const preview = captured.trim();
+    btn.innerHTML = `<span class="rec-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff;margin-right:6px;vertical-align:middle"></span>${t(`⏹ 正在录音 ${mm}:${ss} · 说完点此优化`, `⏹ Recording ${mm}:${ss} · Stop`)}`;
+    if (preview) {
+      btn.title = t(`已实时识别：「${preview}」`, `Heard: "${preview}"`);
+    }
+  };
 
   btn.addEventListener('click', async () => {
     if (recording) {
       recording = false;
+      stopTimer();
       btn.classList.remove('is-recording');
       btn.disabled = true;
       btn.textContent = t('⏳ 转写中…', '⏳ Transcribing…');
@@ -3802,10 +3884,10 @@ function createPerImageVoiceOptimizeButton(opts: {
       const finalText = captured.trim();
       captured = '';
       if (finalText) {
-        showToast(t(`🎙 已识别语音优化指令：「${finalText}」，正在重绘此图…`, `🎙 Spoken tweak: "${finalText}" — regenerating…`), 'ok');
+        showToast(t(`🎙 已识别语音修改：「${finalText}」—— 正在按此重绘…`, `🎙 Heard tweak: "${finalText}" — regenerating…`), 'ok', 9000);
         opts.onSpoken(finalText);
       } else {
-        showToast(t('未识别到语音内容，请靠近麦克风重试', 'No speech detected — please try again'), 'warn');
+        showToast(t('未识别到语音内容，请靠近麦克风重试', 'No speech detected — please try again'), 'warn', 5000);
       }
       return;
     }
@@ -3814,23 +3896,26 @@ function createPerImageVoiceOptimizeButton(opts: {
     if (voiceController.isActive()) voiceController.stop();
     captured = '';
     recording = true;
+    recStartMs = Date.now();
     btn.classList.add('is-recording');
-    lockButtonWidth(btn, [idleLabel, t('⏹ 说完点此优化', '⏹ Stop & Apply'), t('⏳ 转写中…', '⏳ Transcribing…')]);
-    btn.textContent = t('⏹ 说完点此优化', '⏹ Stop & Apply');
-    showToast(t('🎙 正在录音：请直接说出这张图的修改要求，说完再点一次按钮…', '🎙 Listening… speak your image tweak, then click Stop & Apply'), 'ok');
+    renderRecLabel();
+    recTimerId = window.setInterval(renderRecLabel, 500);
+    showToast(t('🎙 正在录音中（按钮闪烁红点）：请直接说出修改要求，说完再点一次按钮…', '🎙 Recording… speak your tweak, then click Stop'), 'ok', 6000);
     recHandle = startSenseVoiceLiveRecorder({
       onText: (chunk) => {
         const clean = chunk.trim();
         if (clean) {
           captured = captured ? `${captured}，${clean}` : clean;
+          renderRecLabel();
         }
       },
       onError: (errMsg) => {
         recording = false;
+        stopTimer();
         btn.classList.remove('is-recording');
         btn.textContent = idleLabel;
         recHandle = null;
-        showToast(errMsg || t('麦克风录音启动失败', 'Microphone failed to start'), 'error');
+        showToast(errMsg || t('麦克风录音启动失败', 'Microphone failed to start'), 'error', 6000);
       },
     });
   });
@@ -3860,32 +3945,42 @@ function openImageLightbox(src: string, title: string) {
   const box = document.createElement('div');
   box.id = 'aidt-lightbox';
   box.className = 'activity-overlay aidt-lightbox-top';
+  box.tabIndex = -1;
   box.innerHTML = `
     <div style="max-width:92vw;max-height:90vh;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);gap:12px;">
-        <strong style="font-size:14px">${escapeHtml(title)}</strong>
-        <button type="button" class="ghost" id="lb-close">${t('✕ 关闭', '✕ Close')}</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);gap:12px;flex-shrink:0;">
+        <strong style="font-size:14px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(title)}">${escapeHtml(title)}</strong>
+        <button type="button" class="ghost" id="lb-close" style="flex-shrink:0;white-space:nowrap;cursor:pointer;">${t('✕ 关闭', '✕ Close')}</button>
       </div>
-      <div style="padding:12px;background:#18181b;display:grid;place-items:center;overflow:auto;">
+      <div style="padding:12px;background:#18181b;display:grid;place-items:center;overflow:auto;flex:1;min-height:0;">
         <img src="${src}" alt="${escapeHtml(title)}" style="max-width:86vw;max-height:76vh;object-fit:contain;border-radius:6px;" />
       </div>
     </div>
   `;
-  box.addEventListener('click', (e) => {
-    if (e.target === box) box.remove();
-  });
+  const close = () => {
+    box.remove();
+    document.removeEventListener('keydown', onEsc, true);
+  };
   const onEsc = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      box.remove();
-      document.removeEventListener('keydown', onEsc);
+      e.preventDefault();
+      close();
     }
   };
-  document.addEventListener('keydown', onEsc);
-  box.querySelector('#lb-close')?.addEventListener('click', () => {
-    box.remove();
-    document.removeEventListener('keydown', onEsc);
+  box.addEventListener('click', (e) => {
+    if (e.target === box) close();
+  });
+  document.addEventListener('keydown', onEsc, true);
+  const closeBtn = box.querySelector('#lb-close') as HTMLButtonElement | null;
+  closeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    close();
   });
   document.body.appendChild(box);
+  // Move focus out of any artifact iframe so Escape key always closes the lightbox
+  window.setTimeout(() => {
+    closeBtn?.focus({ preventScroll: true });
+  }, 0);
 }
 
 // --- Review Page ---
@@ -9875,9 +9970,14 @@ async function refreshModelsCatalog(showSpinner = false) {
     modelsError = (err as Error).message || t('无法获取本地模型目录', 'Unable to load local model catalog');
   } finally {
     modelsLoading = false;
-    renderTopbar();
+    if (isPointerPressed) {
+      deferredTopbarRender = true;
+      if (page === 8) deferredModelsRender = true;
+    } else {
+      renderTopbar();
+      if (page === 8) updateModelsBodyOrRender();
+    }
     if (page === 8) {
-      updateModelsBodyOrRender();
       scheduleModelsPolling();
     } else {
       stopModelsPolling();

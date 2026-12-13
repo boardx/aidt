@@ -728,9 +728,12 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
           const preferredMic = localStorage.getItem('aidt_preferred_mic_id') || '';
           const audioConstraints: MediaTrackConstraints = {
             channelCount: 1,
-            echoCancellation: true,
+            // Disable hardware AEC so macOS CoreAudio VoiceProcessingIO never ducks/pumps
+            // facilitator playback volume while the timer mic is open (mic capture is already
+            // gated during TTS playback via isFacilitatorSpeaking()).
+            echoCancellation: false,
             noiseSuppression: true,
-            autoGainControl: true,
+            autoGainControl: false,
           };
           if (preferredMic) audioConstraints.deviceId = { ideal: preferredMic };
           const stream = await navigator.mediaDevices.getUserMedia({

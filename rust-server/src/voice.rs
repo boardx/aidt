@@ -670,16 +670,16 @@ pub fn synthesize_local_speech(root_dir: &Path, text: &str, speaker: &str) -> Re
 
     let bytes_result: Result<Vec<u8>, String> = if let Some((dir, bin)) = find_qwen_runtime(root_dir) {
         let qwen_speaker = match speaker.to_lowercase().as_str() {
-            "uncle_fu" => "Uncle_Fu",
-            "eric" => "Eric",
-            "dylan" => "Dylan",
-            "vivian" => "Vivian",
-            "serena" => "Serena",
-            "ryan" => "Ryan",
-            "aiden" => "Aiden",
-            "ono_anna" => "Ono_Anna",
-            "sohee" => "Sohee",
-            _ => "Uncle_Fu",
+            "uncle_fu" => "uncle_fu",
+            "eric" => "eric",
+            "dylan" => "dylan",
+            "vivian" => "vivian",
+            "serena" => "serena",
+            "ryan" => "ryan",
+            "aiden" => "aiden",
+            "ono_anna" => "ono_anna",
+            "sohee" => "sohee",
+            _ => "uncle_fu",
         };
         Command::new(bin)
             .arg("tts")
@@ -737,28 +737,65 @@ fn normalize_wav_pcm16_loudness(mut wav: Vec<u8>) -> Vec<u8> {
         return wav;
     }
 
-    let mut sum_sq = 0.0f64;
-    let mut active_count = 0u64;
+    let total_samples = (end - start) / 2;
+    if total_samples < 64 {
+        return wav;
+    }
+    let mut samples: Vec<f64> = Vec::with_capacity(total_samples);
     let mut i = start;
     while i + 1 < end {
-        let s = i16::from_le_bytes([wav[i], wav[i + 1]]) as f64 / 32768.0;
+        samples.push(i16::from_le_bytes([wav[i], wav[i + 1]]) as f64 / 32768.0);
+        i += 2;
+    }
+
+    // Step 1: Global active RMS baseline (-16 dBFS = 0.1585)
+    let mut sum_sq = 0.0f64;
+    let mut active_count = 0u64;
+    for &s in &samples {
         if s.abs() > 0.01 {
             sum_sq += s * s;
             active_count += 1;
         }
-        i += 2;
     }
     if active_count < 64 {
         return wav;
     }
-    let rms = (sum_sq / active_count as f64).sqrt();
-    if rms < 1e-4 {
+    let global_rms = (sum_sq / active_count as f64).sqrt();
+    if global_rms < 1e-4 {
         return wav;
     }
-    let gain = (0.1585 / rms).clamp(0.25, 3.8);
-    let mut j = start;
-    while j + 1 < end {
-        let s = (i16::from_le_bytes([wav[j], wav[j + 1]]) as f64 / 32768.0) * gain;
+    let base_gain = (0.1585 / global_rms).clamp(0.25, 3.8);
+
+    // Step 2: Smooth short-term (~0.6s) windowed AGC so multi-sentence TTS never fluctuates loud/soft
+    let win = 14_400usize; // ~0.6s at 24kHz
+    let n_frames = (samples.len() + win - 1) / win;
+    let mut frame_gains = vec![base_gain; n_frames];
+    for f in 0..n_frames {
+        let s0 = f * win;
+        let s1 = ((f + 1) * win).min(samples.len());
+        let mut f_sq = 0.0f64;
+        let mut f_cnt = 0u64;
+        for &s in &samples[s0..s1] {
+            if s.abs() > 0.012 {
+                f_sq += s * s;
+                f_cnt += 1;
+            }
+        }
+        if f_cnt >= 256 {
+            let f_rms = (f_sq / f_cnt as f64).sqrt();
+            if f_rms > 1e-3 {
+                let target = (0.1585 / f_rms).clamp(base_gain * 0.65, base_gain * 1.55).clamp(0.25, 3.8);
+                frame_gains[f] = target;
+            }
+        }
+    }
+
+    let mut smooth_gain = frame_gains[0];
+    for (idx, &s_raw) in samples.iter().enumerate() {
+        let target_g = frame_gains[idx / win];
+        // Smooth gain transitions (~50ms time constant) so there is zero audible pumping
+        smooth_gain += (target_g - smooth_gain) * 0.0015;
+        let s = s_raw * smooth_gain;
         let limited = if s.abs() <= 0.85 {
             s
         } else {
@@ -766,9 +803,9 @@ fn normalize_wav_pcm16_loudness(mut wav: Vec<u8>) -> Vec<u8> {
         };
         let out = (limited.clamp(-0.99, 0.99) * 32767.0).round() as i16;
         let b = out.to_le_bytes();
-        wav[j] = b[0];
-        wav[j + 1] = b[1];
-        j += 2;
+        let off = start + idx * 2;
+        wav[off] = b[0];
+        wav[off + 1] = b[1];
     }
     wav
 }
