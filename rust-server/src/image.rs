@@ -122,6 +122,16 @@ pub fn find_sdcpp_binary(root_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = root_dir.parent() {
         dirs.push(p.join("sdcpp-runtime"));
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            dirs.push(exe_dir.join("sdcpp-runtime"));
+            dirs.push(exe_dir.to_path_buf());
+            if let Some(exe_parent) = exe_dir.parent() {
+                dirs.push(exe_parent.join("sdcpp-runtime"));
+                dirs.push(exe_parent.join("runtime"));
+            }
+        }
+    }
     dirs.push(root_dir.join("third_party").join("sdcpp-macos"));
     dirs.push(root_dir.join("third_party").join("sdcpp-win"));
     dirs.push(root_dir.join("runtime"));
@@ -227,6 +237,22 @@ pub fn find_flux2_klein_weights(root_dir: &Path, models_dir: &Path) -> Option<(P
                 .join("flux2-klein-4b"),
         );
     }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        dirs.push(
+            PathBuf::from(&appdata)
+                .join("AIDT")
+                .join("models")
+                .join("flux2-klein-4b"),
+        );
+    }
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        dirs.push(
+            PathBuf::from(&local_appdata)
+                .join("AIDT")
+                .join("models")
+                .join("flux2-klein-4b"),
+        );
+    }
     let shared_llm = find_z_image_weights(root_dir, models_dir).map(|(_, l, _)| l);
     for dir in dirs {
         if !dir.is_dir() {
@@ -293,7 +319,7 @@ pub async fn generate_with_sdcpp_model(
     })?;
     let eff_w = ((width.clamp(512, 1024) + 32) / 64) * 64;
     let eff_h = ((height.clamp(384, 1024) + 32) / 64) * 64;
-    let eff_steps = steps.clamp(4, 16);
+    let eff_steps = steps.clamp(2, 16);
     let eff_cfg = cfg_scale.clamp(1.0, 3.0);
     let eff_seed = seed.filter(|&s| s >= 0).unwrap_or_else(|| {
         (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as i64
@@ -453,7 +479,7 @@ pub async fn generate_with_flux2_klein(
         negative_prompt,
         width,
         height,
-        steps.clamp(4, 8),
+        steps.clamp(2, 12),
         cfg_scale,
         seed,
         init_image_data_url,
@@ -499,36 +525,38 @@ pub async fn generate_with_z_image_turbo(
 
 pub async fn check_image_engine_full(root_dir: &Path, models_dir: &Path, port: u16) -> Value {
     let sdcpp_ready = find_sdcpp_binary(root_dir).is_some();
-    let zimg_weights_ready = find_z_image_weights(root_dir, models_dir).is_some();
-    let zimg_ready = sdcpp_ready && zimg_weights_ready;
     let flux2_weights_ready = find_flux2_klein_weights(root_dir, models_dir).is_some();
     let flux2_ready = sdcpp_ready && flux2_weights_ready;
-    let mut sd15 = check_image_engine(port).await;
-    let sd15_ok = sd15.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-
-    sd15["sdcppReady"] = json!(sdcpp_ready);
-    sd15["zImageWeightsReady"] = json!(zimg_weights_ready);
-    sd15["zImageReady"] = json!(zimg_ready);
-    sd15["flux2WeightsReady"] = json!(flux2_weights_ready);
-    sd15["flux2Ready"] = json!(flux2_ready);
-    sd15["sd15Ready"] = json!(sd15_ok);
-
-    if zimg_ready {
-        sd15["ok"] = json!(true);
-        sd15["activeBackend"] = json!("z-image-turbo");
-        sd15["model"] = json!("Z-Image-Turbo Q4 (stable-diffusion.cpp · 原生中英文)");
-        sd15["device"] = json!(if cfg!(target_os = "macos") { "Apple Silicon Metal" } else { "Local GPU/CPU" });
-        sd15["message"] = json!("Z-Image-Turbo Q4 (stable-diffusion.cpp Metal) 已就绪 · 原生中文高清生图");
-    } else if flux2_ready {
-        sd15["ok"] = json!(true);
-        sd15["activeBackend"] = json!("flux2-klein-4b");
-        sd15["model"] = json!("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4 步极速)");
-        sd15["device"] = json!(if cfg!(target_os = "macos") { "Apple Silicon Metal" } else { "Local GPU/CPU" });
-        sd15["message"] = json!("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp Metal) 已就绪 · 4 步极速生图");
+    let device = if cfg!(target_os = "macos") {
+        "Apple Silicon Metal"
     } else {
-        sd15["activeBackend"] = json!(if sd15_ok { "sd15-lcm" } else { "none" });
-    }
-    sd15
+        "Vulkan / CPU"
+    };
+    let message = if flux2_ready {
+        format!("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · {device}) 已就绪 · 4 步极速生图")
+    } else if !sdcpp_ready && flux2_weights_ready {
+        "已检测到 FLUX.2 Klein 4B Q4 模型权重，但缺少 stable-diffusion.cpp (sd-cli) 运行时，请更新至最新安装包。".to_string()
+    } else if !sdcpp_ready {
+        "尚未检测到 stable-diffusion.cpp 运行时与 FLUX.2 Klein 4B Q4 权重，请更新安装包并在「模型管理」中下载 FLUX.2 模型。".to_string()
+    } else {
+        "尚未下载 FLUX.2 Klein 4B Q4 模型权重，请前往右上角「模型管理」下载（约 5.06 GB）。".to_string()
+    };
+
+    json!({
+        "ok": flux2_ready,
+        "installing": false,
+        "port": port,
+        "sdcppReady": sdcpp_ready,
+        "zImageWeightsReady": false,
+        "zImageReady": false,
+        "flux2WeightsReady": flux2_weights_ready,
+        "flux2Ready": flux2_ready,
+        "sd15Ready": false,
+        "activeBackend": if flux2_ready { "flux2-klein-4b" } else { "none" },
+        "model": "FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4 步极速)",
+        "device": device,
+        "message": message
+    })
 }
 
 pub async fn check_image_engine(port: u16) -> Value {
@@ -1511,86 +1539,57 @@ pub async fn generate_prototype_image(
     ollama_model: &str,
     ollama_port: u16,
 ) -> Result<Value, String> {
-    let _ = prototype_type;
-    let want_zimg = sd_params.backend == "z-image-turbo"
-        || (sd_params.backend == "auto" && is_z_image_ready(root_dir, models_dir));
-    let want_flux2 = sd_params.backend == "flux2-klein-4b"
-        || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
-    if want_zimg || want_flux2 {
-        let mut concept_parts: Vec<String> = Vec::new();
-        if !sd_params.prompt_prefix.trim().is_empty() {
-            concept_parts.push(sd_params.prompt_prefix.trim().to_string());
-        }
-        if !idea.trim().is_empty() {
-            concept_parts.push(idea.trim().to_string());
-        }
-        if !purpose.trim().is_empty() {
-            concept_parts.push(purpose.trim().to_string());
-        }
-        if !description.trim().is_empty() {
-            concept_parts.push(description.trim().to_string());
-        }
-        if !iteration_note.trim().is_empty() {
-            concept_parts.push(iteration_note.trim().to_string());
-        }
-        let ui_concept = if concept_parts.is_empty() {
-            "a human-centered interactive UI prototype interface and user flow".to_string()
-        } else {
-            format!("an interactive UI interface prototype and user interaction flow for: {}", concept_parts.join("；"))
-        };
-        let prompt_str = if style == "photorealistic" {
-            format!(
-                "{}；电影感真实生活广角摄影，24mm自然光，丰富真实场景细节",
-                concept_parts.join("；")
-            )
-        } else {
-            build_design_thinking_pencil_sketch_prompt(&ui_concept, "")
-        };
-        let neg_str = if want_flux2 {
-            String::new()
-        } else if sd_params.negative_prompt.trim().is_empty() && style != "photorealistic" {
-            "photorealism, 3D rendering, hand, pen, desk, digital gradients, vector graphics, polished commercial illustrations, mechanically perfect lines".to_string()
-        } else {
-            sd_params.negative_prompt.clone()
-        };
-        let mut res = if want_flux2 {
-            generate_with_flux2_klein(
-                root_dir,
-                models_dir,
-                &prompt_str,
-                &neg_str,
-                sd_params.width.unwrap_or(512),
-                sd_params.height.unwrap_or(384),
-                4,
-                1.0,
-                sd_params.seed,
-                None,
-                0.75,
-            )
-            .await?
-        } else {
-            generate_with_z_image_turbo(
-                root_dir,
-                models_dir,
-                &prompt_str,
-                &neg_str,
-                sd_params.width.unwrap_or(512),
-                sd_params.height.unwrap_or(384),
-                sd_params.steps.clamp(4, 8),
-                1.0,
-                sd_params.seed,
-                None,
-                0.75,
-            )
-            .await?
-        };
-        if style != "photorealistic" {
-            if let Some(du) = res.get("dataUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
-                res["dataUrl"] = json!(enforce_monochrome_graphite_data_url(&du));
-            }
-        }
-        return Ok(res);
+    let _ = (prototype_type, port, scenario, ollama_model, ollama_port);
+    let mut concept_parts: Vec<String> = Vec::new();
+    if !sd_params.prompt_prefix.trim().is_empty() {
+        concept_parts.push(sd_params.prompt_prefix.trim().to_string());
     }
+    if !idea.trim().is_empty() {
+        concept_parts.push(idea.trim().to_string());
+    }
+    if !purpose.trim().is_empty() {
+        concept_parts.push(purpose.trim().to_string());
+    }
+    if !description.trim().is_empty() {
+        concept_parts.push(description.trim().to_string());
+    }
+    if !iteration_note.trim().is_empty() {
+        concept_parts.push(iteration_note.trim().to_string());
+    }
+    let ui_concept = if concept_parts.is_empty() {
+        "a human-centered interactive UI prototype interface and user flow".to_string()
+    } else {
+        format!("an interactive UI interface prototype and user interaction flow for: {}", concept_parts.join("；"))
+    };
+    let prompt_str = if style == "photorealistic" {
+        format!(
+            "{}；电影感真实生活广角摄影，24mm自然光，丰富真实场景细节",
+            concept_parts.join("；")
+        )
+    } else {
+        build_design_thinking_pencil_sketch_prompt(&ui_concept, "")
+    };
+    let mut res = generate_with_flux2_klein(
+        root_dir,
+        models_dir,
+        &prompt_str,
+        "",
+        sd_params.width.unwrap_or(512),
+        sd_params.height.unwrap_or(384),
+        sd_params.steps.clamp(2, 8),
+        1.0,
+        sd_params.seed,
+        None,
+        0.75,
+    )
+    .await?;
+    if style != "photorealistic" {
+        if let Some(du) = res.get("dataUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+            res["dataUrl"] = json!(enforce_monochrome_graphite_data_url(&du));
+        }
+    }
+    return Ok(res);
+    #[allow(unreachable_code)]
     let scenario_subject = match scenario {
         "storyboard" => "single continuous widescreen user journey storyboard scene, friendly character experiencing a key moment with the solution in bright natural daylight, clear expressive posture and environment",
         "app" => "mobile app screens showing cards, map pin, profile avatars, action buttons",
@@ -1961,13 +1960,10 @@ pub async fn generate_storyboard_frame_image(
     let total = total_frames.max(1);
     let step_num = frame_index + 1;
 
-    // Z-Image-Turbo Q4 / FLUX.2 Klein 4B Q4 (stable-diffusion.cpp + Qwen3-4B) natively understand full Chinese scene prompts!
-    let want_zimg = sd_params.backend == "z-image-turbo"
-        || (sd_params.backend == "auto" && is_z_image_ready(root_dir, models_dir));
-    let want_flux2 = sd_params.backend == "flux2-klein-4b"
-        || (!want_zimg && sd_params.backend == "auto" && is_flux2_klein_ready(root_dir, models_dir));
+    // Always use FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)
+    let _ = (port, idea, purpose);
     let is_ppt_visual = iteration_note.contains("presentation slide key visual");
-    if want_zimg || want_flux2 {
+    {
         let scene_body = if !explicit_image_prompt.trim().is_empty() {
             explicit_image_prompt.trim().to_string()
         } else {
@@ -1989,14 +1985,7 @@ pub async fn generate_storyboard_frame_image(
                 let lang_hint = if raw_with_note.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) { "zh" } else { "en" };
                 rewrite_flux2_outline_prompt(&raw_with_note, lang_hint, ollama_model, ollama_port).await
             };
-            let n = if want_flux2 {
-                String::new()
-            } else if sd_params.negative_prompt.trim().is_empty() {
-                "photorealism, 3D rendering, color, shading, gradients, shadows, hand, pen, desk, borders, frames, text, letters".to_string()
-            } else {
-                sd_params.negative_prompt.clone()
-            };
-            (p, n)
+            (p, String::new())
         } else {
             let style_zh = match style {
                 "photorealistic" => "电影感真实生活广角实拍镜头，24mm电影镜头景深，真实建筑环境与自然光线，完整交代空间与人物动作，绝非大头照",
@@ -2014,41 +2003,24 @@ pub async fn generate_storyboard_frame_image(
                 zh_parts.push(format!("微调要求：{}", iteration_note.trim()));
             }
             zh_parts.push(style_zh.to_string());
-            (zh_parts.join("。"), sd_params.negative_prompt.clone())
+            (zh_parts.join("。"), String::new())
         };
         let base_seed = sd_params.seed.filter(|&s| s >= 0).unwrap_or(424242);
         let frame_seed = base_seed + (frame_index as i64) * 137;
-        let mut res = if want_flux2 {
-            generate_with_flux2_klein(
-                root_dir,
-                models_dir,
-                &final_prompt,
-                &final_neg,
-                sd_params.width.unwrap_or(512),
-                sd_params.height.unwrap_or(384),
-                sd_params.steps.clamp(2, 6),
-                1.0,
-                Some(frame_seed),
-                prev_frame_data_url,
-                img2img_strength,
-            )
-            .await?
-        } else {
-            generate_with_z_image_turbo(
-                root_dir,
-                models_dir,
-                &final_prompt,
-                &final_neg,
-                sd_params.width.unwrap_or(512),
-                sd_params.height.unwrap_or(384),
-                sd_params.steps.clamp(4, 8),
-                1.0,
-                Some(frame_seed),
-                prev_frame_data_url,
-                img2img_strength,
-            )
-            .await?
-        };
+        let mut res = generate_with_flux2_klein(
+            root_dir,
+            models_dir,
+            &final_prompt,
+            &final_neg,
+            sd_params.width.unwrap_or(512),
+            sd_params.height.unwrap_or(384),
+            sd_params.steps.clamp(2, 8),
+            1.0,
+            Some(frame_seed),
+            prev_frame_data_url,
+            img2img_strength,
+        )
+        .await?;
         if !is_ppt_visual && style != "photorealistic" {
             if let Some(du) = res.get("dataUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
                 res["dataUrl"] = json!(enforce_monochrome_graphite_data_url(&du));
@@ -2065,6 +2037,7 @@ pub async fn generate_storyboard_frame_image(
         return Ok(res);
     }
 
+    #[allow(unreachable_code)]
     let (style_prefix, _style_name_en) = match style {
         "photorealistic" => (
             "24mm wide angle film still, natural environmental daylight, deep depth of field, authentic architecture, documentary scene",

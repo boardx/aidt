@@ -264,9 +264,7 @@ const MODEL_NAME_EN: Record<string, string> = {
   'sensevoice-small-int8': 'SenseVoice-Small INT8 (Built-in Offline Bilingual STT)',
   'qwen3-tts-q5-k': 'Built-in Offline System Voice (TTS)',
   'forma-3d-engine': 'Forma + Sand3D (Built-in 3D CAD Engine)',
-  'z-image-turbo': 'Z-Image-Turbo Q4 (stable-diffusion.cpp · HD Flagship)',
   'flux2-klein-4b': 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4-Step Fast)',
-  'sd15-lcm': 'SD 1.5 + LCM (LCM Dreamshaper v7)',
 };
 
 const MODEL_DESC_EN: Record<string, string> = {
@@ -280,9 +278,7 @@ const MODEL_DESC_EN: Record<string, string> = {
   'sensevoice-small-int8': 'Bundled with installer · 100% offline bilingual real-time speech recognition · CPU millisecond latency, no download needed',
   'qwen3-tts-q5-k': 'System built-in offline bilingual narration (272 Learning Center micro-lesson audio tracks bundled, no download needed)',
   'forma-3d-engine': 'Bundled with installer · 1.7 MB pure-Rust GPU-free 3D modeling (8 Sand3D templates · GLB & 3D-printable STL export)',
-  'z-image-turbo': 'Optional on-demand download · Tongyi Z-Image-Turbo Q4_K + Qwen3-4B encoder + AE VAE · 8-step HD storyboards & portraits via stable-diffusion.cpp (no Python) · ~6.25 GB',
-  'flux2-klein-4b': 'Optional on-demand download · Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B encoder + FLUX.2 VAE · 4-step fast generation via stable-diffusion.cpp · ~5.06 GB',
-  'sd15-lcm': 'Fast Step 05 prototype rendering · 4–8 step LCM acceleration · ~3.4 GB',
+  'flux2-klein-4b': 'Optional on-demand download · Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B encoder + FLUX.2 VAE · 4-step fast generation via stable-diffusion.cpp (no Python) · ~5.06 GB',
 };
 
 export function tModelName(id: string, fallbackZh: string): string {
@@ -330,9 +326,7 @@ export function tHwRole(role: string, fallbackZh: string): string {
 export function tHwReason(role: string, modelId: string, fallbackZh: string): string {
   if (!isEn()) return fallbackZh;
   if (role === 'voice') return '100% offline bilingual real-time speech recognition and discussion transcription with millisecond CPU latency.';
-  if (modelId === 'z-image-turbo') return 'Ample RAM — recommended flagship Z-Image-Turbo Q4 for 8-step HD storyboards and personas.';
-  if (modelId === 'flux2-klein-4b') return 'Ideal 16 GB RAM pairing — 4-step fast hand-drawn concept sketches with low memory footprint.';
-  if (modelId === 'sd15-lcm') return 'Recommended for lighter devices — stable low-memory storyboard and prototype generation.';
+  if (modelId === 'flux2-klein-4b') return 'Recommended 4-step fast local image engine for minimalist outline storyboards and concept sketches.';
   if (modelId.includes('9B')) return 'Best 9B flagship choice for high-RAM workstations — top workshop guidance and report quality.';
   if (modelId.includes('mlx')) return 'Apple Silicon MLX-accelerated build — balances fast response with high-quality workshop guidance.';
   if (modelId.includes('4b')) return 'Sweet spot for mainstream RAM — responsive and reliable workshop facilitation.';

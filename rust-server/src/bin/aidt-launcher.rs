@@ -128,6 +128,10 @@ fn main() {
             if forma_exe.exists() {
                 cmd.env("AIDT_FORMA_BIN", &forma_exe);
             }
+            let sdcpp_dir = app_dir.join("sdcpp-runtime");
+            if sdcpp_dir.exists() {
+                cmd.env("AIDT_SDCPP_RUNTIME", &sdcpp_dir);
+            }
 
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);

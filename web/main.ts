@@ -388,23 +388,17 @@ let imageStatus: ImageEngineStatus & {
 } = {
   ok: false,
   port: 8090,
-  model: 'Z-Image-Turbo / FLUX.2 Klein / SD 1.5',
+  model: 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)',
   device: '',
-  message: t('正在检查本地生图引擎…', 'Checking local image engines…'),
+  message: t('正在检查 FLUX.2 Klein 4B Q4 本地生图引擎…', 'Checking local FLUX.2 Klein 4B Q4 image engine…'),
 };
 let imagePort = 8090;
 const IMAGE_BACKEND_STORAGE_KEY = 'aidt_image_backend_v1';
-let imageBackend: 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm' = (() => {
+let imageBackend: 'flux2-klein-4b' = 'flux2-klein-4b';
+function saveImageBackend(_v: string) {
+  imageBackend = 'flux2-klein-4b';
   try {
-    const v = localStorage.getItem(IMAGE_BACKEND_STORAGE_KEY);
-    if (v === 'z-image-turbo' || v === 'flux2-klein-4b' || v === 'sd15-lcm' || v === 'auto') return v;
-  } catch {}
-  return 'auto';
-})();
-function saveImageBackend(v: 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm') {
-  imageBackend = v;
-  try {
-    localStorage.setItem(IMAGE_BACKEND_STORAGE_KEY, v);
+    localStorage.setItem(IMAGE_BACKEND_STORAGE_KEY, 'flux2-klein-4b');
   } catch {}
 }
 
@@ -521,23 +515,11 @@ function activeImageEngineMeta(): {
   balSteps: number;
   hiSteps: number;
 } {
-  const m = (imageStatus.model || '').toLowerCase();
-  const effectiveKind: 'flux2' | 'zimage' | 'sd15' =
-    imageBackend === 'flux2-klein-4b'
-      ? 'flux2'
-      : imageBackend === 'z-image-turbo'
-        ? 'zimage'
-        : imageBackend === 'sd15-lcm'
-          ? 'sd15'
-          : imageStatus.zImageReady || m.includes('z-image') || m.includes('z_image')
-            ? 'zimage'
-            : imageStatus.flux2Ready || m.includes('flux.2') || m.includes('flux2') || m.includes('klein')
-              ? 'flux2'
-              : 'sd15';
+  const effectiveKind: 'flux2' | 'zimage' | 'sd15' = 'flux2';
   if (effectiveKind === 'flux2') {
     return {
       kind: 'flux2',
-      title: t('FLUX.2 Klein 4B Q4 (Metal 加速)', 'FLUX.2 Klein 4B Q4 (Metal)'),
+      title: t('FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)', 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)'),
       shortName: 'FLUX.2 Klein 4B',
       isDistilled: true,
       defaultSteps: 4,
@@ -2172,24 +2154,15 @@ function renderDrawer() {
           <small style="color:${imageStatus.ok ? 'var(--ok)' : imageStatus.installing ? 'var(--accent)' : 'var(--muted)'}">${imageStatus.ok ? `${t('已连接', 'Connected')}${imageStatus.device ? ` · ${escapeHtml(imageStatus.device)}` : ''}` : imageStatus.installing ? t('自动配置中…', 'Auto-installing…') : t('未启动', 'Offline')}</small>
         </h3>
         <div class="form-row">
-          <label>
-            ${t('当前生图引擎（可自由切换）', 'Active Image Engine')}
-            <select id="drawer-image-backend" style="min-width:240px">
-              <option value="auto" ${imageBackend === 'auto' ? 'selected' : ''}>${t('⚡ 自动优先（优先已装高清模型）', '⚡ Auto (Best Installed)')}</option>
-              <option value="z-image-turbo" ${imageBackend === 'z-image-turbo' ? 'selected' : ''}>${t(`🚀 Z-Image-Turbo Q4（${imageStatus.zImageReady ? '✓ 已安装' : '未下载'}）`, `🚀 Z-Image-Turbo Q4 (${imageStatus.zImageReady ? '✓ Ready' : 'Not downloaded'})`)}</option>
-              <option value="flux2-klein-4b" ${imageBackend === 'flux2-klein-4b' ? 'selected' : ''}>${t(`⚡ FLUX.2 Klein 4B Q4（${imageStatus.flux2Ready ? '✓ 已安装' : '未下载'}）`, `⚡ FLUX.2 Klein 4B Q4 (${imageStatus.flux2Ready ? '✓ Ready' : 'Not downloaded'})`)}</option>
-              <option value="sd15-lcm" ${imageBackend === 'sd15-lcm' ? 'selected' : ''}>${t(`🎨 SD 1.5 + LCM（${imageStatus.sd15Ready ?? imageStatus.ok ? '✓ 已就绪' : '轻量兼容'}）`, `🎨 SD 1.5 + LCM (${imageStatus.sd15Ready ?? imageStatus.ok ? '✓ Ready' : 'Lite'})`)}</option>
-            </select>
-          </label>
+          <div style="display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:10px;border:1px solid var(--border);background:#f8fafc;font-size:13px;font-weight:600;color:var(--ink)">
+            <span>⚡ FLUX.2 Klein 4B Q4</span>
+            <span style="font-size:12px;font-weight:600;color:${imageStatus.flux2Ready ? 'var(--ok)' : 'var(--warn)'}">${imageStatus.flux2Ready ? t('✓ 已就绪', '✓ Ready') : imageStatus.flux2WeightsReady ? t('⚠ 缺少 sd-cli 运行时', '⚠ Missing sd-cli runtime') : t('未下载', 'Not downloaded')}</span>
+          </div>
           ${
-            activeImageEngineMeta().isDistilled
+            imageStatus.flux2Ready
               ? ''
-              : `<label>
-                  ${t('图片端口', 'Image Port')}
-                  <input id="image-port" type="number" min="1" max="65535" value="${imagePort}" style="width:92px;min-width:84px" />
-                </label>`
+              : `<button id="drawer-dl-flux2" class="primary" type="button">⬇ ${t('前往下载 FLUX.2', 'Download FLUX.2')}</button>`
           }
-          <button id="image-start" class="${imageStatus.ok || imageStatus.installing ? '' : 'primary'}" ${busy || imageStatus.ok || imageStatus.installing ? 'disabled' : ''}>${imageStatus.ok ? t(`✓ ${activeImageEngineMeta().shortName} 就绪`, `✓ ${activeImageEngineMeta().shortName} Ready`) : imageStatus.installing ? t('⏳ 正在自动配置…', '⏳ Auto-installing…') : t(`启动 ${activeImageEngineMeta().shortName}`, `Start ${activeImageEngineMeta().shortName}`)}</button>
           <button id="image-check" ${busy ? 'disabled' : ''}>${t('检查图片引擎', 'Check Image')}</button>
         </div>
         <div class="form-row" style="margin-top:8px">
@@ -2340,19 +2313,10 @@ function renderDrawer() {
     renderDrawer();
   });
 
-  drawerEl.querySelector('#drawer-image-backend')?.addEventListener('change', (ev) => {
-    const val = (ev.target as HTMLSelectElement).value as 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm';
-    saveImageBackend(val);
-    const meta = activeImageEngineMeta();
-    if (val === 'z-image-turbo' && !imageStatus.zImageReady) {
-      showToast(t('已切换为 Z-Image-Turbo Q4（请先在模型管理下载权重）。', 'Switched to Z-Image-Turbo Q4 (download weights in Model Manager first).'), 'warn', 4500);
-    } else if (val === 'flux2-klein-4b' && !imageStatus.flux2Ready) {
-      showToast(t('已切换为 FLUX.2 Klein 4B Q4（请先在模型管理下载权重）。', 'Switched to FLUX.2 Klein 4B Q4 (download weights in Model Manager first).'), 'warn', 4500);
-    } else {
-      showToast(t(`✓ 已切换当前图片引擎为：${meta.shortName}`, `✓ Switched active image engine to: ${meta.shortName}`), 'ok');
-    }
+  drawerEl.querySelector('#drawer-dl-flux2')?.addEventListener('click', () => {
+    drawerOpen = false;
     renderDrawer();
-    render();
+    void go(8);
   });
 
   drawerEl.querySelector('#image-test-prompt')?.addEventListener('input', (ev) => {
@@ -7097,35 +7061,12 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     box.className = 'card-box proto-studio-box';
     const sizeSummary = sdParams.sizePreset === 'auto' ? t('自动尺寸', 'Auto Size') : sdParams.sizePreset;
     const formaVerLabel = (formaStatus.version || '0.4.4').replace(/^forma\s+/i, '');
-    const zReady = Boolean(imageStatus.zImageReady);
     const flux2Ready = Boolean(imageStatus.flux2Ready);
-    const sd15Ready = Boolean(imageStatus.sd15Ready ?? imageStatus.ok);
-    const activeEngLabel =
-      imageBackend === 'z-image-turbo'
-        ? zReady
-          ? t('● Z-Image-Turbo Q4 已就绪', '● Z-Image-Turbo Q4 Ready')
-          : t('○ Z-Image-Turbo Q4 未下载（模型管理按需下载）', '○ Z-Image-Turbo Q4 not downloaded')
-        : imageBackend === 'flux2-klein-4b'
-          ? flux2Ready
-            ? t('● FLUX.2 Klein 4B Q4 已就绪', '● FLUX.2 Klein 4B Q4 Ready')
-            : t('○ FLUX.2 Klein 4B Q4 未下载（模型管理按需下载）', '○ FLUX.2 Klein 4B Q4 not downloaded')
-          : imageBackend === 'sd15-lcm'
-            ? sd15Ready
-              ? t('● SD 1.5 + LCM 已就绪', '● SD 1.5 + LCM Ready')
-              : t('○ SD 1.5 + LCM 生成时将自动启动', '○ SD 1.5 + LCM auto-starts')
-            : zReady
-              ? t('● Z-Image-Turbo Q4 优先就绪', '● Z-Image-Turbo Q4 Active')
-              : flux2Ready
-                ? t('● FLUX.2 Klein 4B Q4 优先就绪', '● FLUX.2 Klein 4B Q4 Active')
-                : sd15Ready
-                  ? t('● SD 1.5 + LCM 已就绪（可选下载 Z-Image / FLUX.2）', '● SD 1.5 + LCM Ready')
-                  : t('○ 本地生图引擎生成时自动启动', '○ Local image engine auto-starts');
-    const selectedEngOk =
-      imageBackend === 'z-image-turbo'
-        ? zReady
-        : imageBackend === 'flux2-klein-4b'
-          ? flux2Ready
-          : imageStatus.ok;
+    const activeEngLabel = flux2Ready
+      ? t('● FLUX.2 Klein 4B Q4 已就绪', '● FLUX.2 Klein 4B Q4 Ready')
+      : imageStatus.flux2WeightsReady
+        ? t('⚠ 缺少 sd-cli 运行时，请更新安装包', '⚠ Missing sd-cli runtime — please update AIDT')
+        : t('○ FLUX.2 Klein 4B Q4 未下载', '○ FLUX.2 Klein 4B Q4 not downloaded');
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <strong>${curScenario === '3d-forma' ? t('🧊 3D 实体原型共创工作台（AI + Forma + Sand3D）', '🧊 3D Prototype Studio (AI + Forma + Sand3D)') : t('🎨 原型工作台', '🎨 Prototype Studio')}</strong>
@@ -7133,15 +7074,10 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           ${
             curScenario === '3d-forma'
               ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · ${t('Sand3D 11万+ 模型', 'Sand3D 113k+ Models')}</span>`
-              : `<select id="step5-image-backend" style="font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:7px;background:#fff;color:var(--ink)" title="${t('选择本地生图模型引擎', 'Select local image generation backend')}">
-                  <option value="auto" ${imageBackend === 'auto' ? 'selected' : ''}>${t('⚡ 自动优先（Z-Image / FLUX.2 / SD1.5）', '⚡ Auto (Z-Image / FLUX.2 / SD1.5)')}</option>
-                  <option value="z-image-turbo" ${imageBackend === 'z-image-turbo' ? 'selected' : ''}>${t('🚀 Z-Image-Turbo Q4（sd.cpp 原生中文）', '🚀 Z-Image-Turbo Q4 (sd.cpp)')}</option>
-                  <option value="flux2-klein-4b" ${imageBackend === 'flux2-klein-4b' ? 'selected' : ''}>${t('⚡ FLUX.2 Klein 4B Q4（sd.cpp 4步极速）', '⚡ FLUX.2 Klein 4B Q4 (sd.cpp)')}</option>
-                  <option value="sd15-lcm" ${imageBackend === 'sd15-lcm' ? 'selected' : ''}>${t('🎨 SD 1.5 + LCM（轻量兼容）', '🎨 SD 1.5 + LCM')}</option>
-                </select>
+              : `<span class="sd-param-pill">⚡ FLUX.2 Klein 4B Q4</span>
           <button type="button" class="ghost" id="btn-step5-tune-sd" style="font-size:12px;padding:3px 8px">${t('⚙️ 调参', '⚙️ Tune')}</button>
-          ${!zReady || !flux2Ready ? `<button type="button" class="ghost" id="btn-step5-dl-zimg" style="font-size:11.5px;padding:3px 8px;color:#0284c7;border-color:#bae6fd" title="${t('前往模型管理按需下载 Z-Image-Turbo Q4 或 FLUX.2 Klein 4B Q4', 'Download Z-Image-Turbo Q4 or FLUX.2 Klein 4B Q4 in Model Manager')}">⬇ ${t('下载高清生图模型', 'Get HD Models')}</button>` : ''}
-          <span style="font-size:12px;font-weight:600;color:${selectedEngOk ? 'var(--ok)' : 'var(--warn)'}">
+          ${!flux2Ready ? `<button type="button" class="ghost" id="btn-step5-dl-zimg" style="font-size:11.5px;padding:3px 8px;color:#0284c7;border-color:#bae6fd" title="${t('前往模型管理下载 FLUX.2 Klein 4B Q4', 'Download FLUX.2 Klein 4B Q4 in Model Manager')}">⬇ ${t('下载 FLUX.2', 'Get FLUX.2')}</button>` : ''}
+          <span style="font-size:12px;font-weight:600;color:${flux2Ready ? 'var(--ok)' : 'var(--warn)'}">
             ${activeEngLabel}
           </span>`
           }
@@ -7151,7 +7087,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         ${
           curScenario === '3d-forma'
             ? t('支持通过提示词实时检索 HuggingFace Sand3D 11 万+ 参数化模型库并 3D 预览，选中任意模型后 AI 读取其源码推理改造成符合你设计场景的 3D 实体原型，导出 .GLB / 3D 打印 .STL 与四视图蓝图。', 'Search 113k+ live Sand3D models on HuggingFace, preview in 3D, and let AI adapt the real parametric model into your custom GLB / 3D-printable STL prototype.')
-            : t('支持 stable-diffusion.cpp（按需下载 Z-Image-Turbo Q4 或 FLUX.2 Klein 4B Q4，原生中文、无需 Python）与 SD 1.5 + LCM；选择场景与风格即可生成并多轮对话迭代，挑选最满意版本输出至右侧原型卡（5-1）。', 'Supports stable-diffusion.cpp (optional Z-Image-Turbo Q4 & FLUX.2 Klein 4B Q4, native bilingual) plus SD 1.5 + LCM. Generate, iterate via chat, and publish to Card 5-1.')
+            : t('由 FLUX.2 Klein 4B Q4 (stable-diffusion.cpp) 4 步极速生成极简线条故事板与界面原型，支持多轮语音/文字迭代，挑选最满意版本输出至右侧原型卡（5-1）。', 'Powered by FLUX.2 Klein 4B Q4 (stable-diffusion.cpp) for fast 4-step minimalist outline storyboards and UI prototypes. Iterate via voice or text and publish to Card 5-1.')
         }
       </p>
     `;
@@ -7161,24 +7097,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       renderDrawer();
     });
     box.querySelector('#btn-step5-dl-zimg')?.addEventListener('click', () => void go(8));
-    box.querySelector('#step5-image-backend')?.addEventListener('change', (ev) => {
-      const val = (ev.target as HTMLSelectElement).value as 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15-lcm';
-      saveImageBackend(val);
-      if (val === 'z-image-turbo' && !imageStatus.zImageReady) {
-        showToast(
-          t('已选择 Z-Image-Turbo Q4：请先在右上角「模型管理」按需下载该模型（约 6.25 GB）。', 'Selected Z-Image-Turbo Q4 — download weights (~6.25 GB) in Model Manager first.'),
-          'warn',
-          5000
-        );
-      } else if (val === 'flux2-klein-4b' && !imageStatus.flux2Ready) {
-        showToast(
-          t('已选择 FLUX.2 Klein 4B Q4：请先在右上角「模型管理」按需下载该模型（约 5.06 GB）。', 'Selected FLUX.2 Klein 4B Q4 — download weights (~5.06 GB) in Model Manager first.'),
-          'warn',
-          5000
-        );
-      }
-      render();
-    });
 
     // 0. Stanford d.school Prototype Hypothesis Banner ("Build to Think & Test a Specific Assumption")
     const valGoal =
@@ -10795,22 +10713,7 @@ async function init() {
     } catch {}
   }
 
-  // Always auto-start local SD 1.5 + LCM image engine in background (auto-bootstraps venv if needed)
-  if (!imageStatus.ok && !imageStatus.installing) {
-    void api<ImageEngineStatus>('/api/image/start', {
-      method: 'POST',
-      body: JSON.stringify({ port: imagePort }),
-    })
-      .then((st) => {
-        imageStatus = st;
-        ensureImageBootstrapPoll();
-        renderTopbar();
-        if (drawerOpen) renderDrawer();
-      })
-      .catch(() => {});
-  } else {
-    ensureImageBootstrapPoll();
-  }
+  // FLUX.2 Klein 4B Q4 runs on-demand via stable-diffusion.cpp (no background Python server needed)
 
   // Check for newer AIDT release in the background (non-blocking, macOS + Windows)
   void checkForAppUpdate(false);

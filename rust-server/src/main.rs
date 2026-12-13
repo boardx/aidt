@@ -463,129 +463,51 @@ async fn api_image_test_sync(
     state: Arc<AppState>,
     body: Value,
 ) -> Response {
-    let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
-    let backend = body
-        .get("imageBackend")
-        .or_else(|| body.get("backend"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("auto")
-        .trim();
     let custom_prompt = body
         .get("prompt")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    let models_dir = state.store.data_dir.join("models");
-    let use_zimg = backend == "z-image-turbo"
-        || (backend == "auto" && image::is_z_image_ready(&state.store.root_dir, &models_dir));
-    let use_flux2 = backend == "flux2-klein-4b"
-        || (!use_zimg && backend == "auto" && image::is_flux2_klein_ready(&state.store.root_dir, &models_dir));
-    if use_zimg || use_flux2 {
-        let prompt = if !custom_prompt.is_empty() {
-            custom_prompt
-        } else {
-            "阳光洒满的木质书桌上摆放着一只温润陶瓷咖啡杯与摊开的设计笔记本，自然窗光，极简写实产品摄影，焦点清晰"
-        };
-        let seed_opt = if custom_prompt.is_empty() { Some(424242) } else { None };
-        let steps = body.get("steps").and_then(|v| v.as_u64()).map(|s| s.clamp(2, 12) as i64).unwrap_or(4);
-        let width = body.get("width").and_then(|v| v.as_u64()).map(|w| ((w.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
-        let height = body.get("height").and_then(|v| v.as_u64()).map(|h| ((h.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
-        let res = if use_flux2 {
-            image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", width, height, steps, 1.0, seed_opt, None, 0.75).await
-        } else {
-            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", width, height, steps, 1.0, seed_opt, None, 0.75).await
-        };
-        match res {
-            Ok(val) => {
-                let model_name = val.get("model").and_then(|v| v.as_str()).unwrap_or("stable-diffusion.cpp");
-                return Json(json!({
-                    "ok": true,
-                    "isBlack": false,
-                    "dataUrl": val.get("dataUrl").and_then(|v| v.as_str()).unwrap_or(""),
-                    "elapsedMs": val.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0),
-                    "model": model_name,
-                    "device": val.get("device").and_then(|v| v.as_str()).unwrap_or("Metal GPU"),
-                    "message": format!("{model_name} 原生中文生图测试通过！")
-                }))
-                .into_response();
-            }
-            Err(e) => return json_err(StatusCode::BAD_GATEWAY, e),
-        }
-    }
-
-    let status = image::check_image_engine(port).await;
-    if !status.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        if let Err(e) = image::start_image_engine(&state.store.root_dir, port).await {
-            return json_err(StatusCode::BAD_GATEWAY, e);
-        }
-        let recheck = image::check_image_engine(port).await;
-        if !recheck.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-            let msg = recheck
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("图片引擎尚未就绪");
-            return json_err(StatusCode::BAD_GATEWAY, msg);
-        }
-    }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-    let sd_prompt = if !custom_prompt.is_empty() {
+    let models_dir = &state.store.models_dir;
+    let prompt = if !custom_prompt.is_empty() {
         custom_prompt
     } else {
-        "bright sunlit ceramic coffee mug on a clean wooden desk, minimalist product photo, high key studio lighting, crisp sharp focus"
+        "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space. A ceramic coffee cup and an open sketchbook resting on a simple wooden table beside a window, clean contours and open white space."
     };
-    let payload = json!({
-        "prompt": sd_prompt,
-        "negative_prompt": "black, dark, blurry, lowres, watermark",
-        "width": 512,
-        "height": 512,
-        "steps": 4,
-        "guidance_scale": 1.5
-    });
-    let started = std::time::Instant::now();
-    let res = match client
-        .post(format!("http://127.0.0.1:{port}/api/generate"))
-        .json(&payload)
-        .send()
-        .await
+    let seed_opt = if custom_prompt.is_empty() { Some(42) } else { None };
+    let steps = body.get("steps").and_then(|v| v.as_u64()).map(|s| s.clamp(2, 12) as i64).unwrap_or(4);
+    let width = body.get("width").and_then(|v| v.as_u64()).map(|w| ((w.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
+    let height = body.get("height").and_then(|v| v.as_u64()).map(|h| ((h.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
+    match image::generate_with_flux2_klein(
+        &state.store.root_dir,
+        models_dir,
+        prompt,
+        "",
+        width,
+        height,
+        steps,
+        1.0,
+        seed_opt,
+        None,
+        0.75,
+    )
+    .await
     {
-        Ok(r) => r,
-        Err(e) => return json_err(StatusCode::BAD_GATEWAY, format!("连接图片引擎失败：{e}")),
-    };
-    if !res.status().is_success() {
-        return json_err(
-            StatusCode::BAD_GATEWAY,
-            format!("图片引擎返回 HTTP {}", res.status()),
-        );
-    }
-    let Ok(val) = res.json::<Value>().await else {
-        return json_err(StatusCode::BAD_GATEWAY, "图片引擎返回了无效 JSON");
-    };
-    let Some(b64) = val.get("image_base64").and_then(|v| v.as_str()) else {
-        return json_err(StatusCode::BAD_GATEWAY, "图片引擎未返回图像数据");
-    };
-    let mime = val
-        .get("mime_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("image/png");
-    let is_black = val.get("is_black").and_then(|v| v.as_bool()).unwrap_or(false);
-    Json(json!({
-        "ok": !is_black,
-        "isBlack": is_black,
-        "dataUrl": format!("data:{mime};base64,{b64}"),
-        "elapsedMs": val.get("elapsed_ms").and_then(|v| v.as_u64()).unwrap_or(started.elapsed().as_millis() as u64),
-        "model": val.get("model").and_then(|v| v.as_str()).unwrap_or("SD 1.5 + LCM"),
-        "device": val.get("device").and_then(|v| v.as_str()).unwrap_or(""),
-        "message": if is_black {
-            "检测到测试生图结果全黑（可能是旧进程仍在使用 fp16），请重启应用以加载 float32 修复版。"
-        } else {
-            "本地生图测试通过，图像色彩与结构正常。"
+        Ok(val) => {
+            let model_name = val.get("model").and_then(|v| v.as_str()).unwrap_or("FLUX.2 Klein 4B Q4 (stable-diffusion.cpp)");
+            Json(json!({
+                "ok": true,
+                "isBlack": false,
+                "dataUrl": val.get("dataUrl").and_then(|v| v.as_str()).unwrap_or(""),
+                "elapsedMs": val.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0),
+                "model": model_name,
+                "device": val.get("device").and_then(|v| v.as_str()).unwrap_or("Local GPU/CPU"),
+                "message": format!("{model_name} 生图测试通过！")
+            }))
+            .into_response()
         }
-    }))
-    .into_response()
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+    }
 }
 
 async fn api_image_status(
@@ -593,8 +515,7 @@ async fn api_image_status(
     Query(q): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
     let port: u16 = q.get("port").and_then(|s| s.parse().ok()).unwrap_or(8090);
-    let models_dir = state.store.data_dir.join("models");
-    Json(image::check_image_engine_full(&state.store.root_dir, &models_dir, port).await)
+    Json(image::check_image_engine_full(&state.store.root_dir, &state.store.models_dir, port).await)
 }
 
 async fn api_image_start(
@@ -602,10 +523,7 @@ async fn api_image_start(
     Json(body): Json<Value>,
 ) -> Response {
     let port = body.get("port").and_then(|v| v.as_u64()).unwrap_or(8090) as u16;
-    match image::start_image_engine(&state.store.root_dir, port).await {
-        Ok(st) => Json(st).into_response(),
-        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
-    }
+    Json(image::check_image_engine_full(&state.store.root_dir, &state.store.models_dir, port).await).into_response()
 }
 
 async fn api_models_catalog(
@@ -889,13 +807,6 @@ async fn api_step_enter(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "前序步骤尚未确认，当前步骤已锁定。", "unlocked": false }))).into_response();
     }
     workflow::sync_step_handoff(&mut ws, idx);
-    // If entering Step 05 and local SD 1.5 + LCM model is already downloaded, auto-start image engine in background!
-    if idx == 4 && state.store.models_dir.join("sd15-lcm").join(".complete.json").is_file() {
-        let root_clone = state.store.root_dir.clone();
-        tokio::spawn(async move {
-            let _ = image::start_image_engine(&root_clone, 8090).await;
-        });
-    }
     let _ = state.store.save_workshop(&mut ws);
     Json(json!({ "workshop": ws, "unlocked": true })).into_response()
 }
@@ -1931,12 +1842,7 @@ async fn api_step4_generate_image_sync(
     if let Some(lang) = body.pointer("/engine/lang").and_then(|v| v.as_str()) {
         ws["engine"]["lang"] = json!(lang);
     }
-    let models_dir = state.store.data_dir.join("models");
-    if sd_params.backend == "sd15-lcm"
-        || (sd_params.backend == "auto" && !image::is_z_image_ready(&state.store.root_dir, &models_dir))
-    {
-        let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
-    }
+    let models_dir = state.store.models_dir.clone();
 
     let purpose = ws.pointer("/steps/4/fields/原型用途").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let desc = ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2959,12 +2865,7 @@ async fn api_step4_generate_ppt_slide_sync(
         backend,
     };
     let (model, port) = extract_engine(&body, &ws);
-    let models_dir = state.store.data_dir.join("models");
-    if sd_params.backend == "sd15-lcm"
-        || (sd_params.backend == "auto" && !image::is_z_image_ready(&state.store.root_dir, &models_dir))
-    {
-        let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
-    }
+    let models_dir = state.store.models_dir.clone();
 
     if ws["steps"][4].get("pptSlides").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
         let (dt, ds, def_slides) = default_ppt_slides(&ws, total_slides);
@@ -3182,12 +3083,7 @@ async fn api_step4_generate_storyboard_frame_sync(
         backend,
     };
     let (model, port) = extract_engine(&body, &ws);
-    let models_dir = state.store.data_dir.join("models");
-    if sd_params.backend == "sd15-lcm"
-        || (sd_params.backend == "auto" && !image::is_z_image_ready(&state.store.root_dir, &models_dir))
-    {
-        let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
-    }
+    let models_dir = state.store.models_dir.clone();
 
     // Ensure storyboardFrames exists
     if ws["steps"][4]
@@ -4495,102 +4391,43 @@ async fn api_step_action(
                 );
             }
 
-            let img_port: u16 = 8090;
-            let models_dir = state.store.data_dir.join("models");
-            let req_backend = body
-                .get("imageBackend")
-                .and_then(|v| v.as_str())
-                .unwrap_or("auto")
-                .trim();
+            let _ = &en_prompt;
+            let models_dir = &state.store.models_dir;
             let seed = (uuid::Uuid::new_v4().as_u128() % 2_000_000_000) as u64;
-            let use_zimg = req_backend == "z-image-turbo"
-                || (req_backend == "auto" && image::is_z_image_ready(&state.store.root_dir, &models_dir));
-            let use_flux2 = req_backend == "flux2-klein-4b"
-                || (!use_zimg && req_backend == "auto" && image::is_flux2_klein_ready(&state.store.root_dir, &models_dir));
-            if use_zimg || use_flux2 {
-                let zh_portrait = format!(
-                    "现代中国真实生活纪实人物肖像摄影，{zh_desc}，穿着现代日常便装，自然微笑，温暖柔和室内日光背景，35mm单反摄影，真实皮肤质感，绝非古装或卡通"
-                );
-                let gen_res = if use_flux2 {
-                    image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, &zh_portrait, "", 512, 512, 4, 1.0, Some(seed as i64), None, 0.75).await
-                } else {
-                    image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, &zh_portrait, "", 512, 512, 8, 1.0, Some(seed as i64), None, 0.75).await
-                };
-                match gen_res {
-                    Ok(val) => {
-                        if let Some(data_url) = val.get("dataUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                            ws["steps"][2]["personaPhoto"] = json!(data_url);
-                            if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
-                                for item in arr.iter_mut() {
-                                    if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
-                                        item["photoDataUrl"] = json!(data_url);
-                                        break;
-                                    }
+            let zh_portrait = format!(
+                "现代中国真实生活纪实人物肖像摄影，{zh_desc}，穿着现代日常便装，自然微笑，温暖柔和室内日光背景，35mm单反摄影，真实皮肤质感，绝非古装或卡通"
+            );
+            match image::generate_with_flux2_klein(
+                &state.store.root_dir,
+                models_dir,
+                &zh_portrait,
+                "",
+                512,
+                512,
+                4,
+                1.0,
+                Some(seed as i64),
+                None,
+                0.75,
+            )
+            .await
+            {
+                Ok(val) => {
+                    if let Some(data_url) = val.get("dataUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        ws["steps"][2]["personaPhoto"] = json!(data_url);
+                        if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
+                            for item in arr.iter_mut() {
+                                if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
+                                    item["photoDataUrl"] = json!(data_url);
+                                    break;
                                 }
                             }
-                        } else {
-                            return json_err(StatusCode::BAD_GATEWAY, "Z-Image-Turbo 未返回有效肖像数据");
                         }
-                    }
-                    Err(e) => return json_err(StatusCode::BAD_GATEWAY, e),
-                }
-            } else {
-                let status = image::check_image_engine(img_port).await;
-                if !status.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    let _ = image::start_image_engine(&state.store.root_dir, img_port).await;
-                }
-                let client = reqwest::Client::builder()
-                    .no_proxy()
-                    .timeout(std::time::Duration::from_secs(120))
-                    .build()
-                    .unwrap_or_else(|_| reqwest::Client::new());
-                let payload = json!({
-                    "prompt": en_prompt,
-                    "negative_prompt": "ancient costume, hanfu, kimono, traditional robe, historical clothing, feudal, samurai, monk, western, caucasian, european, cartoon, anime, illustration, painting, 3d render, blurry, deformed, distorted face, extra fingers, watermark, text, logo, dark, ugly",
-                    "width": 512,
-                    "height": 512,
-                    "steps": 6,
-                    "guidance_scale": 1.8,
-                    "seed": seed
-                });
-                match client.post(format!("http://127.0.0.1:{img_port}/api/generate")).json(&payload).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        if let Ok(val) = resp.json::<Value>().await {
-                            let b64_opt = val
-                                .get("image_base64")
-                                .or_else(|| val.get("imageBase64"))
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty());
-                            let mime = val.get("mime_type").and_then(|v| v.as_str()).unwrap_or("image/png");
-                            if let Some(b64) = b64_opt {
-                                let data_url = if b64.starts_with("data:") {
-                                    b64.to_string()
-                                } else {
-                                    format!("data:{mime};base64,{b64}")
-                                };
-                                ws["steps"][2]["personaPhoto"] = json!(data_url);
-                                if let Some(arr) = ws["steps"][2].get_mut("personaCandidates").and_then(|v| v.as_array_mut()) {
-                                    for item in arr.iter_mut() {
-                                        if item.get("id").and_then(|x| x.as_str()) == Some(pid.as_str()) {
-                                            item["photoDataUrl"] = json!(data_url);
-                                            break;
-                                        }
-                                    }
-                                }
-                            } else {
-                                return json_err(StatusCode::BAD_GATEWAY, "本地图片引擎未返回有效图像数据");
-                            }
-                        } else {
-                            return json_err(StatusCode::BAD_GATEWAY, "解析本地图片引擎响应失败");
-                        }
-                    }
-                    Ok(resp) => {
-                        return json_err(StatusCode::BAD_GATEWAY, format!("本地图片引擎返回 HTTP {}", resp.status()));
-                    }
-                    Err(e) => {
-                        return json_err(StatusCode::BAD_GATEWAY, format!("本地图片引擎暂未就绪（可先手工上传用户照片）：{e}"));
+                    } else {
+                        return json_err(StatusCode::BAD_GATEWAY, "FLUX.2 Klein 4B 未返回有效肖像数据");
                     }
                 }
+                Err(e) => return json_err(StatusCode::BAD_GATEWAY, e),
             }
         }
         ("iterate_single_persona", 2) => {

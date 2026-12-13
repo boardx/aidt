@@ -113,28 +113,38 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\forma-src\target\static-release\forma.exe" "forma-runtime\forma.exe"
           & ".\forma-runtime\forma.exe" --version
 
-      - name: Set up uv for the lightweight Windows Python runtime (~25 MB, matches macOS)
-        uses: astral-sh/setup-uv@v6
-
-      - name: Bundle lightweight standalone Python 3.12 runtime (SD 1.5 deps install on demand)
+      - name: Bundle stable-diffusion.cpp Windows x64 runtime (FLUX.2 Klein 4B Vulkan + CPU)
         shell: pwsh
         run: |
-          $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aidt-managed-python'
-          uv python install 3.12
-          if ($LASTEXITCODE -ne 0) { throw 'Python download failed' }
-          $python = uv python find --managed-python 3.12
-          Copy-Item (Split-Path $python) python-runtime -Recurse
-          # Strip heavy stdlib GUI/test/cache directories not needed by AIDT image-engine
-          foreach ($dir in @('tcl', 'Lib\test', 'Lib\tkinter', 'Lib\idlelib', 'Lib\turtledemo', 'Lib\ensurepip', 'Doc', 'include')) {
-            $p = Join-Path 'python-runtime' $dir
-            if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+          if (Test-Path "sdcpp-runtime") { Remove-Item -Recurse -Force "sdcpp-runtime" }
+          New-Item -ItemType Directory -Force -Path "sdcpp-runtime" | Out-Null
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest" -Headers @{ "User-Agent" = "AIDT-CI" }
+          $asset = $release.assets | Where-Object { $_.name -like "*bin-win-vulkan-x64.zip" } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -like "*bin-win-cpu-x64.zip" } | Select-Object -First 1
           }
-          Get-ChildItem -Path 'python-runtime' -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
-          $py = (Resolve-Path ./python-runtime/python.exe).Path
-          & $py -c "import sys, json, urllib.request; print('Python OK:', sys.version)"
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled lightweight Python runtime smoke test failed' }
-          $pyMb = [math]::Round(((Get-ChildItem -Recurse -File "python-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
-          Write-Host "Bundled lightweight Windows python-runtime size (uncompressed): $pyMb MB"
+          if (-not $asset) {
+            throw "No Windows x64 stable-diffusion.cpp asset found in latest release"
+          }
+          $zipPath = Join-Path $env:RUNNER_TEMP $asset.name
+          Write-Host "Downloading $($asset.name) from $($asset.browser_download_url) ..."
+          curl.exe -fL --retry 3 -o $zipPath $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $extractDir = Join-Path $env:RUNNER_TEMP "sdcpp-extract"
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $sdCli = Get-ChildItem -Recurse -Path $extractDir -Filter "sd-cli.exe" | Select-Object -First 1
+          if (-not $sdCli) {
+            $sdCli = Get-ChildItem -Recurse -Path $extractDir -Filter "sd.exe" | Select-Object -First 1
+          }
+          if (-not $sdCli) { throw "sd-cli.exe not found in $($asset.name)" }
+          Copy-Item $sdCli.FullName "sdcpp-runtime\$($sdCli.Name)" -Force
+          Get-ChildItem -Recurse -Path $extractDir -Filter "*.dll" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "sdcpp-runtime\$($_.Name)" -Force
+          }
+          & ".\sdcpp-runtime\$($sdCli.Name)" --help | Select-Object -First 5
+          $sdMb = [math]::Round(((Get-ChildItem -Recurse -File "sdcpp-runtime" | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+          Write-Host "Bundled Windows sdcpp-runtime ($($asset.name)) size (uncompressed): $sdMb MB"
 
       - name: Build Windows installer with Inno Setup
         shell: pwsh
