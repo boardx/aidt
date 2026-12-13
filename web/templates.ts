@@ -812,7 +812,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           sec.dataset.protoType = 'ppt';
           const head = doc.createElement('div');
           head.className = 'proto-section-head';
-          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ppt">📊 PPT 演示文稿 V${deck.version}</span><h3>${escapeHtml(deck.title || `PPT V${deck.version}`)}</h3></div><span class="proto-section-sub">${escapeHtml(deck.subtitle || '')}${deck.subtitle ? ' · ' : ''}${t(`共 ${deck.slides.length} 页`, `${deck.slides.length} slides`)}</span>`;
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ppt">📊 ${t(`PPT 演示文稿 V${deck.version}`, `Slide Deck V${deck.version}`)}</span><h3>${escapeHtml(deck.title || `PPT V${deck.version}`)}</h3></div><span class="proto-section-sub">${escapeHtml(deck.subtitle || '')}${deck.subtitle ? ' · ' : ''}${t(`共 ${deck.slides.length} 页`, `${deck.slides.length} slides`)}</span>`;
           sec.append(head);
 
           const grid = doc.createElement('div');
@@ -847,7 +847,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           sec.dataset.protoType = 'ui';
           const head = doc.createElement('div');
           head.className = 'proto-section-head';
-          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ui">📱 UI 界面原型</span><h3>${t(`共 ${uiItems.length} 版界面原型`, `${uiItems.length} UI Prototype Version(s)`)}</h3></div><span class="proto-section-sub">${t('可多次生成迭代对比', 'Multiple versions preserved')}</span>`;
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-ui">📱 ${t('UI 界面原型', 'UI Prototype')}</span><h3>${t(`共 ${uiItems.length} 版界面原型`, `${uiItems.length} UI Prototype Version(s)`)}</h3></div><span class="proto-section-sub">${t('可多次生成迭代对比', 'Multiple versions preserved')}</span>`;
           sec.append(head);
 
           const grid = doc.createElement('div');
@@ -873,7 +873,7 @@ export function materializeCard(ws: Workshop, stepIndex: number, cardIndex: numb
           sec.dataset.protoType = '3d';
           const head = doc.createElement('div');
           head.className = 'proto-section-head';
-          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-3d">🧊 3D 实体产品原型</span><h3>${t(`共 ${formaList.length} 版 3D 建模原型`, `${formaList.length} 3D Prototype Version(s)`)}</h3></div><span class="proto-section-sub">Forma + Sand3D · GLB / STL</span>`;
+          head.innerHTML = `<div class="proto-section-title"><span class="proto-type-pill is-3d">🧊 ${t('3D 实体产品原型', '3D Product Prototype')}</span><h3>${t(`共 ${formaList.length} 版 3D 建模原型`, `${formaList.length} 3D Prototype Version(s)`)}</h3></div><span class="proto-section-sub">Forma + Sand3D · GLB / STL</span>`;
           sec.append(head);
 
           const grid = doc.createElement('div');
@@ -1040,7 +1040,7 @@ export function buildCrazy8sPrintableHtml(ws: Workshop): string {
   <div class="c8-page">
     <header class="c8-head">
       <div class="c8-brand">
-        <img class="cuc" src="${LOGO_HORIZONTAL}" alt="中国传媒大学设计思维学院" />
+        <img class="cuc" src="${LOGO_HORIZONTAL}" alt="${t('中国传媒大学设计思维学院', 'CUC Design Thinking Academy')}" />
         <span style="color:#aaa;font-weight:600">×</span>
         <img class="wx" src="${LOGO_WORKSPACEX}" alt="WorkspaceX" />
       </div>

@@ -258,3 +258,96 @@ export function tScamper(zhMethod: string): string {
   if (!isEn()) return zhMethod;
   return SCAMPER_METHODS_EN[zhMethod] || zhMethod;
 }
+
+const MODEL_NAME_EN: Record<string, string> = {
+  'ollama:qwen2.5:1.5b': 'Qwen2.5 1.5B · Fast Lightweight Default',
+  'sensevoice-small-int8': 'SenseVoice-Small INT8 (Built-in Offline Bilingual STT)',
+  'qwen3-tts-q5-k': 'Qwen3-TTS Q5_K (Open-Source Neural TTS)',
+  'forma-3d-engine': 'Forma + Sand3D (Built-in 3D CAD Engine)',
+  'z-image-turbo': 'Z-Image-Turbo Q4 (stable-diffusion.cpp · HD Flagship)',
+  'flux2-klein-4b': 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4-Step Fast)',
+  'sd15-lcm': 'SD 1.5 + LCM (LCM Dreamshaper v7)',
+};
+
+const MODEL_DESC_EN: Record<string, string> = {
+  'ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M': 'Flagship balanced choice (Unsloth GGUF · 8K context) · ~6.6 GB',
+  'ollama:qwen3.5:4b': 'Lower memory & latency (Official Ollama weights) · ~3.4 GB',
+  'ollama:qwen2.5:1.5b': 'Smallest default option (<1s latency · great for 8–12 GB RAM) · ~986 MB',
+  'ollama:qwen3.5:2b': 'Fast lightweight option (ideal for 8–12 GB RAM) · ~2.7 GB',
+  'ollama:mimo-v2.6:9b-q4_K_M': 'Reasoning-enhanced model (9B distilled) · ~6.6 GB',
+  'ollama:razoring/bonsai-2.5:27b': 'High-parameter advanced model (27B · requires 32 GB+ RAM) · ~8.3 GB',
+  'ollama:qwen3.5:4b-mlx': 'Apple Silicon MLX-accelerated build · ~4.0 GB',
+  'sensevoice-small-int8': 'Bundled with installer · 100% offline bilingual real-time speech recognition · CPU millisecond latency, no download needed',
+  'qwen3-tts-q5-k': 'Bundled open-source neural voice synthesis (Dylan / Vivian · Apache 2.0)',
+  'forma-3d-engine': 'Bundled with installer · 1.7 MB pure-Rust GPU-free 3D modeling (8 Sand3D templates · GLB & 3D-printable STL export)',
+  'z-image-turbo': 'Optional on-demand download · Tongyi Z-Image-Turbo Q4_K + Qwen3-4B encoder + AE VAE · 8-step HD storyboards & portraits via stable-diffusion.cpp (no Python) · ~6.25 GB',
+  'flux2-klein-4b': 'Optional on-demand download · Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B encoder + FLUX.2 VAE · 4-step fast generation via stable-diffusion.cpp · ~5.06 GB',
+  'sd15-lcm': 'Fast Step 05 prototype rendering · 4–8 step LCM acceleration · ~3.4 GB',
+};
+
+export function tModelName(id: string, fallbackZh: string): string {
+  if (!isEn()) return fallbackZh;
+  return MODEL_NAME_EN[id] || fallbackZh;
+}
+
+export function tModelDesc(id: string, fallbackZh: string): string {
+  if (!isEn()) return fallbackZh;
+  return MODEL_DESC_EN[id] || tSizeLabel(fallbackZh);
+}
+
+export function tSizeLabel(zh: string): string {
+  if (!isEn() || !zh) return zh;
+  return zh
+    .replace(/已内置\s*·\s*/g, 'Built-in · ')
+    .replace(/已内置/g, 'Built-in')
+    .replace(/约\s*/g, '~');
+}
+
+export function tHwTier(tier: string, fallbackZh: string): string {
+  if (!isEn()) return fallbackZh;
+  if (tier === 'high') return 'High-Spec Workstation';
+  if (tier === 'balanced') return 'Balanced Mainstream';
+  if (tier === 'light') return 'Lightweight / Portable';
+  return fallbackZh;
+}
+
+export function tHwGpu(zh: string): string {
+  if (!isEn() || !zh) return zh;
+  if (zh.includes('Apple Silicon')) return 'Apple Silicon Unified Memory (Metal / MLX)';
+  if (zh.includes('集成显卡')) return 'Integrated GPU / CPU';
+  return zh.replace(/统一内存/g, 'Unified Memory').replace(/加速/g, 'Accelerated').replace(/显存/g, 'VRAM');
+}
+
+export function tHwRole(role: string, fallbackZh: string): string {
+  if (!isEn()) return fallbackZh;
+  if (role === 'llm') return 'Text LLM';
+  if (role === 'voice') return 'Voice Model';
+  if (role === 'image') return 'Image Model';
+  return fallbackZh;
+}
+
+export function tHwReason(role: string, modelId: string, fallbackZh: string): string {
+  if (!isEn()) return fallbackZh;
+  if (role === 'voice') return '100% offline bilingual real-time speech recognition and discussion transcription with millisecond CPU latency.';
+  if (modelId === 'z-image-turbo') return 'Ample RAM — recommended flagship Z-Image-Turbo Q4 for 8-step HD storyboards and personas.';
+  if (modelId === 'flux2-klein-4b') return 'Ideal 16 GB RAM pairing — 4-step fast hand-drawn concept sketches with low memory footprint.';
+  if (modelId === 'sd15-lcm') return 'Recommended for lighter devices — stable low-memory storyboard and prototype generation.';
+  if (modelId.includes('9B')) return 'Best 9B flagship choice for high-RAM workstations — top workshop guidance and report quality.';
+  if (modelId.includes('mlx')) return 'Apple Silicon MLX-accelerated build — balances fast response with high-quality workshop guidance.';
+  if (modelId.includes('4b')) return 'Sweet spot for mainstream RAM — responsive and reliable workshop facilitation.';
+  if (modelId.includes('1.5b')) return 'Ultra-fast 1.5B model (<1s latency) for smooth multitasking on lighter devices.';
+  return fallbackZh;
+}
+
+export function tEngineMsg(zh: string): string {
+  if (!isEn() || !zh) return zh;
+  const mReady = zh.match(/^本地引擎就绪\s*·\s*(.+)$/);
+  if (mReady) return `Local engine ready · ${mReady[1]}`;
+  if (zh.includes('内置中英离线实时语音已就绪')) return 'Built-in offline bilingual voice ready · SenseVoice-Small INT8';
+  if (zh.includes('FLUX.2 Klein 4B Q4') && zh.includes('已就绪')) return 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp Metal) ready · 4-step fast generation';
+  if (zh.includes('Z-Image-Turbo Q4') && zh.includes('已就绪')) return 'Z-Image-Turbo Q4 (stable-diffusion.cpp) ready · 8-step HD generation';
+  if (zh.includes('SD 1.5') && zh.includes('已就绪')) return 'SD 1.5 + LCM ready · fast local rendering';
+  if (zh.includes('未检测到') || zh.includes('未启动')) return 'Offline · click Start to launch';
+  if (zh.includes('已连接')) return 'Connected';
+  return zh;
+}

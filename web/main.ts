@@ -23,8 +23,16 @@ import {
   setLang,
   t,
   tArtifactTitle,
+  tEngineMsg,
   tField,
+  tHwGpu,
+  tHwReason,
+  tHwRole,
+  tHwTier,
+  tModelDesc,
+  tModelName,
   tScamper,
+  tSizeLabel,
 } from './i18n';
 import {
   CARD_TITLES,
@@ -1307,7 +1315,7 @@ function playStepOpeningVoice(stepTarget: number) {
   if (stepNum < 1 || stepNum > 7) return;
   const v = narratorVoice();
   if (isCloudVoiceId(v)) {
-    const intro = STEP_OPENING_TEXT[stepNum - 1];
+    const intro = (isEn() ? STEP_OPENING_TEXT_EN : STEP_OPENING_TEXT)[stepNum - 1];
     if (intro) void voiceController.speakText(intro, facilitatorSpeechSpeed);
   } else {
     const ext = v === 'dylan' || v === 'vivian' ? 'wav' : 'm4a';
@@ -1782,6 +1790,16 @@ const STEP_OPENING_TEXT: string[] = [
   '现在进入成果汇报。请分享你们的设计过程和收获，我会帮你们把六步成果整理成一份图文报告。',
 ];
 
+const STEP_OPENING_TEXT_EN: string[] = [
+  'Welcome to Step 1: Understand and Frame the Problem. Grab three sticky notes each and write down the target user, the specific context, and the core problem. Stick them on the board, discuss briefly, and tell me who your target user is.',
+  'Welcome to Step 2: Empathize with Users. Let us craft your interview guide first. Discuss who you plan to interview and what real stories you want to uncover, then share them with me.',
+  'Welcome to Step 3: Synthesize and Define. Cluster your interview sticky notes on the board to spot repeating patterns and pain points. Give your typical user a name and tell me their core need.',
+  'Welcome to Step 4: Ideate! Fold a sheet of paper into eight panels and start the eight-minute Crazy 8s timer — sketch one idea per minute without judging. Then post them on the board and share.',
+  'Welcome to Step 5: Prototype. Turn your winning idea into a quick, testable sketch, storyboard, UI screen, or 3D model. Tell me who will test it and what you want them to understand.',
+  'Welcome to Step 6: Test and Iterate. Draw a four-quadrant feedback grid on the board and tell me the single hypothesis you most want to validate in this round.',
+  'Welcome to the Final Report. Share your team takeaways and pilot results, and I will help assemble your six-chapter design thinking report.',
+];
+
 type CloudVoiceStatus = { configured: boolean; source?: string; masked?: string; model?: string };
 let cloudVoiceStatus: CloudVoiceStatus = { configured: isCloudVoiceReady() };
 let cloudVoiceSaving = false;
@@ -1795,7 +1813,8 @@ async function refreshCloudVoiceStatus() {
     if (st.configured && !cloudIntroPrewarmed && isCloudVoiceId(narratorVoice())) {
       cloudIntroPrewarmed = true;
       // Warm the on-disk cloud TTS cache for all step intros so they play instantly
-      STEP_OPENING_TEXT.forEach((txt, i) => window.setTimeout(() => prewarmTtsText(txt), 1500 + i * 900));
+      const intros = isEn() ? STEP_OPENING_TEXT_EN : STEP_OPENING_TEXT;
+      intros.forEach((txt, i) => window.setTimeout(() => prewarmTtsText(txt), 1500 + i * 900));
     }
   } catch {}
 }
@@ -2054,7 +2073,7 @@ function renderDrawer() {
       <div class="drawer-card">
         <h3>
           <span>${t('本地模型引擎（Ollama · 仅本机回环）', 'Local LLM Engine (Ollama · Loopback Only)')}</span>
-          <small style="color:${engineStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${escapeHtml(engineStatus.message)}</small>
+          <small style="color:${engineStatus.ok ? 'var(--ok)' : 'var(--muted)'}">${escapeHtml(tEngineMsg(engineStatus.message))}</small>
         </h3>
         <div class="form-row">
           <label>
@@ -2088,7 +2107,7 @@ function renderDrawer() {
           <button id="voice-start" class="${voiceStatus.ok ? 'ghost' : 'primary'}" ${busy || voiceStatus.ok ? 'disabled' : ''}>${voiceStatus.ok ? t('✓ 语音引擎已就绪', '✓ Voice Ready') : t('启动 MiniCPM-o 4.5', 'Start MiniCPM-o 4.5')}</button>
           <button id="voice-check" ${busy ? 'disabled' : ''}>${t('检查语音引擎', 'Check Voice')}</button>
         </div>
-        <p class="drawer-note">${escapeHtml(voiceStatus.message)}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
+        <p class="drawer-note">${escapeHtml(tEngineMsg(voiceStatus.message))}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
           <span>${t('语音播报 · 阿里云百炼 Qwen3-TTS', 'Narration · Alibaba Bailian Qwen3-TTS')}</span>
@@ -2145,7 +2164,7 @@ function renderDrawer() {
               </div>`
             : ''
         }
-        <p class="drawer-note">${escapeHtml(imageStatus.message)}. ${t('支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见', 'Supports fast 4–6 step local prototype & storyboard generation. Setup guide:')} <code>image-engine/README.md</code>.</p>
+        <p class="drawer-note">${escapeHtml(tEngineMsg(imageStatus.message))}. ${t('支持 4–6 步快速本地生成原型主图与九宫格故事板，配置说明见', 'Supports fast 4–6 step local prototype & storyboard generation. Setup guide:')} <code>image-engine/README.md</code>.</p>
         <details style="margin-top:10px">
           <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--ink)">${t(`⚙️ 配置 ${activeImageEngineMeta().shortName} 生成参数（步数 / CFG / 尺寸 / 种子 / 提示词）`, `⚙️ Configure ${activeImageEngineMeta().shortName} Parameters (Steps / CFG / Size / Seed / Prompts)`)}</summary>
           ${renderSdParamsCardHtml('drawer-sd')}
@@ -2490,7 +2509,7 @@ function renderStep4RightWorkbenchHtml(): string {
                 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 6px;padding:8px;background:#faf8f4;border-radius:8px;border:1px solid var(--border)">
                     ${roundPhotos
                       .map(
-                        (p) => `<div class="s4-round-photo-thumb" data-lightbox-src="${escapeHtml(p.dataUrl)}" data-lightbox-title="${escapeHtml(`第 ${i + 1} 轮 · ${p.name}`)}" style="cursor:zoom-in;display:flex;flex-direction:column;align-items:center;gap:3px;width:82px" title="${t('点击查看大图', 'Click to zoom')}">
+                        (p) => `<div class="s4-round-photo-thumb" data-lightbox-src="${escapeHtml(p.dataUrl)}" data-lightbox-title="${escapeHtml(t(`第 ${i + 1} 轮 · ${p.name}`, `Round ${i + 1} · ${p.name}`))}" style="cursor:zoom-in;display:flex;flex-direction:column;align-items:center;gap:3px;width:82px" title="${t('点击查看大图', 'Click to zoom')}">
                           <img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" style="width:82px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#fff;display:block" />
                           <span style="font-size:10px;color:var(--muted);max-width:82px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name)}</span>
                         </div>`
@@ -3359,7 +3378,9 @@ function openProjectModal(editId?: string) {
     $('#pm-cover-loading').hidden = false;
     try {
       type R = { ok: boolean; isBlack?: boolean; dataUrl: string; message: string; jobId?: string };
-      const prompt = `${name}，项目封面插画，简洁扁平矢量风格，柔和明亮的配色，干净留白，构图居中，无文字，无字母，无水印`;
+      const prompt = isEn()
+        ? `${name}, clean flat vector project cover illustration, soft bright pastel palette, generous negative space, centered composition, no text, no letters, no watermark`
+        : `${name}，项目封面插画，简洁扁平矢量风格，柔和明亮的配色，干净留白，构图居中，无文字，无字母，无水印`;
       const init = await api<R>('/api/image/test', {
         method: 'POST',
         body: JSON.stringify({ port: imagePort, imageBackend, prompt, asyncJob: true }),
@@ -4965,7 +4986,7 @@ function renderStage() {
         if (cur.length >= MAX_COMPOSER_TOTAL) break;
         pendingComposerImages.set(idx, [
           ...cur,
-          { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: file.name || `图片${cur.length + 1}.jpg`, dataUrl },
+          { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: file.name || t(`图片${cur.length + 1}.jpg`, `image-${cur.length + 1}.jpg`), dataUrl },
         ]);
       } catch {
         showToast(t(`读取图片「${file.name}」失败，已跳过`, `Failed to read "${file.name}"`), 'warn');
@@ -6891,7 +6912,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${
             curScenario === '3d-forma'
-              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · Sand3D 11万+ 模型</span>`
+              ? `<span class="sd-param-pill tabular-nums">Forma ${escapeHtml(formaVerLabel)} · ${t('Sand3D 11万+ 模型', 'Sand3D 113k+ Models')}</span>`
               : `<select id="step5-image-backend" style="font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:7px;background:#fff;color:var(--ink)" title="${t('选择本地生图模型引擎', 'Select local image generation backend')}">
                   <option value="auto" ${imageBackend === 'auto' ? 'selected' : ''}>${t('⚡ 自动优先（Z-Image / FLUX.2 / SD1.5）', '⚡ Auto (Z-Image / FLUX.2 / SD1.5)')}</option>
                   <option value="z-image-turbo" ${imageBackend === 'z-image-turbo' ? 'selected' : ''}>${t('🚀 Z-Image-Turbo Q4（sd.cpp 原生中文）', '🚀 Z-Image-Turbo Q4 (sd.cpp)')}</option>
@@ -7177,7 +7198,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <div>
             <strong style="font-size:13px;color:#0f172a">🌐 ${t('Sand3D 实时动态模型检索库', 'Live Sand3D HuggingFace Model Search')}</strong>
-            <a href="https://huggingface.co/collections/Sandflow/sand3d" target="_blank" rel="noopener noreferrer" style="margin-left:6px;font-size:11px;color:#0284c7;text-decoration:none">HuggingFace · Sandflow/sand3d${sand3dSearchTotal ? ` (${sand3dSearchTotal.toLocaleString()} 模型)` : ''} ↗</a>
+            <a href="https://huggingface.co/collections/Sandflow/sand3d" target="_blank" rel="noopener noreferrer" style="margin-left:6px;font-size:11px;color:#0284c7;text-decoration:none">HuggingFace · Sandflow/sand3d${sand3dSearchTotal ? ` (${sand3dSearchTotal.toLocaleString()} ${t('模型', 'models')})` : ''} ↗</a>
           </div>
           ${sand3dResolvedQuery ? `<span style="font-size:11px;color:#475569;background:#e2e8f0;padding:2px 8px;border-radius:999px">${t('当前检索词：', 'Query: ')}<b>${escapeHtml(sand3dResolvedQuery)}</b></span>` : ''}
         </div>
@@ -7886,7 +7907,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           return {
             ...slides[i],
             index: i,
-            title: (c.querySelector('.ppt-slide-title-input') as HTMLInputElement)?.value.trim() || slides[i]?.title || `${String(i + 1).padStart(2, '0')} · 幻灯片`,
+            title: (c.querySelector('.ppt-slide-title-input') as HTMLInputElement)?.value.trim() || slides[i]?.title || `${String(i + 1).padStart(2, '0')} · ${t('幻灯片', 'Slide')}`,
             bullets: bullets.length ? bullets : slides[i]?.bullets || [],
             speakerNotes: (c.querySelector('.ppt-slide-notes-input') as HTMLTextAreaElement)?.value.trim() ?? slides[i]?.speakerNotes ?? '',
             imagePrompt: (c.querySelector('.ppt-slide-prompt-input') as HTMLTextAreaElement)?.value.trim() || slides[i]?.imagePrompt || '',
@@ -8397,7 +8418,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const protoSt = workshop.steps[4];
     const protoThumbs: Array<{ src: string; label: string }> = [];
     (protoSt?.storyboardFrames || []).forEach((f) => {
-      if (f.dataUrl) protoThumbs.push({ src: f.dataUrl, label: f.title || `分镜 ${f.index + 1}` });
+      if (f.dataUrl) protoThumbs.push({ src: f.dataUrl, label: f.title || t(`分镜 ${f.index + 1}`, `Frame ${f.index + 1}`) });
     });
     (protoSt?.prototypeGallery || []).forEach((p) => {
       if (p.dataUrl) protoThumbs.push({ src: p.dataUrl, label: `UI V${p.version}` });
@@ -10000,13 +10021,13 @@ function renderModelCardHtml(m: ModelCatalogItem): string {
     <article class="model-card ${isHwRec ? 'is-recommended' : ''}">
       <div class="model-card-head">
         <div class="model-card-title">
-          <strong>${escapeHtml(m.name)}</strong>
+          <strong>${escapeHtml(tModelName(m.id, m.name))}</strong>
           ${isHwRec ? `<span class="model-rec-badge">${t('✨ 本机配置推荐', '✨ Recommended for Your Hardware')}</span>` : ''}
-          ${sizeBadge ? `<span class="model-size-badge">${escapeHtml(sizeBadge)}</span>` : ''}
+          ${sizeBadge ? `<span class="model-size-badge">${escapeHtml(tSizeLabel(sizeBadge))}</span>` : ''}
         </div>
         <span class="model-status-badge ${statusClass}">${escapeHtml(statusText)}</span>
       </div>
-      ${m.description ? `<p class="model-desc">${escapeHtml(m.description)}</p>` : ''}
+      ${m.description ? `<p class="model-desc">${escapeHtml(tModelDesc(m.id, m.description))}</p>` : ''}
       ${
         showProgress
           ? `
@@ -10144,7 +10165,7 @@ function renderModelsCatalogBody(container: HTMLElement) {
         if (categoryReady) {
           readyRoleCount += 1;
         } else {
-          missingRoleLabels.push(entry.roleLabel);
+          missingRoleLabels.push(tHwRole(entry.role, entry.roleLabel));
           if (catalogItem && !isDownloading) {
             pendingInstallIds.push(catalogItem.id);
           }
@@ -10180,12 +10201,12 @@ function renderModelsCatalogBody(container: HTMLElement) {
         return `
           <div class="hw-rec-item ${stateClass}" data-hw-role="${entry.role}">
             <div class="hw-rec-item-head">
-              <span class="hw-rec-role">${roleIcons[entry.role]} ${escapeHtml(entry.roleLabel)} <em class="hw-rec-req-tag">${t('必装', 'Required')}</em></span>
+              <span class="hw-rec-role">${roleIcons[entry.role]} ${escapeHtml(tHwRole(entry.role, entry.roleLabel))} <em class="hw-rec-req-tag">${t('必装', 'Required')}</em></span>
               ${statusBadge}
             </div>
-            <div class="hw-rec-model-name">${escapeHtml(entry.name)}</div>
-            <div class="hw-rec-model-size">${escapeHtml(entry.sizeLabel)}</div>
-            <p class="hw-rec-item-reason">${escapeHtml(entry.reason)}</p>
+            <div class="hw-rec-model-name">${escapeHtml(tModelName(entry.id, entry.name))}</div>
+            <div class="hw-rec-model-size">${escapeHtml(tSizeLabel(entry.sizeLabel))}</div>
+            <p class="hw-rec-item-reason">${escapeHtml(tHwReason(entry.role, entry.id, entry.reason))}</p>
             ${progressBar}
             <div class="hw-rec-item-foot">${itemBtn}</div>
           </div>
@@ -10224,14 +10245,14 @@ function renderModelsCatalogBody(container: HTMLElement) {
         <div class="hw-recommend-top">
           <div class="hw-recommend-title">
             <h2>${onboardingFirstLaunch ? t('欢迎使用 AIDT · 首次启动硬件检测与三类必装模型推荐', 'Welcome to AIDT · Hardware Check & Required Models') : t('本机硬件配置检测与三类模型推荐', 'Local Hardware Detection & Model Recommendations')}</h2>
-            <span class="hw-tier-badge">${escapeHtml(hardwareInfo.tierLabel)}</span>
+            <span class="hw-tier-badge">${escapeHtml(tHwTier(hardwareInfo.tier, hardwareInfo.tierLabel))}</span>
             <span class="hw-progress-pill ${allThreeReady ? 'is-ready' : ''}">${t(`必装进度 ${readyRoleCount} / 3`, `${readyRoleCount} / 3 Ready`)}</span>
           </div>
         </div>
         <div class="hw-spec-pills">
           <span class="hw-spec-pill">💻 ${escapeHtml(hardwareInfo.os)} · ${escapeHtml(hardwareInfo.cpuBrand)}</span>
           <span class="hw-spec-pill">🧠 ${hardwareInfo.memoryGb} GB ${t('内存', 'RAM')} · ${hardwareInfo.cpuCores} ${t('核', 'Cores')}</span>
-          <span class="hw-spec-pill">⚡ ${escapeHtml(hardwareInfo.gpuSummary)}</span>
+          <span class="hw-spec-pill">⚡ ${escapeHtml(tHwGpu(hardwareInfo.gpuSummary))}</span>
         </div>
         <p class="hw-recommend-reason">${escapeHtml(summaryNote)}</p>
         <div class="hw-rec-grid">${itemsHtml}</div>
