@@ -4,7 +4,7 @@ import type { EngineStatus, ImageEngineStatus, SdParams, StepState, Workshop, Wo
 import { open3DViewerModal } from './viewer3d';
 import { buildIllustratedReportPdfHtml, computeReportStats } from './reportBuilder';
 import { openStepMethodModal, renderAcademyPage, renderAcademyConceptChipsHtml, bindAcademyConceptChips } from './academy';
-import { narratorVoice, narratorSelectHtml, narratorSelectLightHtml, isCloudVoiceId, setCloudVoiceReady, isCloudVoiceReady, FacilitatorVoiceController, type VoiceStatus } from './voice';
+import { narratorVoice, narratorSelectHtml, narratorSelectLightHtml, isCloudVoiceId, setCloudVoiceReady, isCloudVoiceReady, FacilitatorVoiceController, startPushToTalkRecording, type PushToTalkSession, type VoiceStatus } from './voice';
 import {
   STEP_ACTIVITIES,
   compressImageFileToDataUrl,
@@ -1269,33 +1269,24 @@ const voiceController = new FacilitatorVoiceController({
   },
 });
 
+let pttState: 'idle' | 'recording' | 'transcribing' = 'idle';
+
 function formatVoiceState(): string {
-  const modeTag =
-    voiceStatus.sttReady || voiceStatus.mode === 'sensevoice-local'
-      ? t('SenseVoice 中英离线实时语音', 'SenseVoice Bilingual Offline Voice')
-      : voiceStatus.ok
-        ? t('MiniCPM-o 4.5 全双工', 'MiniCPM-o 4.5 Duplex')
-        : voiceStatus.mode === 'qwen3-tts-q5-k'
-          ? t('Qwen3-TTS Q5_K 开源语音', 'Qwen3-TTS Q5_K Neural Voice')
-          : t('本机语音引导', 'Local Voice Guide');
-  if (voiceState === 'listening') {
-    if (voiceInterimText) {
-      return t(`正在听取：「${voiceInterimText}」`, `Listening: "${voiceInterimText}"`);
-    }
-    return t(
-      `${modeTag} · 正在聆听小组讨论（说话即可交互）`,
-      `${modeTag} · Listening to team discussion (speak to interact)`
-    );
+  if (pttState === 'recording') {
+    return t('正在录音 · 松开发送，移开取消', 'Recording · Release to send, slide away to cancel');
+  }
+  if (pttState === 'transcribing') {
+    return t('SenseVoice 离线语音识别中…', 'Transcribing with SenseVoice…');
   }
   if (voiceState === 'thinking') {
-    return t(`${modeTag} · 引导师正在思考…`, `${modeTag} · Facilitator is thinking…`);
+    return t('引导师正在思考回复…', 'Facilitator is thinking…');
   }
   if (voiceState === 'speaking') {
-    return t(`${modeTag} · 引导师播报中（开口可随时打断）`, `${modeTag} · Speaking (speak anytime to interrupt)`);
+    return t('引导师正在语音播报…', 'Facilitator is speaking…');
   }
   return t(
-    `${modeTag} · 进步自动语音引导${autoIntroVoice ? '已开启' : '已关闭'}`,
-    `${modeTag} · Auto step intro voice ${autoIntroVoice ? 'ON' : 'OFF'}`
+    '按住下方「按住说话」按钮，发语音给引导师回答',
+    'Hold "Hold to Talk" below to send a voice message to the facilitator'
   );
 }
 
@@ -4363,20 +4354,23 @@ function renderStage() {
       </div>
     </div>`;
 
+  const isSpeakingOrPtt = voiceState === 'speaking' || pttState === 'recording';
   const chatPanelInnerHtml = `
-        <div class="facilitator-bar is-apple ${voiceLive ? 'is-live' : ''}">
+        <div class="facilitator-bar is-apple ${isSpeakingOrPtt ? 'is-live' : ''}">
           <div class="facilitator-apple-left">
-            <div class="voice-meter ${voiceLive ? 'is-live' : ''}" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="voice-meter ${isSpeakingOrPtt ? 'is-live' : ''}" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             <div class="facilitator-apple-title">
               <strong>${t('现场引导师', 'Facilitator')}</strong>
               <span id="voice-state-text" class="facilitator-apple-sub">${escapeHtml(formatVoiceState())}</span>
             </div>
           </div>
           <div class="facilitator-apple-actions">
-            <button id="btn-voice-toggle" type="button" class="fac-primary-btn ${voiceLive ? 'voice-live' : ''}">
-              ${voiceLive ? t('⏹ 停止引导', '⏹ Stop') : t('🎙 语音引导', '🎙 Voice Guide')}
-            </button>
-            <button id="btn-voice-stop-speak" type="button" class="fac-icon-btn" title="${t('立即静音/停止当前语音播报', 'Mute / stop current speech')}">🔇</button>
+            ${
+              voiceState === 'speaking'
+                ? `<button id="btn-voice-stop-speak" type="button" class="fac-primary-btn voice-live">⏹ ${t('停止播报', 'Stop')}</button>`
+                : `<button id="btn-voice-replay-top" type="button" class="fac-primary-btn">🔊 ${t('重播本步引导', 'Replay Intro')}</button>`
+            }
+            <button id="btn-voice-mute-toggle" type="button" class="fac-icon-btn ${autoSpeakReplies ? '' : 'is-muted'}" title="${autoSpeakReplies ? t('语音播报已开启（点击静音）', 'Voice replies ON (click to mute)') : t('语音播报已静音（点击开启）', 'Voice replies muted (click to unmute)')}">${autoSpeakReplies ? '🔊' : '🔇'}</button>
             <div class="fac-settings-wrap">
               <button id="btn-fac-settings" type="button" class="fac-icon-btn" title="${t('语音与麦克风设置', 'Voice & Mic Settings')}">⚙</button>
               <div class="fac-settings-menu" id="fac-settings-menu" hidden>
@@ -4464,6 +4458,11 @@ function renderStage() {
           </div>
         </div>
         <div class="composer" id="chat-composer">
+          <div class="ptt-hud" id="ptt-hud" hidden>
+            <div class="ptt-hud-bars" id="ptt-hud-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <span class="ptt-hud-time tabular-nums" id="ptt-hud-time">0:00</span>
+            <span class="ptt-hud-tip" id="ptt-hud-tip">${t('松开发送给引导师 · 移开取消', 'Release to send · Slide away to cancel')}</span>
+          </div>
           <div class="composer-drop-overlay" aria-hidden="true">
             <span>📎 ${t('松开鼠标即可添加图片附件（支持多张，超过模型单批上限将自动分批识别）', 'Drop images here to attach (auto-batched when exceeding model per-call limit)')}</span>
           </div>
@@ -4506,7 +4505,13 @@ function renderStage() {
               })()}
             </div>
             <small>${busy ? t('正在调用本地 Ollama 模型…', 'Calling local Ollama model…') : `AIDT · ${escapeHtml(stepTitle)}`}</small>
-            <button id="btn-send" class="send-btn" type="button" aria-label="${t('发送消息', 'Send message')}" ${busy ? 'disabled' : ''}>↑</button>
+            <div class="composer-send-group">
+              <button id="btn-ptt" class="ptt-btn" type="button" aria-label="${t('按住说话发语音给引导师', 'Hold to talk to facilitator')}" title="${t('按住说话，松开自动识别并发送给引导师回答（移开按钮可取消）', 'Hold to record, release to send to facilitator (slide away to cancel)')}" ${busy ? 'disabled' : ''}>
+                <span class="ptt-btn-dot" aria-hidden="true"></span>
+                <span class="ptt-btn-label">🎙 ${t('按住说话', 'Hold to Talk')}</span>
+              </button>
+              <button id="btn-send" class="send-btn" type="button" aria-label="${t('发送消息', 'Send message')}" ${busy ? 'disabled' : ''}>↑</button>
+            </div>
           </div>
         </div>
   `;
@@ -4901,14 +4906,21 @@ function renderStage() {
     });
     ro.observe(taskDockEl);
   }
-  appEl.querySelector('#btn-voice-toggle')?.addEventListener('click', async () => {
-    if (voiceController.isActive()) {
-      voiceController.stop();
-      render();
-    } else {
-      await voiceController.start(voiceStatus.ok);
-      render();
+  appEl.querySelector('#btn-voice-replay-top')?.addEventListener('click', () => {
+    playStepOpeningVoice(idx);
+  });
+  appEl.querySelector('#btn-voice-mute-toggle')?.addEventListener('click', () => {
+    autoSpeakReplies = !autoSpeakReplies;
+    if (!autoSpeakReplies) {
+      voiceController.stopSpeaking();
     }
+    showToast(
+      autoSpeakReplies
+        ? t('已开启引导师语音播报', 'Facilitator voice replies ON')
+        : t('已静音引导师语音播报', 'Facilitator voice replies muted'),
+      'ok'
+    );
+    render();
   });
   appEl.querySelector('#btn-voice-intro')?.addEventListener('click', () => {
     playStepOpeningVoice(idx);
@@ -4935,6 +4947,165 @@ function renderStage() {
   appEl.querySelector('#btn-voice-stop-speak')?.addEventListener('click', () => {
     voiceController.stopSpeaking();
   });
+
+  // Push-to-Talk button (Hold to speak -> Release to transcribe & send to facilitator)
+  const pttBtn = appEl.querySelector('#btn-ptt') as HTMLButtonElement | null;
+  const pttHud = appEl.querySelector('#ptt-hud') as HTMLElement | null;
+  const pttHudTime = appEl.querySelector('#ptt-hud-time') as HTMLElement | null;
+  const pttHudTip = appEl.querySelector('#ptt-hud-tip') as HTMLElement | null;
+  const pttHudBars = appEl.querySelector('#ptt-hud-bars') as HTMLElement | null;
+  if (pttBtn && pttHud) {
+    let pttSession: PushToTalkSession | null = null;
+    let pttHolding = false;
+    let pttCancelled = false;
+    let pttStartMs = 0;
+    let pttTick: number | null = null;
+
+    const pttLabelEl = pttBtn.querySelector('.ptt-btn-label') as HTMLElement | null;
+    const setPttUi = (mode: 'idle' | 'recording' | 'cancel' | 'transcribing') => {
+      pttBtn.classList.toggle('is-recording', mode === 'recording');
+      pttBtn.classList.toggle('is-cancel', mode === 'cancel');
+      pttBtn.classList.toggle('is-transcribing', mode === 'transcribing');
+      pttHud.hidden = mode === 'idle';
+      pttHud.classList.toggle('is-cancel', mode === 'cancel');
+      pttHud.classList.toggle('is-transcribing', mode === 'transcribing');
+      if (pttLabelEl) {
+        if (mode === 'recording') pttLabelEl.textContent = t('松开发送', 'Release to Send');
+        else if (mode === 'cancel') pttLabelEl.textContent = t('松开取消', 'Release to Cancel');
+        else if (mode === 'transcribing') pttLabelEl.textContent = t('识别中…', 'Transcribing…');
+        else pttLabelEl.textContent = `🎙 ${t('按住说话', 'Hold to Talk')}`;
+      }
+      if (pttHudTip) {
+        if (mode === 'cancel') pttHudTip.textContent = t('✕ 松开即可取消发送', '✕ Release to cancel');
+        else if (mode === 'transcribing') pttHudTip.textContent = t('SenseVoice 正在离线识别语音…', 'Transcribing voice with SenseVoice…');
+        else pttHudTip.textContent = t('松开发送给引导师 · 移开取消', 'Release to send · Slide away to cancel');
+      }
+      const stEl = document.getElementById('voice-state-text');
+      if (stEl) stEl.textContent = formatVoiceState();
+    };
+
+    const stopPttTick = () => {
+      if (pttTick !== null) {
+        clearInterval(pttTick);
+        pttTick = null;
+      }
+    };
+
+    const startHold = async (ev: PointerEvent) => {
+      if (busy || pttHolding || pttState === 'transcribing') return;
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.preventDefault();
+      try { pttBtn.setPointerCapture(ev.pointerId); } catch {}
+      pttHolding = true;
+      pttCancelled = false;
+      pttStartMs = Date.now();
+      pttState = 'recording';
+      voiceController.stopSpeaking();
+      if (pttHudTime) pttHudTime.textContent = '0:00';
+      setPttUi('recording');
+
+      pttTick = window.setInterval(() => {
+        if (!pttHolding || !pttHudTime) return;
+        const sec = Math.floor((Date.now() - pttStartMs) / 1000);
+        pttHudTime.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      }, 250);
+
+      try {
+        const sess = await startPushToTalkRecording((lvl) => {
+          if (!pttHudBars) return;
+          const spans = pttHudBars.querySelectorAll('span');
+          spans.forEach((sp, i) => {
+            const wave = Math.max(0.18, Math.min(1, lvl * (0.7 + ((i % 3) * 0.25)) + 0.12));
+            (sp as HTMLElement).style.transform = `scaleY(${wave.toFixed(2)})`;
+          });
+        });
+        if (!pttHolding) {
+          sess.cancel();
+          return;
+        }
+        pttSession = sess;
+      } catch (err) {
+        pttHolding = false;
+        pttState = 'idle';
+        stopPttTick();
+        setPttUi('idle');
+        showToast((err as Error).message || t('无法访问麦克风，请检查系统权限', 'Microphone permission denied'), 'error');
+      }
+    };
+
+    const moveHold = (ev: PointerEvent) => {
+      if (!pttHolding) return;
+      const r = pttBtn.getBoundingClientRect();
+      const pad = 48;
+      const outside =
+        ev.clientX < r.left - pad ||
+        ev.clientX > r.right + pad ||
+        ev.clientY < r.top - pad ||
+        ev.clientY > r.bottom + pad;
+      if (outside !== pttCancelled) {
+        pttCancelled = outside;
+        setPttUi(pttCancelled ? 'cancel' : 'recording');
+      }
+    };
+
+    const endHold = async (ev: PointerEvent, forceCancel = false) => {
+      if (!pttHolding) return;
+      pttHolding = false;
+      stopPttTick();
+      try { pttBtn.releasePointerCapture(ev.pointerId); } catch {}
+      const sess = pttSession;
+      pttSession = null;
+
+      if (forceCancel || pttCancelled || !sess) {
+        sess?.cancel();
+        pttState = 'idle';
+        setPttUi('idle');
+        return;
+      }
+
+      const elapsed = Date.now() - pttStartMs;
+      if (elapsed < 350) {
+        sess.cancel();
+        pttState = 'idle';
+        setPttUi('idle');
+        showToast(t('说话时间太短，请按住说话松开发送', 'Hold a bit longer while speaking'), 'warn');
+        return;
+      }
+
+      pttState = 'transcribing';
+      setPttUi('transcribing');
+      try {
+        const { wavBase64 } = await sess.stopAndEncode();
+        const data = await api<{ ok?: boolean; text?: string; error?: string }>('/api/voice/transcribe', {
+          method: 'POST',
+          body: JSON.stringify({ audioBase64: wavBase64, lang: isEn() ? 'en' : 'zh' }),
+        });
+        const text = (data?.text || '').trim();
+        pttState = 'idle';
+        setPttUi('idle');
+        if (!text) {
+          showToast(t('未识别到清晰语音，请靠近麦克风重试', 'No clear speech detected — please try again'), 'warn');
+          return;
+        }
+        const liveInput = appEl.querySelector('#chat-input') as HTMLTextAreaElement | null;
+        if (liveInput) {
+          const existing = liveInput.value.trim();
+          liveInput.value = existing ? `${existing} ${text}` : text;
+          await submitStepMessage(idx, liveInput, { fromVoice: true });
+        }
+      } catch (err) {
+        pttState = 'idle';
+        setPttUi('idle');
+        showToast((err as Error).message || t('语音识别失败，请重试', 'Voice transcription failed'), 'error');
+      }
+    };
+
+    pttBtn.addEventListener('pointerdown', (ev) => { void startHold(ev); });
+    pttBtn.addEventListener('pointermove', moveHold);
+    pttBtn.addEventListener('pointerup', (ev) => { void endHold(ev, false); });
+    pttBtn.addEventListener('pointercancel', (ev) => { void endHold(ev, true); });
+    pttBtn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  }
 
   const input = appEl.querySelector('#chat-input') as HTMLTextAreaElement;
   const sendBtn = appEl.querySelector('#btn-send') as HTMLButtonElement;
@@ -9062,7 +9233,7 @@ async function triggerStep5FormaGenerate(
   }
 }
 
-async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) {
+async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement, opts?: { fromVoice?: boolean }) {
   if (!workshop || busy) return;
   if (dirtyCard) {
     showToast(t('请先保存右侧模板修改', 'Please save edits on the artifact card first'), 'warn');
@@ -9188,7 +9359,7 @@ async function submitStepMessage(stepIndex: number, input: HTMLTextAreaElement) 
     if (res.generateDiscoveryCard) {
       await syncMaterializedArtifacts(1, [2]);
     }
-    if (res.reply && autoSpeakReplies && voiceController.isActive() && !document.getElementById('activity-timer-overlay')) {
+    if (res.reply && (opts?.fromVoice || autoSpeakReplies) && !document.getElementById('activity-timer-overlay')) {
       void voiceController.speakText(res.reply, facilitatorSpeechSpeed);
     }
     if (res.reply) {

@@ -696,3 +696,91 @@ export class FacilitatorVoiceController {
     this.callbacks.onState('idle');
   }
 }
+
+export interface PushToTalkSession {
+  stopAndEncode: () => Promise<{ wavBase64: string; durationMs: number }>;
+  cancel: () => void;
+}
+
+/**
+ * Clean single-utterance Push-to-Talk recorder.
+ * Captures mic PCM via AudioContext + ScriptProcessorNode and encodes a 16kHz mono WAV
+ * ready for `/api/voice/transcribe` (SenseVoice offline STT).
+ */
+export async function startPushToTalkRecording(
+  onLevel?: (level: number) => void
+): Promise<PushToTalkSession> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error(t('当前环境不支持麦克风录音', 'Microphone recording is not supported here'));
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  if (ctx.state === 'suspended') {
+    try { await ctx.resume(); } catch {}
+  }
+  const source = ctx.createMediaStreamSource(stream);
+  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  const sink = ctx.createGain();
+  sink.gain.value = 0;
+
+  const chunks: Float32Array[] = [];
+  const startedAt = Date.now();
+  let closed = false;
+
+  processor.onaudioprocess = (ev) => {
+    if (closed) return;
+    const input = ev.inputBuffer.getChannelData(0);
+    const copy = new Float32Array(input.length);
+    copy.set(input);
+    chunks.push(copy);
+    if (onLevel) {
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / Math.max(1, input.length));
+      onLevel(Math.min(1, rms * 6));
+    }
+  };
+
+  source.connect(processor);
+  processor.connect(sink);
+  sink.connect(ctx.destination);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    try { processor.onaudioprocess = null; processor.disconnect(); } catch {}
+    try { source.disconnect(); } catch {}
+    try { sink.disconnect(); } catch {}
+    for (const tr of stream.getTracks()) {
+      try { tr.stop(); } catch {}
+    }
+    if (ctx.state !== 'closed') {
+      void ctx.close().catch(() => {});
+    }
+    onLevel?.(0);
+  };
+
+  return {
+    cancel() {
+      cleanup();
+    },
+    async stopAndEncode() {
+      const durationMs = Date.now() - startedAt;
+      const sampleRate = ctx.sampleRate || 48000;
+      cleanup();
+      let totalLen = 0;
+      for (const c of chunks) totalLen += c.length;
+      const merged = new Float32Array(totalLen);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      const wav = encodeWav16k(merged, sampleRate);
+      return { wavBase64: bytesToBase64(wav), durationMs };
+    },
+  };
+}
