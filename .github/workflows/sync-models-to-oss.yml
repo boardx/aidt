@@ -100,27 +100,31 @@ jobs:
       - name: Install Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
           ollama --version
 
       - name: Pull Ollama models and upload blobs + manifest to Aliyun OSS
         env:
-          MODELS: ${{ github.event.inputs.ollama_models || 'qwen3.5:4b hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M qwen3.5:4b-mlx' }}
+          MODELS: "qwen3.5:4b hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
           OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
           OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
           OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
         run: |
           python3 -m pip install --quiet oss2
           export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
+          export OLLAMA_HOST="127.0.0.1:11435"
           mkdir -p "$OLLAMA_MODELS"
           ollama serve >/tmp/ollama.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
+            curl -sf http://127.0.0.1:11435/api/tags >/dev/null && break
             sleep 1
           done
           for m in $MODELS; do
             echo "=== Pulling $m ==="
-            ollama pull "$m" || echo "WARN: failed to pull $m on Linux runner (will skip)"
+            ollama pull "$m"
           done
+          echo "=== Manifests on disk ==="
+          find "$OLLAMA_MODELS/manifests" -type f
           python3 - <<'PY'
           import json, os, re, oss2
           from pathlib import Path
@@ -147,19 +151,26 @@ jobs:
           except Exception:
               pass
 
+          all_manifests = {}
+          manifests_root = ollama_dir / "manifests"
+          for p in manifests_root.rglob("*"):
+              if p.is_file():
+                  rel = p.relative_to(manifests_root).as_posix()
+                  all_manifests[rel.lower()] = (rel, p)
+
           def find_manifest_path(model_name: str):
               name, tag = (model_name.split(":", 1) + ["latest"])[:2]
               if "/" in name:
                   parts = name.split("/")
                   if "." in parts[0] or ":" in parts[0]:
-                      rel = Path(*parts) / tag
+                      rel = "/".join(parts) + "/" + tag
                   else:
-                      rel = Path("registry.ollama.ai") / Path(*parts) / tag
+                      rel = "registry.ollama.ai/" + "/".join(parts) + "/" + tag
               else:
-                  rel = Path("registry.ollama.ai") / "library" / name / tag
-              full = ollama_dir / "manifests" / rel
-              if full.is_file():
-                  return rel.as_posix(), full
+                  rel = f"registry.ollama.ai/library/{name}/{tag}"
+              hit = all_manifests.get(rel.lower())
+              if hit:
+                  return hit
               return None, None
 
           uploaded_blobs = set()
@@ -167,8 +178,7 @@ jobs:
           for m in models:
               rel_path, full_path = find_manifest_path(m)
               if not full_path:
-                  print(f"SKIP {m}: manifest not found locally", flush=True)
-                  continue
+                  raise SystemExit(f"Manifest not found locally for {m}; available: {list(all_manifests.keys())}")
               data = json.loads(full_path.read_text(encoding="utf-8"))
               safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", m)
               manifest_asset = f"manifests/{safe_name}.json"
@@ -239,4 +249,111 @@ jobs:
               },
           )
           print("Uploaded models-manifest.json OK!", flush=True)
+          PY
+
+  sync-ollama-mlx:
+    runs-on: macos-latest
+    needs: [sync-ollama-models]
+    steps:
+      - name: Install Ollama (macOS arm64) & pull qwen3.5:4b-mlx to OSS
+        env:
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
+        run: |
+          brew install ollama
+          python3 -m pip install --break-system-packages --quiet oss2
+          export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
+          export OLLAMA_HOST="127.0.0.1:11435"
+          mkdir -p "$OLLAMA_MODELS"
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:11435/api/tags >/dev/null && break
+            sleep 1
+          done
+          ollama pull qwen3.5:4b-mlx
+          python3 - <<'PY'
+          import json, os, re, oss2
+          from pathlib import Path
+
+          ak = os.environ["OSS_AK"]
+          sk = os.environ["OSS_SK"]
+          sts = os.environ.get("OSS_STS", "").strip()
+          auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
+          bucket = oss2.Bucket(auth, "https://oss-accelerate.aliyuncs.com", "cn-boardx")
+
+          ollama_dir = Path(os.environ["OLLAMA_MODELS"])
+          m = "qwen3.5:4b-mlx"
+          rel_path = "registry.ollama.ai/library/qwen3.5/4b-mlx"
+          full_path = ollama_dir / "manifests" / rel_path
+          if not full_path.is_file():
+              raise SystemExit(f"Missing manifest {full_path}")
+
+          manifest_key = "aidt/models/ollama/models-manifest.json"
+          manifest_out = json.loads(bucket.get_object(manifest_key).read().decode("utf-8"))
+
+          data = json.loads(full_path.read_text(encoding="utf-8"))
+          safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", m)
+          manifest_asset = f"manifests/{safe_name}.json"
+          bucket.put_object(
+              f"aidt/models/ollama/{manifest_asset}",
+              full_path.read_bytes(),
+              headers={"Content-Type": "application/json"},
+          )
+          blobs_meta = []
+          total_bytes = 0
+          layers = []
+          if isinstance(data.get("config"), dict):
+              layers.append(data["config"])
+          layers.extend(data.get("layers", []))
+          seen_digests = set()
+          for layer in layers:
+              digest = layer.get("digest", "")
+              if not digest or digest in seen_digests:
+                  continue
+              seen_digests.add(digest)
+              blob_filename = digest.replace(":", "-")
+              blob_path = ollama_dir / "blobs" / blob_filename
+              sz = blob_path.stat().st_size
+              total_bytes += sz
+              oss_blob_rel = f"blobs/{blob_filename}"
+              oss_blob_key = f"aidt/models/ollama/{oss_blob_rel}"
+              need_upload = True
+              try:
+                  meta = bucket.head_object(oss_blob_key)
+                  if meta.content_length == sz:
+                      print(f"SKIP blob (already on OSS): {blob_filename} ({sz} bytes)", flush=True)
+                      need_upload = False
+              except oss2.exceptions.NoSuchKey:
+                  pass
+              if need_upload:
+                  print(f"Uploading blob {blob_filename} ({sz} bytes) -> oss://cn-boardx/{oss_blob_key} ...", flush=True)
+                  oss2.resumable_upload(
+                      bucket,
+                      oss_blob_key,
+                      str(blob_path),
+                      multipart_threshold=10 * 1024 * 1024,
+                      part_size=10 * 1024 * 1024,
+                      num_threads=16,
+                  )
+              blobs_meta.append({
+                  "digest": digest,
+                  "size": sz,
+                  "parts": [oss_blob_rel],
+              })
+          manifest_out["models"][m] = {
+              "manifestPath": rel_path,
+              "manifestAsset": manifest_asset,
+              "totalBytes": total_bytes,
+              "blobs": blobs_meta,
+          }
+          bucket.put_object(
+              manifest_key,
+              json.dumps(manifest_out, indent=2).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-cache",
+              },
+          )
+          print(f"Indexed {m}: {total_bytes} bytes, {len(blobs_meta)} blobs -> Uploaded OK!", flush=True)
           PY
