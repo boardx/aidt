@@ -376,6 +376,7 @@ let sand3dSearchError = '';
 let sand3dSearchForWs = '';
 let sand3dSearchItems: Sand3dSearchItem[] = [];
 let selectedSand3dRef: Sand3dSearchItem | null = null;
+let formaBaseTab: 'ai' | 'sand3d' = 'ai';
 let step4Stage: 'crazy8' | 'brainstorm' | 'scamper' | 'converge' = 'crazy8';
 let llmTestState: { testing: boolean; ok?: boolean; text: string } = { testing: false, text: '' };
 let imageTestState: { testing: boolean; ok?: boolean; text: string; dataUrl?: string } = { testing: false, text: '' };
@@ -413,10 +414,14 @@ function saveImageBackend(v: 'auto' | 'z-image-turbo' | 'flux2-klein-4b' | 'sd15
 // Persisted SD Generation Parameters
 const SD_PARAMS_STORAGE_KEY = 'aidt_sd_params_v1';
 const DEFAULT_SD_PARAMS: SdParams = {
-  steps: 6,
-  guidanceScale: 2.0,
+  steps: 4,
+  guidanceScale: 1.0,
   sizePreset: 'auto',
-  seed: null,
+  aspectRatio: '16:9',
+  outputMegapixels: '0.5',
+  outputFormat: 'png',
+  goFast: true,
+  seed: 42,
   promptPrefix: '',
   negativePrompt: '',
 };
@@ -450,9 +455,14 @@ function loadSdParams(): SdParams {
       typeof parsed.seed === 'number' && Number.isFinite(parsed.seed) && parsed.seed >= 0
         ? Math.floor(parsed.seed)
         : null;
+    const aspectRatio = (['16:9', '4:3', '3:2', '1:1', '9:16'].includes(String(parsed.aspectRatio)) ? parsed.aspectRatio : '16:9') as SdParams['aspectRatio'];
+    const outputMegapixels = (['0.25', '0.5', '1'].includes(String(parsed.outputMegapixels)) ? parsed.outputMegapixels : '0.5') as SdParams['outputMegapixels'];
+    const outputFormat: 'png' = 'png';
+    const goFast = typeof parsed.goFast === 'boolean' ? parsed.goFast : true;
+    const finalSeed = parsed.seed === undefined ? 42 : seed;
     const promptPrefix = typeof parsed.promptPrefix === 'string' ? parsed.promptPrefix : '';
     const negativePrompt = typeof parsed.negativePrompt === 'string' ? parsed.negativePrompt : '';
-    return { steps, guidanceScale, sizePreset, seed, promptPrefix, negativePrompt };
+    return { steps, guidanceScale, sizePreset, aspectRatio, outputMegapixels, outputFormat, goFast, seed: finalSeed, promptPrefix, negativePrompt };
   } catch {
     return { ...DEFAULT_SD_PARAMS };
   }
@@ -465,28 +475,35 @@ function saveSdParams(p: SdParams) {
   } catch {}
 }
 
+function resolveAspectMpDimensions(aspectRatio: string = '16:9', mpStr: string = '0.5'): { width: number; height: number } {
+  const mp = Math.max(0.25, Math.min(1.0, Number(mpStr) || 0.5));
+  const [rw, rh] = aspectRatio === '4:3' ? [4, 3] : aspectRatio === '3:2' ? [3, 2] : aspectRatio === '1:1' ? [1, 1] : aspectRatio === '9:16' ? [9, 16] : [16, 9];
+  const totalPx = mp * 1_000_000;
+  const rawW = Math.sqrt(totalPx * (rw / rh));
+  const rawH = rawW * (rh / rw);
+  const snap64 = (n: number) => Math.max(256, Math.min(1280, Math.round(n / 64) * 64));
+  return { width: snap64(rawW), height: snap64(rawH) };
+}
+
 function buildSdParamsPayload(): Record<string, unknown> {
+  const ar = sdParams.aspectRatio || '16:9';
+  const mp = sdParams.outputMegapixels || '0.5';
+  const goFast = sdParams.goFast !== false;
+  const dims = resolveAspectMpDimensions(ar, mp);
   const payload: Record<string, unknown> = {
     steps: sdParams.steps,
     guidanceScale: sdParams.guidanceScale,
     seed: sdParams.seed,
+    aspectRatio: ar,
+    outputMegapixels: mp,
+    outputFormat: 'png',
+    goFast,
+    width: dims.width,
+    height: dims.height,
     promptPrefix: sdParams.promptPrefix.trim(),
     negativePrompt: sdParams.negativePrompt.trim(),
     backend: imageBackend,
   };
-  if (sdParams.sizePreset === '768x512') {
-    payload.width = 768;
-    payload.height = 512;
-  } else if (sdParams.sizePreset === '512x768') {
-    payload.width = 512;
-    payload.height = 768;
-  } else if (sdParams.sizePreset === '768x768') {
-    payload.width = 768;
-    payload.height = 768;
-  } else if (sdParams.sizePreset === '512x512') {
-    payload.width = 512;
-    payload.height = 512;
-  }
   return payload;
 }
 
@@ -611,14 +628,35 @@ function renderSdParamsCardHtml(prefix: string): string {
           <small style="color:var(--muted)">${eng.cfgHint}</small>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-          <strong>${t('输出尺寸', 'Output Resolution')}</strong>
-          <select id="${prefix}-size" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff">
-            <option value="auto" ${p.sizePreset === 'auto' ? 'selected' : ''}>${eng.isDistilled ? t('自动匹配（M1 推荐 640×448 / 512×512 提速）', 'Auto (M1 fast 640×448 / 512×512)') : t('自动匹配场景（故事板 768×768 / 其他 768×512）', 'Auto by scenario (Storyboard 768×768 / Others 768×512)')}</option>
-            <option value="512x512" ${p.sizePreset === '512x512' ? 'selected' : ''}>${t('512 × 512（M1 最快草图）', '512 × 512 (Fastest Draft)')}</option>
-            <option value="768x512" ${p.sizePreset === '768x512' ? 'selected' : ''}>${t('768 × 512（横版 3:2）', '768 × 512 (Landscape 3:2)')}</option>
-            <option value="512x768" ${p.sizePreset === '512x768' ? 'selected' : ''}>${t('512 × 768（竖版 2:3）', '512 × 768 (Portrait 2:3)')}</option>
-            <option value="768x768" ${p.sizePreset === '768x768' ? 'selected' : ''}>${t('768 × 768（高清方形 1:1）', '768 × 768 (HD Square 1:1)')}</option>
+          <strong>${t('画幅比例 (aspect_ratio)', 'Aspect Ratio')}</strong>
+          <select id="${prefix}-aspect" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff">
+            <option value="16:9" ${(p.aspectRatio || '16:9') === '16:9' ? 'selected' : ''}>16:9 (${t('故事板默认宽屏', 'Storyboard Default')})</option>
+            <option value="4:3" ${p.aspectRatio === '4:3' ? 'selected' : ''}>4:3</option>
+            <option value="3:2" ${p.aspectRatio === '3:2' ? 'selected' : ''}>3:2</option>
+            <option value="1:1" ${p.aspectRatio === '1:1' ? 'selected' : ''}>1:1</option>
+            <option value="9:16" ${p.aspectRatio === '9:16' ? 'selected' : ''}>9:16</option>
           </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
+          <strong>${t('输出像素 (output_megapixels)', 'Output Megapixels')}</strong>
+          <select id="${prefix}-mp" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff">
+            <option value="0.5" ${(p.outputMegapixels || '0.5') === '0.5' ? 'selected' : ''}>0.5 MP（${t('日常推荐 · 960×512', 'Daily Default · 960×512')}）</option>
+            <option value="0.25" ${p.outputMegapixels === '0.25' ? 'selected' : ''}>0.25 MP（${t('只看构图极速 · 640×384', 'Fast Layout · 640×384')}）</option>
+            <option value="1" ${p.outputMegapixels === '1' ? 'selected' : ''}>1.0 MP（${t('细线更清晰 · 1280×768', 'Crisp Fine Lines · 1280×768')}）</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
+          <strong>${t('输出格式 & 极速模式', 'Format & Go Fast')}</strong>
+          <div style="display:flex;gap:8px;align-items:center">
+            <select id="${prefix}-format" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:#fff;width:88px">
+              <option value="png" selected>PNG</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin:0;white-space:nowrap">
+              <input id="${prefix}-gofast" type="checkbox" ${p.goFast !== false ? 'checked' : ''} />
+              <span>go_fast (${p.goFast !== false ? '4 steps' : '6 steps'})</span>
+            </label>
+          </div>
+          <small style="color:var(--muted)">${t('固定 seed（如 42）可对比 go_fast 开关的手部与轮廓细节', 'Keep seed fixed (e.g. 42) to compare go_fast ON vs OFF')}</small>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
           <strong>${t('随机种子 (Seed)', 'Random Seed')}</strong>
@@ -717,6 +755,25 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
     flashSaved();
   });
 
+  const aspectEl = root.querySelector(`#${prefix}-aspect`) as HTMLSelectElement | null;
+  const mpEl = root.querySelector(`#${prefix}-mp`) as HTMLSelectElement | null;
+  const goFastEl = root.querySelector(`#${prefix}-gofast`) as HTMLInputElement | null;
+  aspectEl?.addEventListener('change', () => {
+    saveSdParams({ ...sdParams, aspectRatio: aspectEl.value as SdParams['aspectRatio'] });
+    flashSaved();
+  });
+  mpEl?.addEventListener('change', () => {
+    saveSdParams({ ...sdParams, outputMegapixels: mpEl.value as SdParams['outputMegapixels'] });
+    flashSaved();
+  });
+  goFastEl?.addEventListener('change', () => {
+    const gf = goFastEl.checked;
+    const nextSteps = gf ? 4 : 6;
+    saveSdParams({ ...sdParams, goFast: gf, steps: nextSteps });
+    if (stepsEl) stepsEl.value = String(nextSteps);
+    if (stepsValEl) stepsValEl.textContent = String(nextSteps);
+    flashSaved();
+  });
   sizeEl?.addEventListener('change', () => {
     const val = sizeEl.value as SdParams['sizePreset'];
     if ((VALID_SIZE_PRESETS as ReadonlyArray<string>).includes(val)) {
@@ -7204,123 +7261,112 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         selectedFormaOptionId = dynOptions[0].id;
       }
       const activeOpt = dynOptions.find((o) => o.id === selectedFormaOptionId) || dynOptions[0] || null;
-      const isLoadingOpts = workshop && loadingFormaOptionsForWs === workshop.id;
+      const isLoadingOpts = Boolean(workshop && loadingFormaOptionsForWs === workshop.id);
+      const formaGallery = st.forma3dGallery || [];
+      const activeVer =
+        formaGallery.find((v) => v.id === st.selectedForma3dId) ||
+        formaGallery[formaGallery.length - 1] ||
+        null;
 
       const sec3d = document.createElement('div');
-      sec3d.style.cssText = 'margin-top:8px;padding-top:10px;border-top:1px solid var(--border)';
-      sec3d.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <div class="proto-step-label" style="margin:0">${t('② 选择当前场景的 3D 原型构想（AI 按本项目动态生成）', '② Pick a Dynamic 3D Prototype Option (Tailored to Your Project)')}</div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <button type="button" class="ghost" id="btn-refresh-forma-opts" style="font-size:12px;padding:3px 8px" ${busy || isLoadingOpts ? 'disabled' : ''}>${t('🔄 换一批场景选项', '🔄 Regenerate Options')}</button>
-            <span style="font-size:12px;font-weight:600;color:${formaStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
-              ${formaStatus.ok ? `● Forma ${escapeHtml(formaVerLabel)} ${t('已就绪', 'Ready')}` : `○ ${escapeHtml(formaStatus.message)}`}
-            </span>
+      sec3d.className = 'studio3d-wrap';
+
+      if (activeVer) {
+        const glbUrl = activeVer.glbFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(activeVer.glbFile)}` : '';
+        const stlUrl = activeVer.stlFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(activeVer.stlFile)}` : '';
+        const hero = document.createElement('div');
+        hero.className = 'studio3d-hero';
+        hero.innerHTML = `
+          <div class="studio3d-hero-top">
+            <div class="studio3d-ver-pills">
+              ${formaGallery
+                .map(
+                  (v) =>
+                    `<button type="button" class="studio3d-ver-pill ${v.id === activeVer.id ? 'is-active' : ''}" data-pick-3d-ver="${escapeHtml(v.id)}">V${v.version}</button>`
+                )
+                .join('')}
+            </div>
+            <span class="studio3d-hero-meta">3D V${activeVer.version} · ${escapeHtml(activeVer.note || activeVer.templateId || 'Forma')} · ${activeVer.elapsedMs || 20}ms</span>
           </div>
+          <div class="studio3d-hero-body">
+            <div class="studio3d-hero-img-wrap" id="btn-hero-3d-img" title="${t('点击打开 360° 交互式 3D 查看器', 'Click to open 360° interactive 3D viewer')}">
+              <img src="${activeVer.previewDataUrl}" alt="3D V${activeVer.version}" />
+              <span class="studio3d-hero-3d-badge">🧊 360°</span>
+            </div>
+            <div class="studio3d-hero-actions">
+              ${(glbUrl || stlUrl) ? `<button type="button" class="primary studio3d-btn-viewer" id="btn-hero-3d-open">🧊 ${t('360° 交互式 3D 查看', '360° Interactive 3D View')}</button>` : ''}
+              <div class="studio3d-dl-row">
+                ${glbUrl ? `<a class="ghost studio3d-dl-link" href="${glbUrl}" download="${escapeHtml(activeVer.glbFile || 'model.glb')}">📦 .GLB</a>` : ''}
+                ${stlUrl ? `<a class="ghost studio3d-dl-link" href="${stlUrl}" download="${escapeHtml(activeVer.stlFile || 'model.stl')}">🖨️ .STL (${t('3D打印', '3D Print')})</a>` : ''}
+              </div>
+              <div id="studio3d-hero-voice-slot"></div>
+              <button type="button" class="ghost" id="btn-hero-3d-lock" style="font-size:12px;width:100%" ${busy ? 'disabled' : ''}>
+                ✓ ${t(`已同步至右侧 5-1 原型展示板 (V${activeVer.version})`, `Synced to Prototype Board 5-1 (V${activeVer.version})`)}
+              </button>
+            </div>
+          </div>
+        `;
+        const openHeroViewer = () => {
+          if (glbUrl || stlUrl) {
+            open3DViewerModal({
+              glbUrl,
+              stlUrl,
+              glbFilename: activeVer.glbFile || `prototype-v${activeVer.version}.glb`,
+              stlFilename: activeVer.stlFile || `prototype-v${activeVer.version}.stl`,
+              title: `3D V${activeVer.version} · ${activeVer.note || activeVer.templateId || 'Forma + Sand3D'}`,
+              isEn: getLang() === 'en',
+            });
+          } else {
+            openImageLightbox(activeVer.previewDataUrl, `3D V${activeVer.version}`);
+          }
+        };
+        hero.querySelector('#btn-hero-3d-img')?.addEventListener('click', openHeroViewer);
+        hero.querySelector('#btn-hero-3d-open')?.addEventListener('click', openHeroViewer);
+        hero.querySelector('#btn-hero-3d-lock')?.addEventListener('click', () => {
+          void runStepAction(4, { action: 'select_forma_version', versionId: activeVer.id }, [6]);
+        });
+        hero.querySelectorAll<HTMLButtonElement>('[data-pick-3d-ver]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const vid = b.dataset.pick3dVer;
+            if (vid) void runStepAction(4, { action: 'select_forma_version', versionId: vid }, [6]);
+          });
+        });
+        const voiceSlot = hero.querySelector('#studio3d-hero-voice-slot') as HTMLElement | null;
+        if (voiceSlot) {
+          const vBtn = createPerImageVoiceOptimizeButton({
+            label: t('🎤 语音说出修改意见', '🎤 Voice Tweak 3D'),
+            disabled: busy,
+            onSpoken: (spoken) => {
+              void triggerStep5FormaGenerate(spoken, activeVer.templateId || '', '');
+            },
+          });
+          vBtn.style.cssText = 'width:100%;font-size:12px;padding:6px 10px';
+          voiceSlot.append(vBtn);
+        }
+        sec3d.append(hero);
+      }
+
+      const step1Card = document.createElement('div');
+      step1Card.className = 'studio3d-card';
+      step1Card.innerHTML = `
+        <div class="studio3d-card-head">
+          <span class="studio3d-step-title">${t('① 选择 3D 基底', '① Choose 3D Base')}</span>
+          <div class="studio3d-seg">
+            <button type="button" class="studio3d-seg-btn ${formaBaseTab === 'ai' ? 'is-active' : ''}" data-3d-tab="ai">✨ ${t('AI 项目推荐', 'AI Project Ideas')}</button>
+            <button type="button" class="studio3d-seg-btn ${formaBaseTab === 'sand3d' ? 'is-active' : ''}" data-3d-tab="sand3d">🌐 ${t('Sand3D 模型库', 'Sand3D Library')}</button>
+          </div>
+          <span class="studio3d-engine-tag" style="color:${formaStatus.ok ? 'var(--ok)' : 'var(--warn)'}">
+            ${formaStatus.ok ? `● Forma ${escapeHtml(formaVerLabel)}` : `○ ${escapeHtml(formaStatus.message)}`}
+          </span>
         </div>
       `;
-      sec3d.querySelector('#btn-refresh-forma-opts')?.addEventListener('click', () => {
-        const fb = iterDraftByKey.get(`step4-3d-${workshop?.id || ''}`) || '';
-        void fetchStep5FormaOptions(true, fb);
-      });
-
-      if (isLoadingOpts) {
-        const loadingEl = document.createElement('div');
-        loadingEl.style.cssText = 'font-size:12px;color:var(--muted);padding:10px 12px;background:#f7f5f0;border-radius:8px;margin-bottom:10px';
-        loadingEl.textContent = t('✨ 正在根据当前工作坊场景与方案动态生成专属 3D 原型选项…', '✨ Generating project-specific 3D prototype options from your workshop context…');
-        sec3d.append(loadingEl);
-      } else if (dynOptions.length > 0) {
-        const optChips = document.createElement('div');
-        optChips.className = 'proto-studio-chips';
-        optChips.style.marginBottom = '10px';
-        dynOptions.forEach((opt) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = selectedFormaOptionId === opt.id ? 'primary' : '';
-          b.textContent = opt.name;
-          b.title = opt.description;
-          b.disabled = busy;
-          b.onclick = () => {
-            selectedFormaOptionId = opt.id;
-            render();
-          };
-          optChips.append(b);
-        });
-        sec3d.append(optChips);
-
-        if (activeOpt) {
-          const optInfo = document.createElement('div');
-          optInfo.style.cssText = 'font-size:12px;color:var(--muted);margin:-4px 0 10px;padding:8px 10px;background:#f7f5f0;border-radius:8px;line-height:1.5';
-          optInfo.innerHTML = `<strong style="color:var(--ink)">${escapeHtml(activeOpt.name)}</strong>${activeOpt.category ? ` · <span>${escapeHtml(activeOpt.category)}</span>` : ''}${activeOpt.dimensions ? ` · <span class="tabular-nums">${escapeHtml(activeOpt.dimensions)}</span>` : ''}<br/><span>${escapeHtml(activeOpt.description)}</span>`;
-          sec3d.append(optInfo);
-        }
-      }
-      const iter3dDetails = document.createElement('details');
-      iter3dDetails.style.margin = '0 0 10px';
-      iter3dDetails.innerHTML = `<summary style="cursor:pointer;font-size:12px;color:var(--muted)">💡 ${t('可选：补充新想法迭代 3D 原型选项', 'Optional: Add ideas to iterate 3D options')}</summary>`;
-      iter3dDetails.append(
-        createOptionIterationPanel({
-          draftKey: `step4-3d-${workshop?.id || ''}`,
-          title: t('💡 补充新想法并迭代 3D 原型选项', '💡 Add New Ideas & Iterate 3D Prototype Options'),
-          placeholder: t('输入或语音说出新的造型、交互结构、材质或使用环境，再重新生成 3D 选项…', 'Type or speak new form, structure, material, or environment ideas…'),
-          buttonLabel: t('🔄 根据新想法重新生成 3D 选项', '🔄 Regenerate 3D Options'),
-          disabled: Boolean(busy || isLoadingOpts),
-          onSubmit: (feedback) => fetchStep5FormaOptions(true, feedback),
-        })
-      );
-      sec3d.append(iter3dDetails);
-
-      const tweakRow = document.createElement('div');
-      tweakRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px';
-      if (selectedSand3dRef) {
-        const refChip = document.createElement('div');
-        refChip.style.cssText = 'width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:12px;color:#065f46';
-        refChip.innerHTML = `
-          ${selectedSand3dRef.imageUrl ? `<img src="${escapeHtml(selectedSand3dRef.imageUrl)}" alt="${escapeHtml(selectedSand3dRef.name)}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid #a7f3d0" />` : ''}
-          <div style="flex:1;min-width:0">
-            <strong>🎯 ${t('已选定 Sand3D 改造基底：', 'Selected Sand3D Base Model: ')}${escapeHtml(selectedSand3dRef.name)}</strong>
-            <span style="opacity:.8"> (${escapeHtml(selectedSand3dRef.dataset)} · ${selectedSand3dRef.parts} parts)</span><br/>
-            <span style="font-size:11.5px;opacity:.9">${t('在下方输入你的改造要求后点击生成，AI 将读取此模型源码并推理改造成你的 3D 原型。', 'Describe your desired modifications below — AI will read this model’s Sand3D code and adapt it.')}</span>
-          </div>
-          <button type="button" class="ghost" id="btn-clear-sand3d-ref" style="font-size:11.5px;padding:3px 8px">✕ ${t('取消基底', 'Clear')}</button>
-        `;
-        refChip.querySelector('#btn-clear-sand3d-ref')?.addEventListener('click', () => {
-          selectedSand3dRef = null;
+      step1Card.querySelectorAll<HTMLButtonElement>('[data-3d-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          formaBaseTab = btn.dataset['3dTab'] === 'sand3d' ? 'sand3d' : 'ai';
           render();
         });
-        tweakRow.append(refChip);
-      }
-      const tweakInput = document.createElement('input');
-      tweakInput.type = 'text';
-      tweakInput.value = formaTweakDraft;
-      tweakInput.placeholder = selectedSand3dRef
-        ? t(`描述如何基于「${selectedSand3dRef.name}」改造（如：加红色物理SOS按钮、圆润适老外观、底座加宽）…`, `Describe how to adapt "${selectedSand3dRef.name}" for your design…`)
-        : t('可选：补充结构/尺寸/材质微调要求（回车直接生成 3D）', 'Optional: structure/size/material tweaks (press Enter to generate 3D)');
-      tweakInput.style.cssText = 'flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px';
-      tweakInput.addEventListener('input', () => {
-        formaTweakDraft = tweakInput.value;
       });
-      tweakInput.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && !busy) {
-          ev.preventDefault();
-          void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
-        }
-      });
-      const gen3dBtn = document.createElement('button');
-      gen3dBtn.type = 'button';
-      gen3dBtn.dataset.formaGenerate = '1';
-      gen3dBtn.className = 'accent';
-      gen3dBtn.disabled = busy || Boolean(isLoadingOpts);
-      gen3dBtn.textContent = selectedSand3dRef
-        ? t(`🧊 基于「${selectedSand3dRef.name}」推理改造 3D 原型`, `🧊 Adapt "${selectedSand3dRef.name}" into 3D Prototype`)
-        : activeOpt
-          ? t(`🧊 生成「${activeOpt.name}」3D 原型`, `🧊 Generate "${activeOpt.name}" 3D Model`)
-          : t('🧊 生成 3D 实体原型（四视图 + GLB + STL + 蓝图）', '🧊 Generate 3D Prototype (4-View + GLB + STL + Blueprint)');
-      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
-      tweakRow.append(tweakInput, gen3dBtn);
-      sec3d.append(tweakRow);
 
-      // LIVE HuggingFace Sand3D Database Search (https://huggingface.co/collections/Sandflow/sand3d · 113,854+ models!)
       const autoSand3dContext = `${workshop?.title || ''} ${workshop?.steps?.[3]?.fields?.['一句话点子'] || ''} ${activeOpt?.name || ''} ${workshop?.steps?.[4]?.fields?.['原型用途'] || ''}`.trim();
       const runSand3dLiveSearch = async (queryText: string) => {
         if (!workshop || sand3dSearchLoading) return;
@@ -7329,19 +7375,9 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         sand3dSearchForWs = workshop.id;
         render();
         try {
-          const res = await api<{
-            ok?: boolean;
-            resolvedQuery?: string;
-            total?: number;
-            items?: Sand3dSearchItem[];
-          }>('/api/forma/sand3d/search', {
+          const res = await api<{ ok?: boolean; resolvedQuery?: string; total?: number; items?: Sand3dSearchItem[] }>('/api/forma/sand3d/search', {
             method: 'POST',
-            body: JSON.stringify({
-              query: queryText.trim(),
-              context: autoSand3dContext,
-              limit: 8,
-              engine: currentEnginePayload(),
-            }),
+            body: JSON.stringify({ query: queryText.trim(), context: autoSand3dContext, limit: 8, engine: currentEnginePayload() }),
           });
           sand3dSearchItems = res.items || [];
           sand3dResolvedQuery = res.resolvedQuery || queryText.trim();
@@ -7354,207 +7390,188 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         }
       };
 
-      if (workshop && sand3dSearchForWs !== workshop.id && !sand3dSearchLoading) {
-        void runSand3dLiveSearch(sand3dSearchQuery || '');
-      }
+      if (formaBaseTab === 'ai') {
+        const aiBody = document.createElement('div');
+        aiBody.className = 'studio3d-ai-body';
+        if (isLoadingOpts) {
+          aiBody.innerHTML = `<div class="studio3d-loading-note">✨ ${t('正在按本项目方案生成 3D 构想…', 'Generating 3D concepts for your project…')}</div>`;
+        } else if (dynOptions.length > 0) {
+          const chipRow = document.createElement('div');
+          chipRow.className = 'studio3d-ai-chips';
+          dynOptions.forEach((opt) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            const isActive = !selectedSand3dRef && selectedFormaOptionId === opt.id;
+            b.className = `studio3d-opt-chip ${isActive ? 'is-active' : ''}`;
+            b.textContent = opt.name;
+            b.disabled = busy;
+            b.onclick = () => {
+              selectedSand3dRef = null;
+              selectedFormaOptionId = opt.id;
+              render();
+            };
+            chipRow.append(b);
+          });
+          const refreshBtn = document.createElement('button');
+          refreshBtn.type = 'button';
+          refreshBtn.className = 'ghost studio3d-refresh-btn';
+          refreshBtn.textContent = t('🔄 换一批', '🔄 Refresh');
+          refreshBtn.disabled = busy || isLoadingOpts;
+          refreshBtn.onclick = () => void fetchStep5FormaOptions(true, '');
+          chipRow.append(refreshBtn);
+          aiBody.append(chipRow);
 
-      const hfBox = document.createElement('div');
-      hfBox.style.cssText = 'margin:10px 0 12px;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px';
-      hfBox.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <div>
-            <strong style="font-size:13px;color:#0f172a">🌐 ${t('Sand3D 实时动态模型检索库', 'Live Sand3D HuggingFace Model Search')}</strong>
-            <a href="https://huggingface.co/collections/Sandflow/sand3d" target="_blank" rel="noopener noreferrer" style="margin-left:6px;font-size:11px;color:#0284c7;text-decoration:none">HuggingFace · Sandflow/sand3d${sand3dSearchTotal ? ` (${sand3dSearchTotal.toLocaleString()} ${t('模型', 'models')})` : ''} ↗</a>
-          </div>
-          ${sand3dResolvedQuery ? `<span style="font-size:11px;color:#475569;background:#e2e8f0;padding:2px 8px;border-radius:999px">${t('当前检索词：', 'Query: ')}<b>${escapeHtml(sand3dResolvedQuery)}</b></span>` : ''}
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-          <input type="search" id="sand3d-hf-query" value="${escapeHtml(sand3dSearchQuery)}" placeholder="${t('输入中英文提示词实时搜索 11 万+ Sand3D 模型（如：智能呼叫音箱、护眼台灯、适老药盒、社区长椅）…', 'Search 113k+ Sand3D models by prompt (e.g. smart speaker, desk lamp, pill box, bench)…')}" style="flex:1;min-width:220px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff" />
-          <button type="button" class="primary" id="btn-sand3d-hf-search" style="font-size:12px;padding:6px 12px" ${sand3dSearchLoading || busy ? 'disabled' : ''}>${sand3dSearchLoading ? t('⏳ 检索中…', '⏳ Searching…') : t('🔍 动态检索 Sand3D', '🔍 Search Sand3D')}</button>
-        </div>
-        <div id="sand3d-hf-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px;max-height:310px;overflow-y:auto"></div>
-      `;
-      const hfInput = hfBox.querySelector('#sand3d-hf-query') as HTMLInputElement;
-      const hfBtn = hfBox.querySelector('#btn-sand3d-hf-search') as HTMLButtonElement;
-      const hfGrid = hfBox.querySelector('#sand3d-hf-grid') as HTMLElement;
-      hfInput.addEventListener('input', () => {
-        sand3dSearchQuery = hfInput.value;
-      });
-      hfInput.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          void runSand3dLiveSearch(hfInput.value);
+          if (activeOpt && !selectedSand3dRef) {
+            const descEl = document.createElement('div');
+            descEl.className = 'studio3d-opt-desc';
+            descEl.innerHTML = `<strong>${escapeHtml(activeOpt.name)}</strong>${activeOpt.dimensions ? ` <span class="tabular-nums" style="opacity:.7">(${escapeHtml(activeOpt.dimensions)})</span>` : ''} — ${escapeHtml(activeOpt.description)}`;
+            aiBody.append(descEl);
+          }
         }
-      });
-      hfBtn.addEventListener('click', () => {
-        void runSand3dLiveSearch(hfInput.value);
-      });
-
-      if (sand3dSearchLoading) {
-        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:18px;text-align:center;font-size:12.5px;color:#475569">⏳ ${t('正在根据当前设计场景从 HuggingFace Sandflow/sand3d 动态检索匹配的 3D 模型…', 'Searching HuggingFace Sandflow/sand3d for matching 3D models…')}</div>`;
-      } else if (sand3dSearchError) {
-        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12px;color:#9a3412">⚠ ${escapeHtml(sand3dSearchError)} · ${t('可重试或展开下方离线模板库', 'Retry or use offline fallback templates below.')}</div>`;
-      } else if (!sand3dSearchItems.length) {
-        hfGrid.innerHTML = `<div style="grid-column:1/-1;padding:14px;text-align:center;font-size:12px;color:#64748b">${t('输入产品或物体描述后点击「动态检索 Sand3D」，系统将实时返回可 3D 预览与 AI 改造的真实参数化模型。', 'Enter a product description and click Search Sand3D to browse live parametric 3D models.')}</div>`;
+        step1Card.append(aiBody);
       } else {
-        hfGrid.innerHTML = sand3dSearchItems
-          .map((item) => {
-            const isPicked = selectedSand3dRef?.id === item.id;
-            return `
-            <div style="border:${isPicked ? '2px solid #059669' : '1px solid #e2e8f0'};border-radius:9px;padding:8px;background:${isPicked ? '#ecfdf5' : '#fff'};display:flex;flex-direction:column;gap:6px">
-              <div style="height:102px;background:#f1f5f9;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative">
-                ${item.imageUrl ? `<img src="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)}" style="width:100%;height:100%;object-fit:contain" loading="lazy" />` : `<span style="font-size:24px">🧊</span>`}
-                <span style="position:absolute;top:4px;left:4px;font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(15,23,42,0.72);color:#fff">${escapeHtml(item.dataset)}</span>
-              </div>
-              <div style="min-width:0">
-                <strong style="display:block;font-size:12px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
-                <span style="font-size:10.5px;color:#64748b">${escapeHtml(item.family || '3D Model')} · ${item.parts} ${t('部件', 'parts')}</span>
-              </div>
-              <div style="display:flex;gap:4px;margin-top:auto">
-                ${item.glbUrl ? `<button type="button" class="ghost btn-sand3d-preview" data-sand3d-id="${escapeHtml(item.id)}" style="font-size:11px;padding:4px 6px;flex:0 0 auto" title="${t('360° 交互查看原模型', 'Interactive 360° 3D preview')}">👁 3D</button>` : ''}
-                <button type="button" class="${isPicked ? 'primary' : 'accent'} btn-sand3d-adapt" data-sand3d-id="${escapeHtml(item.id)}" style="font-size:11px;padding:4px 6px;flex:1" ${busy ? 'disabled' : ''}>${isPicked ? t('✓ 已选为基底', '✓ Selected') : t('✨ 选为基底改造', '✨ Adapt Base')}</button>
-              </div>
-            </div>`;
-          })
-          .join('');
-        hfGrid.querySelectorAll<HTMLButtonElement>('.btn-sand3d-preview').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const item = sand3dSearchItems.find((x) => x.id === btn.dataset.sand3dId);
-            if (!item || !item.glbUrl) return;
-            open3DViewerModal({
-              glbUrl: item.glbUrl,
-              glbFilename: `${item.id}.glb`,
-              title: `Sand3D · ${item.name} (${item.dataset})`,
-              isEn: getLang() === 'en',
+        if (workshop && sand3dSearchForWs !== workshop.id && !sand3dSearchLoading) {
+          void runSand3dLiveSearch(sand3dSearchQuery || '');
+        }
+        const s3dBody = document.createElement('div');
+        s3dBody.className = 'studio3d-s3d-body';
+        s3dBody.innerHTML = `
+          <div class="studio3d-search-row">
+            <input type="search" id="sand3d-hf-query" value="${escapeHtml(sand3dSearchQuery)}" placeholder="${t('输入物体关键词搜索 11 万+ 3D 模型（如：台灯、音箱、扶手、座椅）…', 'Search 113k+ 3D models (e.g. lamp, speaker, handle, chair)…')}" />
+            <button type="button" class="primary" id="btn-sand3d-hf-search" ${sand3dSearchLoading || busy ? 'disabled' : ''}>${sand3dSearchLoading ? t('⏳ 检索中…', '⏳ Searching…') : t('🔍 搜索', '🔍 Search')}</button>
+          </div>
+          <div id="sand3d-hf-grid" class="studio3d-s3d-grid"></div>
+        `;
+        const hfInput = s3dBody.querySelector('#sand3d-hf-query') as HTMLInputElement;
+        const hfBtn = s3dBody.querySelector('#btn-sand3d-hf-search') as HTMLButtonElement;
+        const hfGrid = s3dBody.querySelector('#sand3d-hf-grid') as HTMLElement;
+        hfInput.addEventListener('input', () => { sand3dSearchQuery = hfInput.value; });
+        hfInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); void runSand3dLiveSearch(hfInput.value); }
+        });
+        hfBtn.addEventListener('click', () => void runSand3dLiveSearch(hfInput.value));
+
+        if (sand3dSearchLoading) {
+          hfGrid.innerHTML = `<div class="studio3d-loading-note" style="grid-column:1/-1">⏳ ${t('正在检索 Sand3D 3D 模型库…', 'Searching Sand3D library…')}</div>`;
+        } else if (sand3dSearchError) {
+          hfGrid.innerHTML = `<div class="studio3d-loading-note" style="grid-column:1/-1;color:#9a3412">⚠ ${escapeHtml(sand3dSearchError)}</div>`;
+        } else if (!sand3dSearchItems.length) {
+          hfGrid.innerHTML = `<div class="studio3d-loading-note" style="grid-column:1/-1">${t('输入物体名称搜索可改造的 3D 基础模型', 'Search a product name to browse adaptable 3D models')}</div>`;
+        } else {
+          hfGrid.innerHTML = sand3dSearchItems
+            .map((item) => {
+              const isPicked = selectedSand3dRef?.id === item.id;
+              return `
+                <div class="studio3d-s3d-card ${isPicked ? 'is-picked' : ''}" data-sand3d-pick="${escapeHtml(item.id)}">
+                  <div class="studio3d-s3d-thumb">
+                    ${item.imageUrl ? `<img src="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)}" loading="lazy" />` : '<span>🧊</span>'}
+                    ${item.glbUrl ? `<button type="button" class="studio3d-s3d-eye" data-sand3d-eye="${escapeHtml(item.id)}" title="${t('360° 预览', '360° Preview')}">👁</button>` : ''}
+                  </div>
+                  <div class="studio3d-s3d-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
+                  <div class="studio3d-s3d-pick-tag">${isPicked ? t('✓ 已选为基底', '✓ Selected') : t('点击选为基底', 'Select Base')}</div>
+                </div>`;
+            })
+            .join('');
+          hfGrid.querySelectorAll<HTMLButtonElement>('[data-sand3d-eye]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const item = sand3dSearchItems.find((x) => x.id === btn.dataset.sand3dEye);
+              if (item?.glbUrl) {
+                open3DViewerModal({ glbUrl: item.glbUrl, glbFilename: `${item.id}.glb`, title: `Sand3D · ${item.name}`, isEn: getLang() === 'en' });
+              }
             });
           });
-        });
-        hfGrid.querySelectorAll<HTMLButtonElement>('.btn-sand3d-adapt').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const item = sand3dSearchItems.find((x) => x.id === btn.dataset.sand3dId);
-            if (!item) return;
-            selectedSand3dRef = item;
-            showToast(
-              t(`已选定 Sand3D 模型「${item.name}」为改造基底！请在上方补充期望修改并点击「推理改造 3D 原型」。`, `Selected "${item.name}" as adaptation base! Describe tweaks above and click Adapt.`),
-              'ok'
-            );
-            render();
+          hfGrid.querySelectorAll<HTMLElement>('[data-sand3d-pick]').forEach((card) => {
+            card.addEventListener('click', () => {
+              const item = sand3dSearchItems.find((x) => x.id === card.dataset.sand3dPick);
+              if (!item) return;
+              selectedSand3dRef = item;
+              showToast(t(`已选定「${item.name}」，在下方输入改造要求并点击生成即可`, `Selected "${item.name}" — describe tweaks below and generate`), 'ok');
+              render();
+            });
           });
-        });
+        }
+        step1Card.append(s3dBody);
       }
-      sec3d.append(hfBox);
+      sec3d.append(step1Card);
 
-      // Compact offline built-in fallback templates
-      if (formaStatus.templates && formaStatus.templates.length > 0) {
-        const offlineDetails = document.createElement('details');
-        offlineDetails.style.cssText = 'margin:0 0 10px';
-        offlineDetails.innerHTML = `<summary style="cursor:pointer;font-size:11.5px;color:var(--muted)">📦 ${t(`无网络兜底：本地内置 ${formaStatus.templates.length} 款快速模板`, `Offline Fallback: ${formaStatus.templates.length} Built-In Local Templates`)}</summary>`;
-        const tplGridEl = document.createElement('div');
-        tplGridEl.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:6px;margin-top:8px;max-height:180px;overflow-y:auto';
-        tplGridEl.innerHTML = formaStatus.templates
-          .map(
-            (tpl: any) => `
-            <div style="border:1px solid var(--border);border-radius:8px;padding:7px;background:#fff;display:flex;flex-direction:column;gap:4px">
-              <strong style="font-size:11.5px;color:var(--ink)">${escapeHtml(tpl.name)}</strong>
-              <p style="margin:0;font-size:10.5px;line-height:1.35;color:var(--muted);flex:1">${escapeHtml(tpl.description || '')}</p>
-              <button type="button" class="ghost" data-use-sand3d-tpl="${escapeHtml(tpl.id)}" style="font-size:11px;padding:3px 6px" ${busy ? 'disabled' : ''}>🧊 ${t('快速生成', 'Quick Gen')}</button>
-            </div>`
-          )
-          .join('');
-        tplGridEl.querySelectorAll<HTMLButtonElement>('[data-use-sand3d-tpl]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const tid = btn.dataset.useSand3dTpl || '';
-            if (!tid || busy) return;
-            selectedSand3dTemplateId = tid;
-            void triggerStep5FormaGenerate(tweakInput.value.trim(), tid, '', null, '');
-          });
-        });
-        offlineDetails.append(tplGridEl);
-        sec3d.append(offlineDetails);
-      }
+      const step2Card = document.createElement('div');
+      step2Card.className = 'studio3d-card';
+      const activeBaseLabel = selectedSand3dRef
+        ? `Sand3D · ${selectedSand3dRef.name}`
+        : activeOpt
+          ? activeOpt.name
+          : t('当前项目 3D 原型', 'Project 3D Prototype');
+      step2Card.innerHTML = `
+        <div class="studio3d-card-head">
+          <span class="studio3d-step-title">${t('② 输入改造要求并生成 3D 原型', '② Describe Modifications & Generate 3D')}</span>
+          <span class="studio3d-base-badge">
+            ${t('当前基底：', 'Base: ')}<strong>${escapeHtml(activeBaseLabel)}</strong>
+            ${selectedSand3dRef ? `<button type="button" class="studio3d-base-clear" id="btn-clear-sand3d-ref" title="${t('取消 Sand3D 基底', 'Clear base')}">×</button>` : ''}
+          </span>
+        </div>
+      `;
+      step2Card.querySelector('#btn-clear-sand3d-ref')?.addEventListener('click', () => {
+        selectedSand3dRef = null;
+        render();
+      });
 
-      const formaGallery = st.forma3dGallery || [];
-      if (formaGallery.length > 0) {
-        const galLabel = document.createElement('div');
-        galLabel.className = 'proto-step-label';
-        galLabel.textContent = t(`③ 3D 实体原型版本画廊（共 ${formaGallery.length} 版 · 支持直接 3D 打印 STL 与 GLB 导出）`, `③ 3D Prototype Versions (${formaGallery.length} · Export GLB / 3D-Print STL)`);
-        sec3d.append(galLabel);
+      const genRow = document.createElement('div');
+      genRow.className = 'studio3d-gen-row';
+      const tweakInput = document.createElement('input');
+      tweakInput.type = 'text';
+      tweakInput.className = 'studio3d-input';
+      tweakInput.value = formaTweakDraft;
+      tweakInput.placeholder = selectedSand3dRef
+        ? t(`描述如何改造「${selectedSand3dRef.name}」（如：生成高一倍的模型、底座加宽、加红色SOS大按钮）…`, `Describe how to adapt "${selectedSand3dRef.name}" (e.g. 2x taller, wider base, add big red SOS button)…`)
+        : t('可选：输入尺寸/造型/按键要求，直接回车生成 3D 模型…', 'Optional: describe size, form, or button tweaks, press Enter to generate…');
+      tweakInput.addEventListener('input', () => { formaTweakDraft = tweakInput.value; });
+      tweakInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !busy) {
+          ev.preventDefault();
+          void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
+        }
+      });
 
-        const grid3d = document.createElement('div');
-        grid3d.dataset.formaGallery = '1';
-        grid3d.className = 'proto-gallery-grid';
-        formaGallery.forEach((ver) => {
-          const isSelected = st.selectedForma3dId === ver.id || (!st.selectedForma3dId && ver.version === formaGallery.length);
-          const card = document.createElement('article');
-          card.className = `proto-ver-card ${isSelected ? 'is-selected' : ''}`;
-          const glbUrl = ver.glbFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.glbFile)}` : '';
-          const stlUrl = ver.stlFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.stlFile)}` : '';
-          const svgUrl = ver.blueprintFile ? `/api/workshops/${workshop!.id}/steps/4/3d/${encodeURIComponent(ver.blueprintFile)}` : '';
-          card.innerHTML = `
-            <div class="proto-ver-img-wrap">
-              <img src="${ver.previewDataUrl}" alt="3D V${ver.version}" />
-              <span class="proto-ver-badge">3D V${ver.version}</span>
-              <span class="proto-ver-zoom" aria-hidden="true">🔍</span>
-            </div>
-            <div class="proto-ver-meta">
-              <small>${escapeHtml(ver.note || ver.templateId || 'Forma + Sand3D')} · <span class="tabular-nums">${ver.elapsedMs || 20}ms</span></small>
-              <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
-                ${(glbUrl || stlUrl) ? `<button type="button" class="primary btn-preview-3d" style="font-size:11px;padding:4px 8px">🧊 ${t('3D 交互预览', '3D Preview')}</button>` : ''}
-                ${glbUrl ? `<a class="ghost" href="${glbUrl}" download="${escapeHtml(ver.glbFile || 'model.glb')}" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">📦 ${t('下载 .GLB', '.GLB')}</a>` : ''}
-                ${stlUrl ? `<a class="ghost" href="${stlUrl}" download="${escapeHtml(ver.stlFile || 'model.stl')}" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">🖨️ ${t('下载 .STL', '.STL')}</a>` : ''}
-                ${svgUrl ? `<a class="ghost" href="${svgUrl}" target="_blank" style="font-size:11px;padding:4px 8px;text-decoration:none;border:1px solid var(--border);border-radius:6px;display:inline-flex;align-items:center">📐 ${t('蓝图 SVG', 'Blueprint')}</a>` : ''}
-              </div>
-              <details class="proto-prompt-details" style="margin-top:6px">
-                <summary>${t('查看/微调 Forma 脚本', 'Edit Forma DSL')}</summary>
-                <textarea class="forma-dsl-edit" rows="5" style="width:100%;margin-top:4px;font-family:ui-monospace,monospace;font-size:11px;padding:6px;border:1px solid var(--border);border-radius:6px">${escapeHtml(ver.script)}</textarea>
-                <button type="button" class="ghost btn-rerun-forma" style="margin-top:4px;font-size:11px;padding:4px 8px;width:100%">${t('▶ 重新渲染此脚本', '▶ Re-render DSL')}</button>
-              </details>
-            </div>
-          `;
-          const openViewer = () => {
-            if (glbUrl || stlUrl) {
-              open3DViewerModal({
-                glbUrl,
-                stlUrl,
-                glbFilename: ver.glbFile || `prototype-v${ver.version}.glb`,
-                stlFilename: ver.stlFile || `prototype-v${ver.version}.stl`,
-                title: `3D V${ver.version} · ${ver.note || ver.templateId || 'Forma + Sand3D'}`,
-                isEn: getLang() === 'en',
-              });
-            } else {
-              openImageLightbox(ver.previewDataUrl, `3D V${ver.version} · ${ver.note || ver.templateId || 'Forma + Sand3D'}`);
-            }
-          };
-          card.querySelector('img')?.addEventListener('click', openViewer);
-          card.querySelector('.btn-preview-3d')?.addEventListener('click', openViewer);
-          card.querySelector('.btn-rerun-forma')?.addEventListener('click', () => {
-            const ta = card.querySelector('.forma-dsl-edit') as HTMLTextAreaElement | null;
-            if (ta?.value.trim()) {
-              void triggerStep5FormaGenerate(t('手动脚本微调', 'Manual DSL edit'), ver.templateId || '', ta.value.trim());
-            }
-          });
-          const pickBtn = document.createElement('button');
-          pickBtn.type = 'button';
-          pickBtn.className = isSelected ? 'primary' : '';
-          pickBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
-          pickBtn.textContent = isSelected
-            ? t('✓ 已锁定为最终交付 3D 原型（点此重新同步 5-1）', '✓ Locked as Final 3D Deliverable (Sync 5-1)')
-            : t(`✓ 确认为最终交付 3D 原型 V${ver.version}（同步 5-1）`, `✓ Confirm 3D V${ver.version} as Final Deliverable (5-1)`);
-          pickBtn.disabled = busy;
-          pickBtn.onclick = () => runStepAction(4, { action: 'select_forma_version', versionId: ver.id }, [6]);
-          const voice3dBtn = createPerImageVoiceOptimizeButton({
-            label: t('🎤 语音优化此 3D 模型', '🎤 Voice Tweak 3D'),
-            disabled: busy,
-            onSpoken: (spoken) => {
-              void triggerStep5FormaGenerate(spoken, ver.templateId || '', '');
-            },
-          });
-          voice3dBtn.style.cssText = 'width:100%;margin-top:6px;font-size:12px;padding:6px 8px';
-          card.append(voice3dBtn, pickBtn);
-          grid3d.append(card);
-        });
-        sec3d.append(grid3d);
-      }
+      const gen3dBtn = document.createElement('button');
+      gen3dBtn.type = 'button';
+      gen3dBtn.dataset.formaGenerate = '1';
+      gen3dBtn.className = 'studio3d-gen-btn';
+      gen3dBtn.disabled = busy;
+      gen3dBtn.textContent = busy
+        ? t('⏳ 正在生成 3D…', '⏳ Generating 3D…')
+        : selectedSand3dRef
+          ? t(`🧊 基于「${selectedSand3dRef.name}」生成 3D`, `🧊 Adapt "${selectedSand3dRef.name}"`)
+          : t('🧊 生成 3D 原型', '🧊 Generate 3D Model');
+      gen3dBtn.onclick = () => void triggerStep5FormaGenerate(tweakInput.value.trim(), '', '', activeOpt, selectedSand3dRef?.id || '');
+      genRow.append(tweakInput, gen3dBtn);
+      step2Card.append(genRow);
+
+      const quickTweaks = [
+        { zh: '高一倍', en: '2x taller' },
+        { zh: '底座加宽更稳', en: 'Wider stable base' },
+        { zh: '圆润适老外观', en: 'Rounded ergonomic body' },
+        { zh: '加醒目红色物理按键', en: 'Add bold red physical button' },
+      ];
+      const quickRow = document.createElement('div');
+      quickRow.className = 'studio3d-quick-row';
+      quickTweaks.forEach((qt) => {
+        const qb = document.createElement('button');
+        qb.type = 'button';
+        qb.className = 'studio3d-quick-chip';
+        qb.disabled = busy;
+        qb.textContent = `+ ${t(qt.zh, qt.en)}`;
+        qb.onclick = () => {
+          const val = t(qt.zh, qt.en);
+          formaTweakDraft = formaTweakDraft.trim() ? `${formaTweakDraft.trim()}，${val}` : val;
+          tweakInput.value = formaTweakDraft;
+          tweakInput.focus();
+        };
+        quickRow.append(qb);
+      });
+      step2Card.append(quickRow);
+      sec3d.append(step2Card);
+
       box.append(sec3d);
     } else if (curScenario === 'storyboard') {
       // ===== Apple-style 2-layer Storyboard Studio: filmstrip (browse / drag-reorder) + single-frame focus editor =====

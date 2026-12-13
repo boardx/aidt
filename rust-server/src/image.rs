@@ -1724,6 +1724,95 @@ pub async fn generate_prototype_image(
     }))
 }
 
+const FLUX2_OUTLINE_PREFIX: &str = "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space.";
+
+/// Rewrite a single storyboard scene description into a unified 60–100 word FLUX.2 [klein] 4B
+/// minimalist black-ink outline English prompt, using a language-matched prompt editor instruction.
+pub async fn rewrite_flux2_outline_prompt(
+    raw_scene: &str,
+    lang: &str,
+    ollama_model: &str,
+    ollama_port: u16,
+) -> String {
+    let clean_scene = raw_scene.trim();
+    if clean_scene.is_empty() {
+        return FLUX2_OUTLINE_PREFIX.to_string();
+    }
+    if clean_scene.starts_with("A clean minimalist outline illustration drawn entirely with thin") {
+        return clean_scene.to_string();
+    }
+    let fallback = format!(
+        "{FLUX2_OUTLINE_PREFIX} A single clear scene showing {clean_scene}. The main figure is visible from head to toe performing the key action with simplified geometric props and minimal architectural corner lines, leaving wide empty white space around the composition."
+    );
+    if ollama_model.trim().is_empty() {
+        return fallback;
+    }
+
+    let is_en = lang.eq_ignore_ascii_case("en");
+    let (sys_prompt, user_msg) = if is_en {
+        (
+            "You are an image prompt editor for FLUX.2 [klein] 4B. Output ONLY the final English prompt paragraph (about 60-100 words) with no quotes, no markdown, and no explanation.",
+            format!(
+                "You are an image prompt editor for FLUX.2 [klein] 4B. Rewrite the input scene description into a single English prompt ready for image generation. The protagonist, action, perspective, and composition from the input define the scene content, while the rendering style must strictly follow the rules below.\n\n\
+                Always start with this exact English opening:\n\
+                \"{FLUX2_OUTLINE_PREFIX}\"\n\n\
+                Then describe the scene in short, natural English sentences:\n\
+                1. Preserve the subject, key action, spatial relationships between people and objects, and the requested perspective/composition. When full body is implied or requested, explicitly write \"visible from head to toe\".\n\
+                2. Convert colors, textures, and lighting into drawable line-art cues (e.g., a worn jacket shown by outer contour and two short crease lines, a wet floor shown by a short reflection line, a dim room suggested by simple corner perspective and sparse composition).\n\
+                3. Simplify the background just enough to identify the setting. When negative space placement is specified, state its position clearly. Keep the rest broad pure white background.\n\
+                4. Keep every description faithful to thin black ink lines on a pure white background. Use affirmative sentences describing what to draw.\n\n\
+                Output ONLY one English image prompt paragraph of about 60-100 words. Output the body text directly.\n\n\
+                Scene description:\n\
+                {clean_scene}"
+            ),
+        )
+    } else {
+        (
+            "你是 FLUX.2 [klein] 4B 的图像提示词编辑器。只输出一段约 60–100 词的英文图像提示词正文，不要加引号、不要 Markdown、不要任何解释。",
+            format!(
+                "你是 FLUX.2 [klein] 4B 的图像提示词编辑器。将输入的场景描述改写成一段可直接用于图像生成的英文提示词。输入中的主角、动作、视角和构图是画面内容，渲染方式统一遵循以下规则。\n\n\
+                每次使用以下英文开头：\n\
+                “{FLUX2_OUTLINE_PREFIX}”\n\n\
+                接着用简短的英文自然句描述场景：\n\
+                1. 保留主体、关键动作、人物之间或与物体之间的位置关系，以及输入指定的视角和构图。输入要求全身时，明确写出 “visible from head to toe”。\n\
+                2. 把颜色、材质和光影转成可画的轮廓线索。例如，破旧棉衣用衣服外轮廓和两道短褶线表现，湿地面用一小段反光线表现，幽暗的房间用简洁的墙角透视和疏朗构图暗示。\n\
+                3. 把背景简化到能辨认场景的程度。输入指定留白位置时，明确写出位置。其余区域保持大面积白底。\n\
+                4. 所有描述都服从白底细黑线的风格。用肯定句描述应当画出的内容。\n\n\
+                只输出一段英文图像提示词，约 60–100 词。直接输出正文。\n\n\
+                场景描述：\n\
+                {clean_scene}"
+            ),
+        )
+    };
+
+    let fut = ollama::generate_text(ollama_model, ollama_port, sys_prompt, &user_msg, None, 0.25, 320);
+    let Ok(Ok(raw)) = tokio::time::timeout(Duration::from_secs(25), fut).await else {
+        return fallback;
+    };
+
+    let cleaned = raw
+        .trim()
+        .trim_matches('`')
+        .trim_matches('"')
+        .trim_matches('“')
+        .trim_matches('”')
+        .replace('\n', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if cleaned.len() < 30 {
+        return fallback;
+    }
+    if cleaned.starts_with(FLUX2_OUTLINE_PREFIX) {
+        cleaned
+    } else if cleaned.to_lowercase().starts_with("a clean minimalist outline illustration") {
+        cleaned
+    } else {
+        format!("{FLUX2_OUTLINE_PREFIX} {cleaned}")
+    }
+}
+
 pub async fn translate_storyboard_prompts(
     frames: &[(String, String)],
     idea: &str,
@@ -1735,16 +1824,48 @@ pub async fn translate_storyboard_prompts(
     ollama_port: u16,
 ) -> (String, Vec<String>) {
     let is_en = lang.eq_ignore_ascii_case("en");
+    let is_photo = style == "photorealistic";
+
+    if !is_photo {
+        // Use the unified FLUX.2 [klein] 4B minimalist black-ink outline prompt editor for every storyboard frame!
+        let anchor = if is_en {
+            format!("Consistent protagonist & product for: {}", if !idea.trim().is_empty() { idea.trim() } else { hmw.trim() })
+        } else {
+            format!("统一主角与方案轮廓：{}", if !idea.trim().is_empty() { idea.trim() } else { hmw.trim() })
+        };
+        let mut out = Vec::with_capacity(frames.len());
+        for (i, (title, desc)) in frames.iter().enumerate() {
+            let raw_scene = if is_en {
+                format!(
+                    "Panel {} of {}: {}. {}. Project context: {}. Prototype purpose: {}. Full-body view where appropriate, clear spatial relationship with the product.",
+                    i + 1,
+                    frames.len(),
+                    title.trim(),
+                    desc.trim(),
+                    idea.trim(),
+                    purpose.trim()
+                )
+            } else {
+                format!(
+                    "第 {}/{} 格：{}。{}。核心方案：{}。原型用途：{}。需要看清人物全身动作及与核心产品的位置关系。",
+                    i + 1,
+                    frames.len(),
+                    title.trim(),
+                    desc.trim(),
+                    idea.trim(),
+                    purpose.trim()
+                )
+            };
+            let rewritten = rewrite_flux2_outline_prompt(&raw_scene, lang, ollama_model, ollama_port).await;
+            out.push(rewritten);
+        }
+        return (anchor, out);
+    }
+
     let style_tag = if is_en {
-        match style {
-            "photorealistic" => "cinematic 24mm wide film still, natural environmental lighting, deep architectural background, full scene",
-            _ => "warm hand-drawn storybook watercolor illustration, wide environmental composition, detailed scenery, cozy lighting",
-        }
+        "cinematic 24mm wide film still, natural environmental lighting, deep architectural background, full scene"
     } else {
-        match style {
-            "photorealistic" => "电影感真实广角场景摄影，24mm电影镜头，真实环境纵深与自然光影，非大头照",
-            _ => "温暖手绘水彩场景分镜插画，广角环境构图，建筑家具与道具细节清晰，暖色调光影，非大头照",
-        }
+        "电影感真实广角场景摄影，24mm电影镜头，真实环境纵深与自然光影，非大头照"
     };
 
     let mut fallback_prompts: Vec<String> = frames
@@ -1772,82 +1893,47 @@ pub async fn translate_storyboard_prompts(
 
     let (sys_prompt, user_msg) = if is_en {
         (
-            "You are a minimalist UX storyboard sketch director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of ultra-simple English strings matching the exact frame count). No markdown fences, no commentary.",
+            "You are a UX storyboard director. Output ONLY strict JSON with keys 'anchor' (string) and 'prompts' (array of English strings matching the exact frame count). No markdown fences, no commentary.",
             format!(
                 "Project context:\nHMW: {hmw}\nCore Solution: {idea}\nPrototype Purpose: {purpose}\n\n\
                 Storyboard steps:\n{steps_list}\n\n\
-                Task:\n\
-                1. Define ONE ultra-short English \"anchor\" (5-8 words) locking ONLY the simple outline character (e.g. 'simple outline of elderly woman').\n\
-                2. For EACH of the {} steps, write ONE ultra-minimalist English line-sketch prompt (STRICTLY 10-18 words): describe ONLY 1 simple full-body outline figure + 1 clear physical action + 1 simple geometric prop. NO cluttered background, NO lighting/shadows, NO text/letters/words on screens, NO close-up faces.\n\n\
-                Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}",
-                frames.len()
+                Return ONLY valid JSON: {{\"anchor\":\"...\",\"prompts\":[\"frame 1 prompt\",\"frame 2 prompt\",...]}}"
             ),
         )
     } else {
         (
-            "你是极简设计思维线条速写分镜导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（简短中文字符串数组，长度与分镜步数完全一致）。不要输出英文、markdown 或解释。",
+            "你是设计思维分镜导演。严格只输出合法 JSON，包含 'anchor'（字符串）和 'prompts'（简短中文字符串数组，长度与分镜步数完全一致）。不要输出 markdown 或解释。",
             format!(
                 "项目背景：\nHMW 命题：{hmw}\n核心方案：{idea}\n原型用途：{purpose}\n\n\
                 分镜步骤：\n{steps_list}\n\n\
-                任务：\n\
-                1. 提炼 1 句极简「主角轮廓锚点」（anchor，8-14字，如「简笔线条勾勒的独居老人」）。\n\
-                2. 为全部 {} 个步骤分别写 1 条**极简少笔画线条速写**提示词（每条严格 15-28 字）：只写「1个简笔人物全身动作 + 1个核心产品轮廓」，背景留白，严禁写杂乱房间物品、光影明暗、屏幕文字或面部特写。\n\n\
-                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格极简速写提示词\",\"第2格极简速写提示词\",...]}}",
-                frames.len()
+                严格只返回 JSON：{{\"anchor\":\"...\",\"prompts\":[\"第1格场景提示词\",\"第2格场景提示词\",...]}}"
             ),
         )
     };
 
-    let llm_fut = ollama::generate_text(
-        ollama_model,
-        ollama_port,
-        sys_prompt,
-        &user_msg,
-        None,
-        0.3,
-        1600,
-    );
-
+    let llm_fut = ollama::generate_text(ollama_model, ollama_port, sys_prompt, &user_msg, None, 0.3, 1600);
     let Ok(Ok(raw)) = tokio::time::timeout(Duration::from_secs(45), llm_fut).await else {
         return (String::new(), fallback_prompts);
     };
-
     let trimmed = raw.trim();
     let json_slice = if let (Some(s), Some(e)) = (trimmed.find('{'), trimmed.rfind('}')) {
         &trimmed[s..=e]
     } else {
         trimmed
     };
-
     let Ok(parsed) = serde_json::from_str::<Value>(json_slice) else {
         return (String::new(), fallback_prompts);
     };
-
-    let anchor = parsed
-        .get("anchor")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
+    let anchor = parsed.get("anchor").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if let Some(arr) = parsed.get("prompts").and_then(|v| v.as_array()) {
         for (i, item) in arr.iter().enumerate() {
-            if i >= fallback_prompts.len() {
-                break;
-            }
+            if i >= fallback_prompts.len() { break; }
             if let Some(p) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
                 let sep = if is_en { ", " } else { "，" };
-                let anchor_prefix: String = anchor.chars().take(10).collect();
-                let with_anchor = if !anchor.is_empty() && !p.to_lowercase().contains(&anchor_prefix.to_lowercase()) {
-                    format!("{p}{sep}{anchor}{sep}{style_tag}")
-                } else {
-                    format!("{p}{sep}{style_tag}")
-                };
-                fallback_prompts[i] = with_anchor;
+                fallback_prompts[i] = format!("{p}{sep}{style_tag}");
             }
         }
     }
-
     (anchor, fallback_prompts)
 }
 
@@ -1888,22 +1974,25 @@ pub async fn generate_storyboard_frame_image(
             format!("{frame_title}，{frame_desc}")
         };
         let (final_prompt, final_neg) = if !is_ppt_visual && style != "photorealistic" {
-            let mut extra_ctx: Vec<String> = Vec::new();
-            if !sd_params.prompt_prefix.trim().is_empty() {
-                extra_ctx.push(sd_params.prompt_prefix.trim().to_string());
-            }
-            extra_ctx.push(format!("Storyboard panel {step_num} of {total}"));
-            if !story_anchor.trim().is_empty() {
-                extra_ctx.push(story_anchor.trim().to_string());
-            }
-            if !iteration_note.trim().is_empty() {
-                extra_ctx.push(iteration_note.trim().to_string());
-            }
-            let p = build_design_thinking_pencil_sketch_prompt(&scene_body, &extra_ctx.join(" | "));
+            let p = if scene_body.to_lowercase().starts_with("a clean minimalist outline illustration") {
+                if !iteration_note.trim().is_empty() {
+                    format!("{scene_body} {}", iteration_note.trim())
+                } else {
+                    scene_body
+                }
+            } else {
+                let raw_with_note = if !iteration_note.trim().is_empty() {
+                    format!("{scene_body}（补充调整：{}）", iteration_note.trim())
+                } else {
+                    scene_body
+                };
+                let lang_hint = if raw_with_note.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) { "zh" } else { "en" };
+                rewrite_flux2_outline_prompt(&raw_with_note, lang_hint, ollama_model, ollama_port).await
+            };
             let n = if want_flux2 {
                 String::new()
             } else if sd_params.negative_prompt.trim().is_empty() {
-                "photorealism, 3D rendering, hand, pen, desk, digital gradients, vector graphics, polished commercial illustrations, mechanically perfect lines".to_string()
+                "photorealism, 3D rendering, color, shading, gradients, shadows, hand, pen, desk, borders, frames, text, letters".to_string()
             } else {
                 sd_params.negative_prompt.clone()
             };

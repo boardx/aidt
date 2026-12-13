@@ -846,6 +846,64 @@ async fn generate_3d_parts_json_llm(
     }
 }
 
+/// Deterministically enforce explicit user scale/dimension requests (e.g. "高一倍", "2x taller", "加宽")
+/// so small local LLMs never ignore clear geometric modification instructions.
+fn apply_explicit_scale_tweaks(parts: &mut [Value], note: &str) {
+    let n = note.trim().to_lowercase();
+    if n.is_empty() {
+        return;
+    }
+    let mut sx = 1.0_f64;
+    let mut sy = 1.0_f64;
+    let mut sz = 1.0_f64;
+
+    if n.contains("高一倍") || n.contains("两倍高") || n.contains("2倍高") || n.contains("2x tall") || n.contains("double height") || n.contains("twice as tall") {
+        sz = 2.0;
+    } else if n.contains("加高") || n.contains("更高") || n.contains("拉高") || n.contains("taller") {
+        sz = 1.5;
+    } else if n.contains("矮一半") || n.contains("半高") || n.contains("half height") || n.contains("shorter") {
+        sz = 0.55;
+    }
+
+    if n.contains("宽一倍") || n.contains("两倍宽") || n.contains("2x wide") || n.contains("double width") {
+        sx = 1.8;
+        sy = 1.5;
+    } else if n.contains("加宽") || n.contains("更宽") || n.contains("wider") {
+        sx = 1.4;
+        sy = 1.25;
+    }
+
+    if n.contains("放大一倍") || n.contains("大一倍") || n.contains("2x bigger") || n.contains("double size") {
+        sx *= 1.6;
+        sy *= 1.6;
+        sz *= 1.6;
+    } else if n.contains("缩小一半") || n.contains("小一半") || n.contains("half size") || n.contains("smaller") {
+        sx *= 0.6;
+        sy *= 0.6;
+        sz *= 0.6;
+    }
+
+    if (sx - 1.0).abs() < 0.01 && (sy - 1.0).abs() < 0.01 && (sz - 1.0).abs() < 0.01 {
+        return;
+    }
+    for p in parts.iter_mut() {
+        if let Some(size) = p.get_mut("size").and_then(|v| v.as_array_mut()) {
+            if size.len() >= 3 {
+                if let Some(x) = size[0].as_f64() { size[0] = json!((x * sx * 10.0).round() / 10.0); }
+                if let Some(y) = size[1].as_f64() { size[1] = json!((y * sy * 10.0).round() / 10.0); }
+                if let Some(z) = size[2].as_f64() { size[2] = json!((z * sz * 10.0).round() / 10.0); }
+            }
+        }
+        if let Some(pos) = p.get_mut("pos").and_then(|v| v.as_array_mut()) {
+            if pos.len() >= 3 {
+                if let Some(x) = pos[0].as_f64() { pos[0] = json!((x * sx * 10.0).round() / 10.0); }
+                if let Some(y) = pos[1].as_f64() { pos[1] = json!((y * sy * 10.0).round() / 10.0); }
+                if let Some(z) = pos[2].as_f64() { pos[2] = json!((z * sz * 10.0).round() / 10.0); }
+            }
+        }
+    }
+}
+
 pub async fn generate_3d_prototype(
     root_dir: &Path,
     out_dir: &Path,
@@ -900,7 +958,7 @@ pub async fn generate_3d_prototype(
                 "datasetUrl": ref_dataset_url,
             }));
         }
-        if let Some(parts) = generate_3d_parts_json_llm(
+        if let Some(mut parts) = generate_3d_parts_json_llm(
             &summary,
             None,
             idea,
@@ -912,6 +970,7 @@ pub async fn generate_3d_prototype(
         )
         .await
         {
+            apply_explicit_scale_tweaks(&mut parts, iteration_note);
             let compiled = compile_parts_json_to_forma(&parts);
             if !compiled.is_empty() {
                 dsl = compiled;
@@ -921,7 +980,7 @@ pub async fn generate_3d_prototype(
         }
     } else if prev_parts.is_some() && !iteration_note.trim().is_empty() && matched_template.is_none() {
         // 3. Direct iterative modification of the currently selected 3D model's parts JSON!
-        if let Some(parts) = generate_3d_parts_json_llm(
+        if let Some(mut parts) = generate_3d_parts_json_llm(
             "",
             prev_parts,
             idea,
@@ -933,6 +992,7 @@ pub async fn generate_3d_prototype(
         )
         .await
         {
+            apply_explicit_scale_tweaks(&mut parts, iteration_note);
             let compiled = compile_parts_json_to_forma(&parts);
             if !compiled.is_empty() {
                 dsl = compiled;

@@ -302,6 +302,10 @@ export interface SdParams {
   steps: number;
   guidanceScale: number;
   sizePreset: 'auto' | '768x512' | '512x768' | '768x768' | '512x512';
+  aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | '9:16';
+  outputMegapixels?: '0.25' | '0.5' | '1';
+  outputFormat?: 'png';
+  goFast?: boolean;
   seed: number | null;
   promptPrefix: string;
   negativePrompt: string;
