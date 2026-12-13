@@ -270,6 +270,8 @@ interface PlayerHandle {
   prev: () => void;
   next: () => void;
   toggleVoice: () => void;
+  toggleFullscreen?: () => void;
+  isFullscreen?: () => boolean;
 }
 
 function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: PlayerOptions): PlayerHandle {
@@ -310,6 +312,7 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
           <button type="button" class="acx-pill" data-r="speed" title="${t('倍速', 'Speed')}">${PLAYBACK_SPEEDS[0].label}</button>
           <button type="button" class="acx-pill" data-r="subs" title="${t('双语字幕', 'Bilingual subtitles')}">${t('中/EN', 'EN/中')}</button>
           <button type="button" class="acx-pill" data-r="voice" title="${t('旁白开关 (M)', 'Narration (M)')}">🔊</button>
+          <button type="button" class="acx-pill" data-r="fullscreen" title="${t('全屏播放 (F)', 'Fullscreen (F)')}" aria-label="${t('全屏播放', 'Fullscreen')}">⛶</button>
         </div>
       </div>
     </div>`;
@@ -324,6 +327,28 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
   const voiceBtn = q<HTMLButtonElement>('voice');
   const speedBtn = q<HTMLButtonElement>('speed');
   const subsBtn = q<HTMLButtonElement>('subs');
+  const fsBtn = q<HTMLButtonElement>('fullscreen');
+  const playerRoot = host.querySelector('.acx-player') as HTMLElement;
+  let isPlayerFs = false;
+  let fsPlaceholder: Comment | null = null;
+  const setPlayerFullscreen = (nextFs: boolean) => {
+    if (nextFs === isPlayerFs) return;
+    isPlayerFs = nextFs;
+    if (isPlayerFs) {
+      fsPlaceholder = document.createComment('acx-player-fs-slot');
+      playerRoot.parentNode?.insertBefore(fsPlaceholder, playerRoot);
+      document.body.appendChild(playerRoot);
+    } else if (fsPlaceholder && fsPlaceholder.parentNode) {
+      fsPlaceholder.parentNode.insertBefore(playerRoot, fsPlaceholder);
+      fsPlaceholder.remove();
+      fsPlaceholder = null;
+    }
+    playerRoot.classList.toggle('is-fullscreen', isPlayerFs);
+    fsBtn.textContent = isPlayerFs ? '⤢' : '⛶';
+    fsBtn.title = isPlayerFs ? t('退出全屏 (Esc / F)', 'Exit Fullscreen (Esc / F)') : t('全屏播放 (F)', 'Fullscreen (F)');
+    fsBtn.classList.toggle('is-on', isPlayerFs);
+  };
+  const toggleFullscreen = () => setPlayerFullscreen(!isPlayerFs);
 
   const speed = () => PLAYBACK_SPEEDS[speedIdx].rate;
   const sceneSeconds = (i: number) => {
@@ -575,6 +600,7 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
     subsBtn.classList.toggle('is-on', bilingualSubs);
     renderSubtitle();
   });
+  fsBtn.addEventListener('click', toggleFullscreen);
   host.querySelectorAll<HTMLButtonElement>('.acx-dot').forEach((d) => {
     d.addEventListener('click', () => jump(Number(d.dataset.scene || 0)));
   });
@@ -589,6 +615,7 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
   return {
     destroy: () => {
       cancelled = true;
+      setPlayerFullscreen(false);
       stopVideoNarration();
       host.innerHTML = '';
     },
@@ -596,6 +623,8 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
     prev,
     next,
     toggleVoice,
+    toggleFullscreen,
+    isFullscreen: () => isPlayerFs,
   };
 }
 
@@ -605,14 +634,23 @@ function playerKeyHandler(getPlayer: () => PlayerHandle | null, close: () => voi
     const el = e.target as HTMLElement | null;
     const tag = el?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || el?.isContentEditable) return;
+    const p = getPlayer();
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      if (p?.isFullscreen?.()) {
+        p.toggleFullscreen?.();
+      } else {
+        close();
+      }
       return;
     }
-    const p = getPlayer();
     if (!p) return;
+    if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      p.toggleFullscreen?.();
+      return;
+    }
     if ((e.code === 'Space' || e.key === ' ') && tag !== 'BUTTON') {
       e.preventDefault();
       p.togglePlay();
@@ -709,19 +747,72 @@ export function renderAcademyConceptChipsHtml(stepIndex: number, max?: number): 
     )
     .join('');
   const more = rest.length
-    ? `<button type="button" class="acx-chip is-more" data-academy-concept="${esc(rest[0].id)}" style="${style}" title="${esc(rest.map((c) => bi(c.short)).join(' · '))}">+${rest.length}</button>`
+    ? `<span class="acx-more-wrap">
+        <button type="button" class="acx-chip is-more" data-academy-more="1" style="${style}" aria-expanded="false" title="${t(`展开其余 ${rest.length} 个学习视频`, `Show ${rest.length} more learning videos`)}">+${rest.length}</button>
+        <div class="acx-more-menu" hidden>
+          <div class="acx-more-menu-head">${t(`更多本步学习视频（${rest.length}）`, `More Videos for This Step (${rest.length})`)}</div>
+          ${rest
+            .map(
+              (c) =>
+                `<button type="button" class="acx-more-item" data-academy-concept="${esc(c.id)}">
+                  <span class="acx-more-item-icon">${c.icon}</span>
+                  <span class="acx-more-item-body">
+                    <strong>${esc(bi(c.short))}</strong>
+                    <small>${esc(bi(c.summary))}</small>
+                  </span>
+                  <span class="acx-more-item-play" aria-hidden="true">▶</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </span>`
     : '';
   return `<span class="acx-chips" aria-label="${t('本步学习卡', 'Learn this step')}">${chips}${more}</span>`;
 }
 
 export function bindAcademyConceptChips(root: HTMLElement): void {
   if (!root) return;
+  const closeAllMoreMenus = () => {
+    document.querySelectorAll<HTMLElement>('.acx-more-menu').forEach((m) => {
+      m.hidden = true;
+      const btn = m.parentElement?.querySelector<HTMLButtonElement>('[data-academy-more]');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  };
+  if (!(window as unknown as { __acxMoreMenuBound?: boolean }).__acxMoreMenuBound) {
+    (window as unknown as { __acxMoreMenuBound?: boolean }).__acxMoreMenuBound = true;
+    document.addEventListener('pointerdown', (ev) => {
+      if (ev.target instanceof Node) {
+        const openWrap = (ev.target as HTMLElement).closest?.('.acx-more-wrap');
+        if (openWrap) return;
+      }
+      closeAllMoreMenus();
+    }, true);
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeAllMoreMenus();
+    });
+  }
+  root.querySelectorAll<HTMLButtonElement>('[data-academy-more]').forEach((btn) => {
+    if (btn.dataset.acxBound === '1') return;
+    btn.dataset.acxBound = '1';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = btn.parentElement?.querySelector<HTMLElement>('.acx-more-menu');
+      if (!menu) return;
+      const willOpen = menu.hidden;
+      closeAllMoreMenus();
+      menu.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+  });
   root.querySelectorAll<HTMLElement>('[data-academy-concept]').forEach((el) => {
     if (el.dataset.acxBound === '1') return;
     el.dataset.acxBound = '1';
     el.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      closeAllMoreMenus();
       const id = el.dataset.academyConcept;
       if (id) openAcademyConcept(id);
     });

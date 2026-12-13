@@ -487,10 +487,13 @@ async fn api_image_test_sync(
             "阳光洒满的木质书桌上摆放着一只温润陶瓷咖啡杯与摊开的设计笔记本，自然窗光，极简写实产品摄影，焦点清晰"
         };
         let seed_opt = if custom_prompt.is_empty() { Some(424242) } else { None };
+        let steps = body.get("steps").and_then(|v| v.as_u64()).map(|s| s.clamp(2, 12) as i64).unwrap_or(4);
+        let width = body.get("width").and_then(|v| v.as_u64()).map(|w| ((w.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
+        let height = body.get("height").and_then(|v| v.as_u64()).map(|h| ((h.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
         let res = if use_flux2 {
-            image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, seed_opt, None, 0.75).await
+            image::generate_with_flux2_klein(&state.store.root_dir, &models_dir, prompt, "", width, height, steps, 1.0, seed_opt, None, 0.75).await
         } else {
-            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", 512, 512, 4, 1.0, seed_opt, None, 0.75).await
+            image::generate_with_z_image_turbo(&state.store.root_dir, &models_dir, prompt, "", width, height, steps, 1.0, seed_opt, None, 0.75).await
         };
         match res {
             Ok(val) => {

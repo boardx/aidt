@@ -1,5 +1,6 @@
 import type { BoardPhoto } from './types';
 import { ACTIVITY_SPEC_EN, getSpeechLocale, isEn, t } from './i18n';
+import { showConfirmDialog } from './ui';
 
 export interface StepActivitySpec {
   stepIndex: number;
@@ -308,7 +309,9 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
             <div class="activity-rec-status" id="act-rec-status">
               <span class="rec-dot"></span>
               <span id="act-rec-label">${t('启动语音中…', 'Starting ASR…')}</span>
-              <span class="activity-vu-wrap" title="${t('实时麦克风拾音强度', 'Live microphone input level')}"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
+            </div>
+            <div class="activity-vu-row" title="${t('实时麦克风拾音强度', 'Live microphone input level')}">
+              <span class="activity-vu-wrap"><span class="activity-vu-fill" id="act-vu-fill"></span></span>
             </div>
             <div class="activity-timer-actions">
               ${inSilentPhase ? `<button type="button" id="act-btn-start-share-now">${t('🎙 提前分享', '🎙 Share Now')}</button>` : ''}
@@ -1153,7 +1156,22 @@ export function openActivityTimerModal(opts: ActivityModalOptions) {
   });
 
   doneBtn.addEventListener('click', cleanupAndClose);
-  closeBtn.addEventListener('click', cleanupAndClose);
+  closeBtn.addEventListener('click', async () => {
+    if (finished && !doneBtn.hidden) {
+      cleanupAndClose();
+      return;
+    }
+    const ok = await showConfirmDialog(
+      t('确认退出计时器？', 'Close Discussion Timer?'),
+      t(
+        '直接关闭将丢失本次未总结的录音转录与讨论进度。如需保留成果，请先点击「结束并总结」，再点击底部黑色按钮「完成并返回工作坊」。',
+        'Closing now will discard unsummarized discussion transcript and progress. To keep your work, click "Finish" and then the black "Done & Return" button.'
+      ),
+      t('仍要退出', 'Close Anyway'),
+      true
+    );
+    if (ok) cleanupAndClose();
+  });
 
   const isImageFile = (file: File) => {
     if (file.type && file.type.startsWith('image/')) return true;

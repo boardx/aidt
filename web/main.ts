@@ -1999,7 +1999,7 @@ function renderTopbar() {
       const menu = document.getElementById('topbar-more-menu');
       if (!menu || menu.hidden) return;
       const wrap = menu.closest('.topbar-more-wrap');
-      if (wrap && ev.target instanceof Node && wrap.contains(ev.target) && !(ev.target as HTMLElement).closest('#topbar-more-menu button')) return;
+      if (wrap && ev.target instanceof Node && wrap.contains(ev.target)) return;
       menu.hidden = true;
     };
     document.addEventListener('pointerdown', closeAnyMoreMenu, true);
@@ -3370,11 +3370,11 @@ function openProjectModal(editId?: string) {
     try {
       type R = { ok: boolean; isBlack?: boolean; dataUrl: string; message: string; jobId?: string };
       const prompt = isEn()
-        ? `${name}, clean flat vector project cover illustration, soft bright pastel palette, generous negative space, centered composition, no text, no letters, no watermark`
-        : `${name}，项目封面插画，简洁扁平矢量风格，柔和明亮的配色，干净留白，构图居中，无文字，无字母，无水印`;
+        ? `modern colorful editorial illustration representing "${name}", rich vibrant scene, full-bleed composition, warm natural lighting, design portfolio cover artwork, edge-to-edge color, no text`
+        : `现代精致彩色编辑插画，主题：${name}，温暖鲜明的配色，完整饱满的场景构图，柔和自然光影，高品质设计作品集封面，画面铺满无白边，无文字`;
       const init = await api<R>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port: imagePort, imageBackend, prompt, asyncJob: true }),
+        body: JSON.stringify({ port: imagePort, imageBackend, prompt, steps: 2, width: 512, height: 320, asyncJob: true }),
       });
       const res = init.jobId ? await pollAsyncJobWithProgress<R>(init.jobId, undefined, 300_000) : init;
       if (!res.ok || res.isBlack || !res.dataUrl) throw new Error(res.message || t('生成失败', 'Generation failed'));

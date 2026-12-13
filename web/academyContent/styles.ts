@@ -283,4 +283,125 @@ export const ACADEMY_CSS = `
 @media (prefers-reduced-motion:reduce){
   .acx-page *,.acx-backdrop *{animation:none !important;transition:none !important}
 }
+/* Fullscreen cinema mode for Learning Center short videos */
+.acx-player.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  z-index: 6000 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #0b1020 !important;
+}
+.acx-player.is-fullscreen .acx-stage {
+  flex: 1 1 auto !important;
+  aspect-ratio: auto !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.acx-player.is-fullscreen .acx-stage svg {
+  max-height: 100% !important;
+  max-width: 100% !important;
+}
+.acx-player.is-fullscreen .acx-cap {
+  padding: 14px 28px 10px !important;
+}
+.acx-player.is-fullscreen .acx-sub p {
+  font-size: 16px !important;
+  line-height: 1.6 !important;
+}
+.acx-player.is-fullscreen .acx-ctrl {
+  padding: 12px 28px 18px !important;
+}
+
+/* +N concept chips dropdown menu */
+.acx-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.acx-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 260px;
+  max-width: 320px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  padding: 6px;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.acx-more-menu[hidden] {
+  display: none !important;
+}
+.acx-more-menu-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  padding: 5px 8px 4px;
+  border-bottom: 1px solid #f1f5f9;
+  margin-bottom: 2px;
+}
+.acx-more-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #0f172a;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.acx-more-item:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.acx-more-item-icon {
+  font-size: 16px;
+  flex: 0 0 auto;
+}
+.acx-more-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.acx-more-item-body strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+}
+.acx-more-item-body small {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.acx-more-item-play {
+  font-size: 11px;
+  color: #64748b;
+  flex: 0 0 auto;
+}
 `;
