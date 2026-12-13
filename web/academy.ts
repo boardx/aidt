@@ -480,7 +480,7 @@ function mountVideoPlayer(host: HTMLElement, video: MicroVideoItem, opts: Player
     };
 
     if (autoSpeak && voiceOn && useRecorded) {
-      const audio = new Audio(`/academy-audio/${video.id}-${sceneIdx}-${lang}.m4a`);
+      const audio = new Audio(`/academy-audio/${video.id}-${sceneIdx}-${lang}.m4a?v=bailian267`);
       audio.playbackRate = speed();
       activeAudio = audio;
       let fellBack = false;

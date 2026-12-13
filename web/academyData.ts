@@ -742,8 +742,9 @@ export const FOUNDATION_VIDEOS: MicroVideoItem[] = [
     },
     durationLabel: { zh: '01:05 · 4 幕动画', en: '01:05 · 4 Scenes' },
     category: { zh: '历史演进', en: 'History' },
+    recordedAudio: ['zh', 'en'],
     voice: 'Ethan',
-    voiceLabel: { zh: 'Ethan · 纪录片男声', en: 'Ethan · Documentary Male' },
+    voiceLabel: { zh: 'Ethan · 百炼高清男声', en: 'Ethan · Bailian HD Male' },
     coverBg: 'linear-gradient(135deg, #1e293b 0%, #7f1d1d 100%)',
     coverSvg: `<svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
       <line x1="36" y1="108" x2="284" y2="108" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="4 4"/>
@@ -924,7 +925,7 @@ export const FOUNDATION_VIDEOS: MicroVideoItem[] = [
     durationLabel: { zh: '00:40 · 4 幕动画', en: '00:40 · 4 Scenes' },
     category: { zh: '核心框架', en: 'Framework' },
     voice: 'Ethan',
-    voiceLabel: { zh: 'Ethan · 纪录片男声', en: 'Ethan · Documentary Male' },
+    voiceLabel: { zh: 'Ethan · 百炼高清男声', en: 'Ethan · Bailian HD Male' },
     coverBg: 'linear-gradient(135deg, #991b1b 0%, #0f766e 100%)',
     coverSvg: `<svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
       <polygon points="34,94 97,46 160,94 97,142" fill="#ffffff" fill-opacity="0.18" stroke="#fecaca" stroke-width="2.2"/>
@@ -1058,7 +1059,7 @@ export const FOUNDATION_VIDEOS: MicroVideoItem[] = [
     durationLabel: { zh: '00:40 · 4 幕动画', en: '00:40 · 4 Scenes' },
     category: { zh: '思维心智', en: 'Mindsets' },
     voice: 'Cherry',
-    voiceLabel: { zh: 'Cherry · 导师女声', en: 'Cherry · Mentor Female' },
+    voiceLabel: { zh: 'Cherry · 百炼高清女声', en: 'Cherry · Bailian HD Female' },
     coverBg: 'linear-gradient(135deg, #1d4ed8 0%, #6d28d9 100%)',
     coverSvg: `<svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
       <g fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.5">
@@ -1202,7 +1203,7 @@ export const FOUNDATION_VIDEOS: MicroVideoItem[] = [
     durationLabel: { zh: '00:40 · 4 幕动画', en: '00:40 · 4 Scenes' },
     category: { zh: 'Step 02 实战', en: 'Step 02 Practice' },
     voice: 'Cherry',
-    voiceLabel: { zh: 'Cherry · 导师女声', en: 'Cherry · Mentor Female' },
+    voiceLabel: { zh: 'Cherry · 百炼高清女声', en: 'Cherry · Bailian HD Female' },
     stepIndex: 1,
     coverBg: 'linear-gradient(135deg, #9f1239 0%, #b83a3a 100%)',
     coverSvg: `<svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
