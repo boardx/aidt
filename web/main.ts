@@ -2101,22 +2101,17 @@ function renderDrawer() {
         <p class="drawer-note">${escapeHtml(tEngineMsg(voiceStatus.message))}. ${t('硬件要求：8GB+ 显存显卡 或 Apple Silicon Mac (16GB+)，配置说明见', 'Requires 8GB+ VRAM GPU or Apple Silicon Mac (16GB+). Setup guide:')} <code>voice/README.md</code>.</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
-          <span>${t('语音播报 · 阿里云百炼 Qwen3-TTS', 'Narration · Alibaba Bailian Qwen3-TTS')}</span>
-          <small style="color:${cloudVoiceStatus.configured ? 'var(--ok)' : 'var(--muted)'}">${cloudVoiceStatus.configured ? t(`已连接 · ${escapeHtml(cloudVoiceStatus.masked || '')}`, `Connected · ${escapeHtml(cloudVoiceStatus.masked || '')}`) : t('未配置（使用本地语音）', 'Not set (local voice)')}</small>
+          <span>${t('本地语音播报（免费版 · 100% 离线）', 'Local Voice Narration (Free · 100% Offline)')}</span>
+          <small style="color:var(--ok)">${t('本地模型就绪', 'Local Model Ready')}</small>
         </h3>
         <div class="form-row">
           <label>
-            ${t('播报音色', 'Narrator voice')}
+            ${t('本地播报音色', 'Local Narrator Voice')}
             ${narratorSelectLightHtml('drawer-narrator')}
           </label>
           <button id="cloud-voice-preview" class="ghost" type="button">${t('▶ 试听', '▶ Preview')}</button>
         </div>
-        <div class="form-row" style="margin-top:8px">
-          <input id="cloud-voice-key" type="password" autocomplete="off" placeholder="${cloudVoiceStatus.configured ? t('已保存 API Key（如需更换请粘贴新的）', 'API key saved — paste a new one to replace') : t('粘贴百炼 API Key（sk-…），只保存在本机', 'Paste Bailian API key (sk-…), stored on this device only')}" style="flex:1;min-width:220px" />
-          <button id="cloud-voice-save" class="primary" type="button" ${cloudVoiceSaving ? 'disabled' : ''}>${cloudVoiceSaving ? t('⏳ 校验中…', '⏳ Verifying…') : t('保存并校验', 'Save & verify')}</button>
-          ${cloudVoiceStatus.configured && cloudVoiceStatus.source === 'settings' ? `<button id="cloud-voice-clear" class="ghost" type="button">${t('移除', 'Remove')}</button>` : ''}
-        </div>
-        <p class="drawer-note">${t('配置后引导师播报、计时器提示与学习中心短视频统一使用百炼高品质语音（首次播放后缓存在本机，再次播放无需联网）；网络或额度异常时自动回退本地语音。', 'When set, all narration (facilitator, timers, learning videos) uses Bailian HD voices, cached locally after first play; falls back to local voice when offline.')}</p>
+        <p class="drawer-note">${t('免费本地版仅使用本机离线语音模型，无需也绝不在本地保存任何云端 API Key，所有语音数据 100% 留在本地设备。', 'Free local edition uses built-in offline local voice models only. No cloud API key is required or stored anywhere on your device.')}</p>
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
         <h3>
           <span>${t('本地图片引擎 · ', 'Local Image Engine · ')}${escapeHtml(activeImageEngineMeta().title)}</span>

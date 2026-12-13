@@ -23,50 +23,18 @@ fn home_env_file() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join(".aidt").join("dashscope.env"))
 }
 
-/// Returns (api_key, source)
-pub fn load_key(data_dir: &Path) -> Option<(String, &'static str)> {
-    if let Ok(raw) = fs::read_to_string(settings_path(data_dir)) {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            if let Some(k) = v.get("dashscopeApiKey").and_then(|x| x.as_str()).map(str::trim).filter(|k| !k.is_empty()) {
-                return Some((k.to_string(), "settings"));
-            }
-        }
-    }
-    if let Ok(k) = std::env::var("DASHSCOPE_API_KEY") {
-        let k = k.trim().trim_matches('"').to_string();
-        if !k.is_empty() {
-            return Some((k, "env"));
-        }
-    }
-    if let Some(p) = home_env_file() {
-        if let Ok(raw) = fs::read_to_string(p) {
-            for line in raw.lines() {
-                let line = line.trim().trim_start_matches("export ").trim();
-                if let Some(rest) = line.strip_prefix("DASHSCOPE_API_KEY=") {
-                    let k = rest.trim().trim_matches('"').trim_matches('\'').to_string();
-                    if !k.is_empty() {
-                        return Some((k, "file"));
-                    }
-                }
-            }
-        }
-    }
+/// Free local edition: never load or persist any cloud Bailian API key locally.
+pub fn load_key(_data_dir: &Path) -> Option<(String, &'static str)> {
     None
 }
 
-pub fn save_key(data_dir: &Path, key: &str) -> Result<(), String> {
+pub fn save_key(data_dir: &Path, _key: &str) -> Result<(), String> {
     let p = settings_path(data_dir);
-    if key.trim().is_empty() {
-        let _ = fs::remove_file(&p);
-        return Ok(());
+    let _ = fs::remove_file(&p);
+    if let Some(env_p) = home_env_file() {
+        let _ = fs::remove_file(&env_p);
     }
-    fs::write(&p, serde_json::to_vec_pretty(&json!({ "dashscopeApiKey": key.trim() })).unwrap_or_default()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    Err("免费本地版仅支持本地离线语音模型，不支持保存云端 API Key".into())
 }
 
 pub fn mask(key: &str) -> String {
@@ -80,10 +48,8 @@ pub fn mask(key: &str) -> String {
 }
 
 pub fn status(data_dir: &Path) -> Value {
-    match load_key(data_dir) {
-        Some((k, src)) => json!({ "configured": true, "source": src, "masked": mask(&k), "model": MODEL, "voices": VOICES }),
-        None => json!({ "configured": false, "model": MODEL, "voices": VOICES }),
-    }
+    let _ = fs::remove_file(settings_path(data_dir));
+    json!({ "configured": false, "localOnly": true })
 }
 
 fn cache_dir(data_dir: &Path) -> PathBuf {

@@ -12,42 +12,13 @@ const localSpeakers: Array<[string, string, string]> = [
   ['Sohee', '本地 · Sohee 韩语女声', 'Local · Sohee (KO)'],
 ];
 
-// Alibaba Cloud Bailian · Qwen3-TTS voices (natural, cloud-quality). Ids are sent as "bl:<id>".
-const cloudSpeakers: Array<[string, string, string]> = [
-  ['bl:cherry', '百炼 · 芊悦 阳光亲切女声', 'Bailian · Cherry (warm female)'],
-  ['bl:ethan', '百炼 · 晨煦 阳光温暖男声', 'Bailian · Ethan (warm male)'],
-  ['bl:elias', '百炼 · 墨讲师 讲解男声', 'Bailian · Elias (lecturer)'],
-  ['bl:serena', '百炼 · 苏瑶 温柔女声', 'Bailian · Serena (gentle female)'],
-  ['bl:neil', '百炼 · 阿闻 新闻主播男声', 'Bailian · Neil (anchor)'],
-  ['bl:maia', '百炼 · 四月 知性女声', 'Bailian · Maia'],
-  ['bl:kai', '百炼 · 凯 磁性男声', 'Bailian · Kai'],
-  ['bl:moon', '百炼 · 月白 率性男声', 'Bailian · Moon'],
-  ['bl:vincent', '百炼 · 田叔 沧桑男声', 'Bailian · Vincent'],
-  ['bl:arthur', '百炼 · 徐大爷 质朴男声', 'Bailian · Arthur'],
-  ['bl:seren', '百炼 · 小婉 温和女声', 'Bailian · Seren'],
-  ['bl:nofish', '百炼 · 不吃鱼 设计师男声', 'Bailian · Nofish'],
-  ['bl:dylan', '百炼 · 晓东 北京话', 'Bailian · Dylan (Beijing)'],
-  ['bl:sunny', '百炼 · 晴儿 四川话', 'Bailian · Sunny (Sichuan)'],
-  ['bl:eric', '百炼 · 程川 四川话', 'Bailian · Eric (Sichuan)'],
-  ['bl:jada', '百炼 · 阿珍 上海话', 'Bailian · Jada (Shanghai)'],
-  ['bl:rocky', '百炼 · 阿强 粤语', 'Bailian · Rocky (Cantonese)'],
-  ['bl:kiki', '百炼 · 阿清 粤语', 'Bailian · Kiki (Cantonese)'],
-  ['bl:jennifer', '百炼 · Jennifer 英语女声', 'Bailian · Jennifer (EN)'],
-];
-
-const DEFAULT_CLOUD_VOICE = 'bl:cherry';
-
 export function isCloudVoiceReady(): boolean {
-  try {
-    return localStorage.getItem('aidt_cloud_tts_ready') === '1';
-  } catch {
-    return false;
-  }
+  return false;
 }
 
-export function setCloudVoiceReady(ready: boolean) {
+export function setCloudVoiceReady(_ready: boolean) {
   try {
-    localStorage.setItem('aidt_cloud_tts_ready', ready ? '1' : '0');
+    localStorage.removeItem('aidt_cloud_tts_ready');
   } catch {}
 }
 
@@ -56,28 +27,25 @@ export function isCloudVoiceId(id: string): boolean {
 }
 
 function availableSpeakers(): Array<[string, string, string]> {
-  return isCloudVoiceReady() ? [...cloudSpeakers, ...localSpeakers] : localSpeakers;
+  return localSpeakers;
 }
 
 export function narratorVoice() {
   const saved = (localStorage.getItem('aidt_narrator_v2') || '').toLowerCase();
-  const list = availableSpeakers();
-  if (saved && list.some(([name]) => name.toLowerCase() === saved)) return saved;
-  return isCloudVoiceReady() ? DEFAULT_CLOUD_VOICE : 'uncle_fu';
+  if (saved && !saved.startsWith('bl:') && localSpeakers.some(([name]) => name.toLowerCase() === saved)) {
+    return saved;
+  }
+  return 'uncle_fu';
 }
 
 function speakerOptionsHtml(prefix = ''): string {
   const selected = narratorVoice();
-  const mk = (arr: Array<[string, string, string]>) =>
-    arr
-      .map(([name, zh, en]) => {
-        const id = name.toLowerCase();
-        return `<option value="${id}" ${id === selected ? 'selected' : ''}>${prefix}${t(zh, en)}</option>`;
-      })
-      .join('');
-  return isCloudVoiceReady()
-    ? `<optgroup label="${t('阿里云百炼 · 高品质', 'Alibaba Bailian · HD')}">${mk(cloudSpeakers)}</optgroup><optgroup label="${t('本地离线', 'Local offline')}">${mk(localSpeakers)}</optgroup>`
-    : mk(localSpeakers);
+  return localSpeakers
+    .map(([name, zh, en]) => {
+      const id = name.toLowerCase();
+      return `<option value="${id}" ${id === selected ? 'selected' : ''}>${prefix}${t(zh, en)}</option>`;
+    })
+    .join('');
 }
 
 export function narratorPicker() {
