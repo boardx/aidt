@@ -260,7 +260,6 @@ export function tScamper(zhMethod: string): string {
 }
 
 const MODEL_NAME_EN: Record<string, string> = {
-  'ollama:qwen2.5:1.5b': 'Qwen2.5 1.5B · Fast Lightweight Default',
   'sensevoice-small-int8': 'SenseVoice-Small INT8 (Built-in Offline Bilingual STT)',
   'qwen3-tts-q5-k': 'Qwen3-TTS Q5_K (Default Offline Neural TTS)',
   'forma-3d-engine': 'Forma + Sand3D (Built-in 3D CAD Engine)',
@@ -270,10 +269,6 @@ const MODEL_NAME_EN: Record<string, string> = {
 const MODEL_DESC_EN: Record<string, string> = {
   'ollama:hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M': 'Flagship balanced choice (Unsloth GGUF · 8K context) · ~6.6 GB',
   'ollama:qwen3.5:4b': 'Lower memory & latency (Official Ollama weights) · ~3.4 GB',
-  'ollama:qwen2.5:1.5b': 'Smallest default option (<1s latency · great for 8–12 GB RAM) · ~986 MB',
-  'ollama:qwen3.5:2b': 'Fast lightweight option (ideal for 8–12 GB RAM) · ~2.7 GB',
-  'ollama:mimo-v2.6:9b-q4_K_M': 'Reasoning-enhanced model (9B distilled) · ~6.6 GB',
-  'ollama:razoring/bonsai-2.5:27b': 'High-parameter advanced model (27B · requires 32 GB+ RAM) · ~8.3 GB',
   'ollama:qwen3.5:4b-mlx': 'Apple Silicon MLX-accelerated build · ~4.0 GB',
   'sensevoice-small-int8': 'Bundled with installer · 100% offline bilingual real-time speech recognition · CPU millisecond latency, no download needed',
   'qwen3-tts-q5-k': 'On-demand download · Open-source offline bilingual neural TTS (9 HD voices · Apache 2.0, default voice narrator)',

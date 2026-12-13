@@ -60,62 +60,6 @@ pub const CATALOG: &[CatalogItem] = &[
         recommended: true,
     },
     CatalogItem {
-        id: "ollama:qwen2.5:1.5b",
-        name: "Qwen2.5 1.5B · 极速轻量默认模型",
-        category: "llm",
-        category_label: "文本大模型 (Ollama)",
-        provider: "ollama",
-        ollama_model: "qwen2.5:1.5b",
-        repo: "",
-        local_subdir: "",
-        description: "最小开机默认推荐（响应 < 1 秒 · 适合快速问答与 8–12 GB 内存设备）· 约 986 MB",
-        size_label: "约 986 MB",
-        estimated_bytes: 1_033_895_936,
-        recommended: true,
-    },
-    CatalogItem {
-        id: "ollama:qwen3.5:2b",
-        name: "Qwen3.5 2B",
-        category: "llm",
-        category_label: "文本大模型 (Ollama)",
-        provider: "ollama",
-        ollama_model: "qwen3.5:2b",
-        repo: "",
-        local_subdir: "",
-        description: "轻量极速选项（适合 8–12 GB 内存设备）· 约 2.7 GB",
-        size_label: "约 2.7 GB",
-        estimated_bytes: 2_899_102_924,
-        recommended: false,
-    },
-    CatalogItem {
-        id: "ollama:mimo-v2.6:9b-q4_K_M",
-        name: "MiMo-V2.6-Distill-Qwen-9B · Q4_K_M",
-        category: "llm",
-        category_label: "文本大模型 (Ollama)",
-        provider: "ollama",
-        ollama_model: "mimo-v2.6:9b-q4_K_M",
-        repo: "",
-        local_subdir: "",
-        description: "推理增强模型（9B 蒸馏版）· 约 6.6 GB",
-        size_label: "约 6.6 GB",
-        estimated_bytes: 7_086_696_038,
-        recommended: false,
-    },
-    CatalogItem {
-        id: "ollama:razoring/bonsai-2.5:27b",
-        name: "Bonsai 2.5 27B",
-        category: "llm",
-        category_label: "文本大模型 (Ollama)",
-        provider: "ollama",
-        ollama_model: "razoring/bonsai-2.5:27b",
-        repo: "",
-        local_subdir: "",
-        description: "高参数进阶模型（27B · 适合 32 GB+ 内存）· 约 8.3 GB",
-        size_label: "约 8.3 GB",
-        estimated_bytes: 8_912_057_139,
-        recommended: false,
-    },
-    CatalogItem {
         id: "ollama:qwen3.5:4b-mlx",
         name: "Qwen3.5 4B MLX",
         category: "llm",
@@ -318,7 +262,7 @@ fn detect_hardware_recommendation_uncached() -> Value {
             "balanced",
             "均衡主流配置",
             primary,
-            "ollama:qwen3.5:2b",
+            "ollama:qwen3.5:4b",
             "flux2-klein-4b",
             if is_apple_silicon {
                 "Apple Silicon 统一内存 MLX 加速版，兼顾流畅响应与高质量中文对话。"
@@ -332,17 +276,27 @@ fn detect_hardware_recommendation_uncached() -> Value {
             ),
         )
     } else {
+        let primary = if is_apple_silicon {
+            "ollama:qwen3.5:4b-mlx"
+        } else {
+            "ollama:qwen3.5:4b"
+        };
+        let primary_label = if is_apple_silicon {
+            "Qwen3.5 4B MLX（约 4.0 GB）"
+        } else {
+            "Qwen3.5 4B（约 3.4 GB）"
+        };
         (
             "light",
             "轻量节能配置",
-            "ollama:qwen2.5:1.5b",
-            "ollama:qwen3.5:2b",
+            primary,
+            "ollama:qwen3.5:4b",
             "flux2-klein-4b",
-            "轻量内存设备首选极速 1.5B 模型（< 1 秒响应），确保多任务流畅不卡顿。",
+            "推荐 Qwen3.5 4B 轻量高效模型，兼顾流畅响应与高质量中文工作坊引导。",
             "推荐 FLUX.2 Klein 4B Q4（4 步极速出图，支持 CPU 卸载与瓦片解码，低内存也能稳定完成故事板与原型草图）。",
             format!(
-                "检测到本机为 {} · {} GB 内存，推荐安装 Qwen2.5 1.5B（文本）+ Qwen3-TTS Q5_K（语音播报）+ FLUX.2 Klein 4B Q4（图片）轻量组合。",
-                cpu_brand, memory_gb
+                "检测到本机为 {} · {} GB 内存，推荐安装 {}（文本）+ Qwen3-TTS Q5_K（语音播报）+ FLUX.2 Klein 4B Q4（图片）组合。",
+                cpu_brand, memory_gb, primary_label
             ),
         )
     };
@@ -711,6 +665,9 @@ impl ModelManager {
     }
 }
 
+const OSS_MODELS_BASE_URL: &str = "https://files.workspacex.cn/aidt/models";
+const OSS_OLLAMA_MANIFEST_URL: &str =
+    "https://files.workspacex.cn/aidt/models/ollama/models-manifest.json";
 const GITHUB_MODELS_MANIFEST_URL: &str =
     "https://github.com/boardx/aidt/releases/download/models-v1/models-manifest.json";
 
@@ -1069,6 +1026,286 @@ async fn try_pull_ollama_from_github(
     Ok(true)
 }
 
+/// Primary high-speed Ollama model download directly from Aliyun OSS (files.workspacex.cn)
+/// with HTTP Range resumable `.aidtpart` support.
+async fn try_pull_ollama_from_oss(
+    model_name: &str,
+    port: u16,
+    id: &str,
+    tasks: Arc<Mutex<HashMap<String, TaskState>>>,
+) -> Result<bool, String> {
+    let Some(ollama_dir) = resolve_ollama_models_dir() else {
+        return Ok(false);
+    };
+    let meta_client = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+        .user_agent("AIDT-ModelDownloader/2.2.78")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = match meta_client.get(OSS_OLLAMA_MANIFEST_URL).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(false),
+    };
+    let manifest: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Ok(false),
+    };
+    let Some(entry) = manifest.get("models").and_then(|m| m.get(model_name)) else {
+        return Ok(false);
+    };
+    let base_url = manifest
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://files.workspacex.cn/aidt/models/ollama")
+        .trim_end_matches('/');
+    let manifest_rel = entry
+        .get("manifestPath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let manifest_asset = entry
+        .get("manifestAsset")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let Some(blobs) = entry.get("blobs").and_then(|v| v.as_array()) else {
+        return Ok(false);
+    };
+    if manifest_rel.is_empty() || manifest_asset.is_empty() || blobs.is_empty() {
+        return Ok(false);
+    }
+
+    let total_bytes = entry
+        .get("totalBytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| {
+            blobs
+                .iter()
+                .filter_map(|b| b.get("size").and_then(|v| v.as_u64()))
+                .sum()
+        });
+
+    let blobs_dir = ollama_dir.join("blobs");
+    let manifest_file = ollama_dir.join("manifests").join(manifest_rel);
+    fs::create_dir_all(&blobs_dir).map_err(|e| format!("无法创建 Ollama blobs 目录：{e}"))?;
+    if let Some(parent) = manifest_file.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建 Ollama manifests 目录：{e}"))?;
+    }
+
+    let dl_client = Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .user_agent("AIDT-ModelDownloader/2.2.78")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut completed_bytes: u64 = 0;
+    let mut last_tick = Instant::now();
+    let mut last_bytes: u64 = 0;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.total_bytes = total_bytes;
+            st.current_file = format!("阿里云 OSS 极速节点已连接 · 准备下载 {model_name}…");
+        }
+    }
+
+    for blob in blobs {
+        let digest = blob.get("digest").and_then(|v| v.as_str()).unwrap_or("");
+        let expected_size = blob.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        let parts = blob.get("parts").and_then(|v| v.as_array());
+        if digest.is_empty() {
+            return Err("OSS 模型清单缺少校验摘要".to_string());
+        }
+        let blob_filename = digest.replace(':', "-");
+        let final_path = blobs_dir.join(&blob_filename);
+
+        if let Ok(meta) = fs::metadata(&final_path) {
+            if expected_size > 0 && meta.len() == expected_size {
+                completed_bytes = completed_bytes.saturating_add(expected_size);
+                let mut map = tasks.lock().await;
+                if let Some(st) = map.get_mut(id) {
+                    st.downloaded_bytes = completed_bytes.min(total_bytes);
+                }
+                continue;
+            }
+        }
+
+        let part_path = blobs_dir.join(format!("{blob_filename}.aidtpart"));
+        let part_names: Vec<String> = match parts {
+            Some(arr) if !arr.is_empty() => arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect(),
+            _ => vec![format!("blobs/{blob_filename}")],
+        };
+
+        // Single-file blob supports direct HTTP Range resume
+        if part_names.len() == 1 {
+            let rel = &part_names[0];
+            let existing_part = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            let url = format!("{base_url}/{rel}");
+            let mut req = dl_client.get(&url);
+            if existing_part > 0 && (expected_size == 0 || existing_part < expected_size) {
+                req = req.header("Range", format!("bytes={existing_part}-"));
+            }
+            let r = req
+                .send()
+                .await
+                .map_err(|e| format!("OSS 下载失败：{e}"))?;
+            let status = r.status();
+            let append_mode = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_part > 0;
+            if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+                return Err(format!("OSS 返回 HTTP {status} ({rel})"));
+            }
+            let mut out = if append_mode {
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&part_path)
+                    .await
+                    .map_err(|e| format!("无法写入本地模型缓存：{e}"))?
+            } else {
+                OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_path)
+                    .await
+                    .map_err(|e| format!("无法写入本地模型缓存：{e}"))?
+            };
+            if append_mode {
+                completed_bytes = completed_bytes.saturating_add(existing_part);
+                last_bytes = completed_bytes;
+            }
+            {
+                let mut map = tasks.lock().await;
+                if let Some(st) = map.get_mut(id) {
+                    st.current_file = format!("阿里云 OSS 极速下载 · {model_name}");
+                    st.downloaded_bytes = completed_bytes.min(total_bytes);
+                }
+            }
+            let mut stream = r.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk.map_err(|e| format!("OSS 下载流中断：{e}"))?;
+                out.write_all(&bytes)
+                    .await
+                    .map_err(|e| format!("写入本地模型文件失败：{e}"))?;
+                completed_bytes = completed_bytes.saturating_add(bytes.len() as u64);
+
+                let elapsed = last_tick.elapsed().as_secs_f64();
+                if elapsed >= 0.45 {
+                    let delta = completed_bytes.saturating_sub(last_bytes);
+                    let speed = (delta as f64 / elapsed) as u64;
+                    last_tick = Instant::now();
+                    last_bytes = completed_bytes;
+                    let mut map = tasks.lock().await;
+                    if let Some(st) = map.get_mut(id) {
+                        st.downloaded_bytes = completed_bytes.min(total_bytes);
+                        st.total_bytes = total_bytes;
+                        st.speed_bps = speed;
+                    }
+                }
+            }
+            out.flush().await.map_err(|e| format!("刷新模型缓存失败：{e}"))?;
+            drop(out);
+        } else {
+            let _ = fs::remove_file(&part_path);
+            let mut out = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&part_path)
+                .await
+                .map_err(|e| format!("无法写入本地模型缓存：{e}"))?;
+            let total_parts = part_names.len();
+            for (pi, part_name) in part_names.iter().enumerate() {
+                {
+                    let mut map = tasks.lock().await;
+                    if let Some(st) = map.get_mut(id) {
+                        st.current_file = format!("阿里云 OSS 极速下载 · {model_name}（第 {}/{total_parts} 段）", pi + 1);
+                    }
+                }
+                let url = format!("{base_url}/{part_name}");
+                let r = dl_client
+                    .get(&url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("OSS 分片下载失败：{e}"))?;
+                if !r.status().is_success() {
+                    return Err(format!("OSS 分片返回 HTTP {} ({part_name})", r.status()));
+                }
+                let mut stream = r.bytes_stream();
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk.map_err(|e| format!("OSS 下载流中断：{e}"))?;
+                    out.write_all(&bytes)
+                        .await
+                        .map_err(|e| format!("写入本地模型文件失败：{e}"))?;
+                    completed_bytes = completed_bytes.saturating_add(bytes.len() as u64);
+
+                    let elapsed = last_tick.elapsed().as_secs_f64();
+                    if elapsed >= 0.45 {
+                        let delta = completed_bytes.saturating_sub(last_bytes);
+                        let speed = (delta as f64 / elapsed) as u64;
+                        last_tick = Instant::now();
+                        last_bytes = completed_bytes;
+                        let mut map = tasks.lock().await;
+                        if let Some(st) = map.get_mut(id) {
+                            st.downloaded_bytes = completed_bytes.min(total_bytes);
+                            st.total_bytes = total_bytes;
+                            st.speed_bps = speed;
+                        }
+                    }
+                }
+            }
+            out.flush().await.map_err(|e| format!("刷新模型缓存失败：{e}"))?;
+            drop(out);
+        }
+
+        if expected_size > 0 {
+            let actual_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if actual_len != expected_size {
+                let _ = fs::remove_file(&part_path);
+                return Err(format!(
+                    "OSS 模型文件校验大小不一致（预期 {expected_size} 字节，实际 {actual_len} 字节）"
+                ));
+            }
+        }
+        fs::rename(&part_path, &final_path).map_err(|e| format!("保存 Ollama blob 失败：{e}"))?;
+    }
+
+    let manifest_url = format!("{base_url}/{manifest_asset}");
+    let m_resp = dl_client
+        .get(&manifest_url)
+        .send()
+        .await
+        .map_err(|e| format!("下载 OSS 模型清单失败：{e}"))?;
+    if !m_resp.status().is_success() {
+        return Err(format!("OSS 模型清单返回 HTTP {}", m_resp.status()));
+    }
+    let m_bytes = m_resp.bytes().await.map_err(|e| e.to_string())?;
+    fs::write(&manifest_file, &m_bytes).map_err(|e| format!("写入 Ollama 清单失败：{e}"))?;
+
+    let _ = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| Client::new())
+        .get(format!("http://127.0.0.1:{port}/api/tags"))
+        .send()
+        .await;
+
+    {
+        let mut map = tasks.lock().await;
+        if let Some(st) = map.get_mut(id) {
+            st.downloaded_bytes = total_bytes;
+            st.total_bytes = total_bytes;
+            st.speed_bps = 0;
+            st.current_file = format!("✓ 已通过阿里云 OSS 极速安装 {model_name}");
+        }
+    }
+    Ok(true)
+}
+
 async fn pull_ollama_model(
     model_name: &str,
     port: u16,
@@ -1083,7 +1320,20 @@ async fn pull_ollama_model(
         return Err(format!("自动启动本机 Ollama 失败：{start_err}"));
     }
 
-    // Try fast GitHub Releases mirror first; automatically fall back to Ollama registry if unavailable.
+    // 1. Primary: High-speed Aliyun OSS mirror (files.workspacex.cn/aidt/models/ollama)
+    match try_pull_ollama_from_oss(model_name, port, id, tasks.clone()).await {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("[models] OSS Ollama pull failed for {model_name}, falling back: {e}");
+            let mut map = tasks.lock().await;
+            if let Some(st) = map.get_mut(id) {
+                st.current_file = format!("OSS 加速源暂不可用，切换备用源拉取 {model_name}…");
+            }
+        }
+    }
+
+    // 2. Fallback: GitHub Releases mirror -> Ollama official registry
     match try_pull_ollama_from_github(model_name, port, id, tasks.clone()).await {
         Ok(true) => return Ok(()),
         Ok(false) => {}
@@ -1407,16 +1657,25 @@ async fn download_sdcpp_pack_resumable(
         let part_path = PathBuf::from(format!("{}.part", final_path.display()));
         let existing_part = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
 
-        let dl_url = format!("{mirror}/{repo}/resolve/main/{remote_rel}");
-        let mut req = client.get(&dl_url);
+        let oss_url = format!("{OSS_MODELS_BASE_URL}/{}/{local_name}", item.local_subdir);
+        let fallback_url = format!("{mirror}/{repo}/resolve/main/{remote_rel}");
+        let mut req = client.get(&oss_url);
         if existing_part > 0 {
             req = req.header("Range", format!("bytes={existing_part}-"));
         }
-
-        let res = req
-            .send()
-            .await
-            .map_err(|e| format!("下载 {local_name} 失败：{e}"))?;
+        let res = match req.send().await {
+            Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
+            _ => {
+                let mut fb_req = client.get(&fallback_url);
+                if existing_part > 0 {
+                    fb_req = fb_req.header("Range", format!("bytes={existing_part}-"));
+                }
+                fb_req
+                    .send()
+                    .await
+                    .map_err(|e| format!("下载 {local_name} 失败：{e}"))?
+            }
+        };
         let status = res.status();
         let append_mode = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_part > 0;
         if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -1552,19 +1811,33 @@ async fn download_qwen3_tts_pack_resumable(
         completed_prefix += runtime_expected_size;
     } else {
         let zip_path = target_dir.join(runtime_archive);
-        let zip_url = format!(
+        let oss_zip_url = format!("{OSS_MODELS_BASE_URL}/qwen3-tts-q5-k/{runtime_archive}");
+        let gh_zip_url = format!(
             "https://github.com/nyosegawa/speech.cpp/releases/download/v0.18.0/{runtime_archive}"
         );
-        download_single_file_resumable(
+        if download_single_file_resumable(
             &client,
-            &zip_url,
+            &oss_zip_url,
             &zip_path,
             runtime_archive,
             item.id,
             completed_prefix,
             &tasks,
         )
-        .await?;
+        .await
+        .is_err()
+        {
+            download_single_file_resumable(
+                &client,
+                &gh_zip_url,
+                &zip_path,
+                runtime_archive,
+                item.id,
+                completed_prefix,
+                &tasks,
+            )
+            .await?;
+        }
 
         {
             let mut map = tasks.lock().await;
@@ -1638,17 +1911,31 @@ async fn download_qwen3_tts_pack_resumable(
     let model_ready = model_path.is_file()
         && fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0) >= MODEL_EXPECTED_SIZE;
     if !model_ready {
-        let model_url = format!("{mirror}/{}/resolve/main/{MODEL_REMOTE_FILE}", item.repo);
-        download_single_file_resumable(
+        let oss_model_url = format!("{OSS_MODELS_BASE_URL}/qwen3-tts-q5-k/{MODEL_REMOTE_FILE}");
+        let hf_model_url = format!("{mirror}/{}/resolve/main/{MODEL_REMOTE_FILE}", item.repo);
+        if download_single_file_resumable(
             &client,
-            &model_url,
+            &oss_model_url,
             &model_path,
             MODEL_REMOTE_FILE,
             item.id,
             completed_prefix,
             &tasks,
         )
-        .await?;
+        .await
+        .is_err()
+        {
+            download_single_file_resumable(
+                &client,
+                &hf_model_url,
+                &model_path,
+                MODEL_REMOTE_FILE,
+                item.id,
+                completed_prefix,
+                &tasks,
+            )
+            .await?;
+        }
     }
 
     fs::write(

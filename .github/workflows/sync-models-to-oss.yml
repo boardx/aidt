@@ -1,0 +1,242 @@
+name: Sync AIDT Models to Aliyun OSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      ollama_models:
+        description: "Space-separated Ollama models to mirror to OSS"
+        required: false
+        default: "qwen3.5:4b hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M qwen3.5:4b-mlx"
+
+jobs:
+  sync-tts-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Qwen3-TTS & FLUX.2 Klein 4B and upload to Aliyun OSS
+        env:
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
+        run: |
+          python3 -m pip install --quiet oss2
+          python3 - <<'PY'
+          import os, subprocess, tempfile, oss2
+
+          ak = os.environ["OSS_AK"]
+          sk = os.environ["OSS_SK"]
+          sts = os.environ.get("OSS_STS", "").strip()
+          auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
+          bucket = oss2.Bucket(auth, "https://oss-accelerate.aliyuncs.com", "cn-boardx")
+
+          files = [
+              # Qwen3-TTS Q5_K runtimes (speech.cpp v0.18.0) + GGUF model
+              (
+                  "https://github.com/nyosegawa/speech.cpp/releases/download/v0.18.0/speech-0.18.0-macos-arm64-metal.zip",
+                  "aidt/models/qwen3-tts-q5-k/speech-0.18.0-macos-arm64-metal.zip",
+                  6791935,
+              ),
+              (
+                  "https://github.com/nyosegawa/speech.cpp/releases/download/v0.18.0/speech-0.18.0-windows-x64-vulkan.zip",
+                  "aidt/models/qwen3-tts-q5-k/speech-0.18.0-windows-x64-vulkan.zip",
+                  30192722,
+              ),
+              (
+                  "https://github.com/nyosegawa/speech.cpp/releases/download/v0.18.0/speech-0.18.0-linux-x64-cpu.zip",
+                  "aidt/models/qwen3-tts-q5-k/speech-0.18.0-linux-x64-cpu.zip",
+                  7130928,
+              ),
+              (
+                  "https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/resolve/main/Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf",
+                  "aidt/models/qwen3-tts-q5-k/Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf",
+                  873894144,
+              ),
+              # FLUX.2 Klein 4B Q4 pack
+              (
+                  "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/main/flux-2-klein-4b-Q4_K_M.gguf",
+                  "aidt/models/flux2-klein-4b/flux-2-klein-4b-Q4_K_M.gguf",
+                  2604311104,
+              ),
+              (
+                  "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                  "aidt/models/flux2-klein-4b/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                  2497281120,
+              ),
+              (
+                  "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+                  "aidt/models/flux2-klein-4b/flux2-vae.safetensors",
+                  336213556,
+              ),
+          ]
+
+          work = tempfile.mkdtemp(prefix="aidt-oss-sync-")
+          for url, key, expected_size in files:
+              try:
+                  meta = bucket.head_object(key)
+                  if meta.content_length >= expected_size:
+                      print(f"SKIP (already on OSS): {key} ({meta.content_length} bytes)", flush=True)
+                      continue
+              except oss2.exceptions.NoSuchKey:
+                  pass
+              local = os.path.join(work, os.path.basename(key))
+              print(f"Downloading {url} -> {local} ...", flush=True)
+              subprocess.run(["curl", "-fL", "--retry", "3", "-o", local, url], check=True)
+              sz = os.path.getsize(local)
+              print(f"Uploading {local} ({sz} bytes) -> oss://cn-boardx/{key} ...", flush=True)
+              oss2.resumable_upload(
+                  bucket,
+                  key,
+                  local,
+                  multipart_threshold=10 * 1024 * 1024,
+                  part_size=10 * 1024 * 1024,
+                  num_threads=16,
+              )
+              os.remove(local)
+              print(f"OK: https://files.workspacex.cn/{key}", flush=True)
+          PY
+
+  sync-ollama-models:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama --version
+
+      - name: Pull Ollama models and upload blobs + manifest to Aliyun OSS
+        env:
+          MODELS: ${{ github.event.inputs.ollama_models || 'qwen3.5:4b hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M qwen3.5:4b-mlx' }}
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
+        run: |
+          python3 -m pip install --quiet oss2
+          export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models"
+          mkdir -p "$OLLAMA_MODELS"
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 1
+          done
+          for m in $MODELS; do
+            echo "=== Pulling $m ==="
+            ollama pull "$m" || echo "WARN: failed to pull $m on Linux runner (will skip)"
+          done
+          python3 - <<'PY'
+          import json, os, re, oss2
+          from pathlib import Path
+
+          ak = os.environ["OSS_AK"]
+          sk = os.environ["OSS_SK"]
+          sts = os.environ.get("OSS_STS", "").strip()
+          auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
+          bucket = oss2.Bucket(auth, "https://oss-accelerate.aliyuncs.com", "cn-boardx")
+
+          ollama_dir = Path(os.environ["OLLAMA_MODELS"])
+          models = os.environ["MODELS"].split()
+
+          manifest_key = "aidt/models/ollama/models-manifest.json"
+          manifest_out = {
+              "baseUrl": "https://files.workspacex.cn/aidt/models/ollama",
+              "models": {},
+          }
+          try:
+              existing = bucket.get_object(manifest_key).read().decode("utf-8")
+              parsed = json.loads(existing)
+              if isinstance(parsed.get("models"), dict):
+                  manifest_out["models"].update(parsed["models"])
+          except Exception:
+              pass
+
+          def find_manifest_path(model_name: str):
+              name, tag = (model_name.split(":", 1) + ["latest"])[:2]
+              if "/" in name:
+                  parts = name.split("/")
+                  if "." in parts[0] or ":" in parts[0]:
+                      rel = Path(*parts) / tag
+                  else:
+                      rel = Path("registry.ollama.ai") / Path(*parts) / tag
+              else:
+                  rel = Path("registry.ollama.ai") / "library" / name / tag
+              full = ollama_dir / "manifests" / rel
+              if full.is_file():
+                  return rel.as_posix(), full
+              return None, None
+
+          uploaded_blobs = set()
+
+          for m in models:
+              rel_path, full_path = find_manifest_path(m)
+              if not full_path:
+                  print(f"SKIP {m}: manifest not found locally", flush=True)
+                  continue
+              data = json.loads(full_path.read_text(encoding="utf-8"))
+              safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", m)
+              manifest_asset = f"manifests/{safe_name}.json"
+              bucket.put_object(
+                  f"aidt/models/ollama/{manifest_asset}",
+                  full_path.read_bytes(),
+                  headers={"Content-Type": "application/json"},
+              )
+              blobs_meta = []
+              total_bytes = 0
+              layers = []
+              if isinstance(data.get("config"), dict):
+                  layers.append(data["config"])
+              layers.extend(data.get("layers", []))
+              seen_digests = set()
+              for layer in layers:
+                  digest = layer.get("digest", "")
+                  if not digest or digest in seen_digests:
+                      continue
+                  seen_digests.add(digest)
+                  blob_filename = digest.replace(":", "-")
+                  blob_path = ollama_dir / "blobs" / blob_filename
+                  if not blob_path.is_file():
+                      raise SystemExit(f"Missing blob {blob_path}")
+                  sz = blob_path.stat().st_size
+                  total_bytes += sz
+                  oss_blob_rel = f"blobs/{blob_filename}"
+                  oss_blob_key = f"aidt/models/ollama/{oss_blob_rel}"
+                  if blob_filename not in uploaded_blobs:
+                      need_upload = True
+                      try:
+                          meta = bucket.head_object(oss_blob_key)
+                          if meta.content_length == sz:
+                              print(f"SKIP blob (already on OSS): {blob_filename} ({sz} bytes)", flush=True)
+                              need_upload = False
+                      except oss2.exceptions.NoSuchKey:
+                          pass
+                      if need_upload:
+                          print(f"Uploading blob {blob_filename} ({sz} bytes) -> oss://cn-boardx/{oss_blob_key} ...", flush=True)
+                          oss2.resumable_upload(
+                              bucket,
+                              oss_blob_key,
+                              str(blob_path),
+                              multipart_threshold=10 * 1024 * 1024,
+                              part_size=10 * 1024 * 1024,
+                              num_threads=16,
+                          )
+                      uploaded_blobs.add(blob_filename)
+                  blobs_meta.append({
+                      "digest": digest,
+                      "size": sz,
+                      "parts": [oss_blob_rel],
+                  })
+              manifest_out["models"][m] = {
+                  "manifestPath": rel_path,
+                  "manifestAsset": manifest_asset,
+                  "totalBytes": total_bytes,
+                  "blobs": blobs_meta,
+              }
+              print(f"Indexed {m}: {total_bytes} bytes, {len(blobs_meta)} blobs", flush=True)
+
+          bucket.put_object(
+              manifest_key,
+              json.dumps(manifest_out, indent=2).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-cache",
+              },
+          )
+          print("Uploaded models-manifest.json OK!", flush=True)
+          PY
