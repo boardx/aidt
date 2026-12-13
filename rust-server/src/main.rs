@@ -1488,6 +1488,7 @@ async fn api_update_install(Json(body): Json<Value>) -> Response {
         let sh_quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let script = format!(
 r#"#!/bin/sh
+trap '' HUP TERM INT
 set -u
 DMG={dmg}
 TARGET_APP={target_app}
@@ -1507,12 +1508,12 @@ fallback_open() {{
   exit 1
 }}
 
-log "=== Start AIDT 1-click macOS self-update ==="
+log "=== Start AIDT 1-click macOS self-update (detached PID=$$) ==="
 log "DMG=$DMG TARGET_APP=$TARGET_APP"
-sleep 1
+sleep 0.5
 
 mkdir -p "$MNT"
-if ! hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >> "$LOG" 2>&1; then
+if ! hdiutil attach "$DMG" -nobrowse -readonly -noverify -mountpoint "$MNT" >> "$LOG" 2>&1; then
   log "hdiutil attach failed"
   fallback_open
 fi
@@ -1526,20 +1527,8 @@ if [ -z "$SRC_APP" ] || [ ! -d "$SRC_APP" ]; then
   fallback_open
 fi
 
-log "Quitting running AIDT.app gracefully..."
-osascript -e 'tell application id "cn.edu.cuc.aidt.workshop" to quit' >/dev/null 2>&1 || true
-for i in 1 2 3 4 5 6 7 8 9 10; do
-  if ! pgrep -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.5
-done
-pkill -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1 || true
-pkill -f "AIDT.app/Contents/Resources/runtime/aidt-server" >/dev/null 2>&1 || true
-sleep 0.6
-
 if [ -w "$TARGET_DIR" ]; then
-  log "Copying new app with ditto (direct write)..."
+  log "Staging new app with ditto BEFORE quitting old app..."
   rm -rf "$NEW_APP" "$BACKUP_APP"
   if ! ditto "$SRC_APP" "$NEW_APP" >> "$LOG" 2>&1; then
     log "ditto failed"
@@ -1547,6 +1536,20 @@ if [ -w "$TARGET_DIR" ]; then
     fallback_open
   fi
   xattr -cr "$NEW_APP" >/dev/null 2>&1 || true
+
+  log "Quitting running AIDT.app gracefully..."
+  osascript -e 'tell application id "cn.edu.cuc.aidt.workshop" to quit' >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ! pgrep -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.4
+  done
+  pkill -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1 || true
+  pkill -f "AIDT.app/Contents/Resources/runtime/aidt-server" >/dev/null 2>&1 || true
+  sleep 0.5
+
+  log "Swapping $TARGET_APP atomically..."
   if [ -d "$TARGET_APP" ]; then
     mv "$TARGET_APP" "$BACKUP_APP" >> "$LOG" 2>&1 || {{ rm -rf "$NEW_APP"; fallback_open; }}
   fi
@@ -1559,7 +1562,11 @@ if [ -w "$TARGET_DIR" ]; then
     fallback_open
   fi
 else
-  log "Target dir not writable; requesting native macOS admin authorization..."
+  log "Target dir not writable; quitting old app and requesting admin authorization..."
+  osascript -e 'tell application id "cn.edu.cuc.aidt.workshop" to quit' >/dev/null 2>&1 || true
+  sleep 1
+  pkill -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1 || true
+  pkill -f "AIDT.app/Contents/Resources/runtime/aidt-server" >/dev/null 2>&1 || true
   ADMIN_CMD="rm -rf '$NEW_APP' '$BACKUP_APP' && ditto '$SRC_APP' '$NEW_APP' && xattr -cr '$NEW_APP' && ( [ ! -d '$TARGET_APP' ] || mv '$TARGET_APP' '$BACKUP_APP' ) && mv '$NEW_APP' '$TARGET_APP' && rm -rf '$BACKUP_APP'"
   if ! osascript -e "do shell script \"$ADMIN_CMD\" with administrator privileges" >> "$LOG" 2>&1; then
     log "Admin install cancelled or failed"
@@ -1591,13 +1598,25 @@ rm -f "$0"
             let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
         }
 
-        let spawn_res = std::process::Command::new("/usr/bin/nohup")
-            .arg("/bin/sh")
-            .arg(&script_path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        // Double-fork + setsid via macOS built-in perl AND process_group(0) so the updater
+        // is completely detached in its own session (reparented to PID 1) and survives AIDT.app quitting!
+        let mut cmd = std::process::Command::new("/usr/bin/perl");
+        cmd.args([
+            "-MPOSIX=setsid",
+            "-e",
+            "my $p = fork(); exit 0 if $p; setsid(); my $p2 = fork(); exit 0 if $p2; open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec @ARGV;",
+            "/bin/sh",
+            &script_path,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let spawn_res = cmd.spawn();
 
         if let Err(e) = spawn_res {
             return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动自动更新进程：{e}"));
@@ -1621,13 +1640,18 @@ rm -f "$0"
             return Json(json!({ "ok": true, "autoInstall": false, "filePath": file_path, "platform": current_platform_key() })).into_response();
         }
 
-        // Detect installed AIDT.exe path so we can automatically relaunch after silent Inno Setup upgrade
+        // Detect installed aidt-launcher.exe path so we can automatically relaunch after silent Inno Setup upgrade
         let mut target_exe = String::new();
         if let Ok(exe) = std::env::current_exe() {
             for anc in exe.ancestors().take(4) {
-                let cand = anc.join("AIDT.exe");
-                if cand.is_file() {
-                    target_exe = cand.to_string_lossy().to_string();
+                for name in ["aidt-launcher.exe", "AIDT.exe"] {
+                    let cand = anc.join(name);
+                    if cand.is_file() {
+                        target_exe = cand.to_string_lossy().to_string();
+                        break;
+                    }
+                }
+                if !target_exe.is_empty() {
                     break;
                 }
             }
@@ -1639,18 +1663,24 @@ rm -f "$0"
 setlocal\r\n\
 set \"INSTALLER={installer}\"\r\n\
 set \"TARGET_EXE={target_exe}\"\r\n\
+set \"LOG=%TEMP%\\aidt-auto-update.log\"\r\n\
+echo [%DATE% %TIME%] Start AIDT Windows silent self-update >> \"%LOG%\"\r\n\
 timeout /t 2 /nobreak >nul\r\n\
-taskkill /IM AIDT.exe /F >nul 2>&1\r\n\
+taskkill /IM aidt-launcher.exe /F >nul 2>&1\r\n\
 taskkill /IM aidt-server.exe /F >nul 2>&1\r\n\
+taskkill /IM ollama.exe /F >nul 2>&1\r\n\
 timeout /t 1 /nobreak >nul\r\n\
 \"%INSTALLER%\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /SP-\r\n\
+echo [%DATE% %TIME%] Installer exit code: %ERRORLEVEL% >> \"%LOG%\"\r\n\
+timeout /t 1 /nobreak >nul\r\n\
 if not \"%TARGET_EXE%\"==\"\" if exist \"%TARGET_EXE%\" (\r\n\
   start \"\" \"%TARGET_EXE%\"\r\n\
-) else if exist \"%LOCALAPPDATA%\\Programs\\AIDT\\AIDT.exe\" (\r\n\
-  start \"\" \"%LOCALAPPDATA%\\Programs\\AIDT\\AIDT.exe\"\r\n\
-) else if exist \"%ProgramFiles%\\AIDT\\AIDT.exe\" (\r\n\
-  start \"\" \"%ProgramFiles%\\AIDT\\AIDT.exe\"\r\n\
+) else if exist \"%LOCALAPPDATA%\\Programs\\AIDT\\aidt-launcher.exe\" (\r\n\
+  start \"\" \"%LOCALAPPDATA%\\Programs\\AIDT\\aidt-launcher.exe\"\r\n\
+) else if exist \"%ProgramFiles%\\AIDT\\aidt-launcher.exe\" (\r\n\
+  start \"\" \"%ProgramFiles%\\AIDT\\aidt-launcher.exe\"\r\n\
 )\r\n\
+echo [%DATE% %TIME%] Relaunched AIDT >> \"%LOG%\"\r\n\
 del /f /q \"%~f0\" >nul 2>&1\r\n",
             installer = file_path,
             target_exe = target_exe,
@@ -1658,8 +1688,16 @@ del /f /q \"%~f0\" >nul 2>&1\r\n",
         if let Err(e) = std::fs::write(&bat_path, bat_script) {
             return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法创建 Windows 自动升级脚本：{e}"));
         }
-        let res = std::process::Command::new("cmd")
-            .args(["/C", "start", "/B", "", "cmd", "/C", &bat_path.to_string_lossy()])
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let res = std::process::Command::new("cmd.exe")
+            .args(["/C", &bat_path.to_string_lossy()])
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn();
         if let Err(e) = res {
             return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动静默自动升级：{e}"));
