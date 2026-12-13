@@ -235,16 +235,13 @@ function openUpdateModal() {
     try {
       await api('/api/update/install', { method: 'POST', body: JSON.stringify({ reveal }) });
       if (!reveal) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = t('⏳ 正在自动安装并重启…', '⏳ Installing & Restarting…');
         doneTip.style.display = 'block';
-        doneTip.innerHTML = isMac
-          ? t(
-              '<strong>✓ 安装包已自动打开！</strong><br/>请在弹出的窗口中将 <b>AIDT.app</b> 拖入「应用程序」文件夹替换旧版，重新打开即可完成升级（已下载的本地模型与工作坊数据 100% 自动保留，无需重新下载模型）。',
-              '<strong>✓ Installer opened!</strong><br/>Drag <b>AIDT.app</b> into Applications to replace the previous version, then relaunch (all downloaded AI models & workshops are preserved).'
-            )
-          : t(
-              '<strong>✓ Windows 安装向导已自动启动！</strong><br/>请按向导提示点击「下一步」覆盖安装即可无缝完成升级（已下载的本地模型与工作坊数据 100% 自动保留，无需重新下载模型）。',
-              '<strong>✓ Windows Setup launched!</strong><br/>Follow the wizard prompts to upgrade in place (all downloaded AI models & workshops are preserved).'
-            );
+        doneTip.innerHTML = t(
+          '<strong>✓ 正在全自动安装新版并重启 AIDT！</strong><br/>无需手动退出、无需拖拽或点击「下一步」，系统将在 <b>3–10 秒</b>内自动替换新版并重新打开（所有本地模型与工作坊数据 100% 自动保留）。',
+          '<strong>✓ Installing update & restarting AIDT automatically!</strong><br/>No manual quit, drag, or wizard clicks needed — AIDT will replace itself and relaunch in <b>3–10 seconds</b> (all local AI models & workshops are preserved).'
+        );
       }
     } catch (err) {
       errTip.style.display = 'block';
@@ -273,7 +270,7 @@ function openUpdateModal() {
       fillEl.style.width = '100%';
       bytesTxt.textContent = st.filePath ? `${t('保存位置：', 'Saved to: ')}${st.filePath}` : '';
       actionBtn.disabled = false;
-      actionBtn.textContent = isMac ? t('📦 打开 DMG 完成升级', '📦 Open DMG to Upgrade') : t('⚙️ 启动安装向导完成升级', '⚙️ Launch Installer');
+      actionBtn.textContent = t('🚀 一键自动安装并重启', '🚀 Install & Restart Now');
       revealBtn.hidden = false;
       if (updatePollTimer !== null) {
         window.clearInterval(updatePollTimer);

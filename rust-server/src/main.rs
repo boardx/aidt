@@ -1549,15 +1549,156 @@ async fn api_update_install(Json(body): Json<Value>) -> Response {
 
     #[cfg(target_os = "macos")]
     {
-        let mut cmd = std::process::Command::new("open");
         if reveal_only {
-            cmd.arg("-R").arg(&file_path);
-        } else {
-            cmd.arg(&file_path);
+            if let Err(e) = std::process::Command::new("open").arg("-R").arg(&file_path).spawn() {
+                return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法打开所在文件夹：{e}"));
+            }
+            return Json(json!({ "ok": true, "autoInstall": false, "filePath": file_path, "platform": current_platform_key() })).into_response();
         }
-        if let Err(e) = cmd.spawn() {
-            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法打开安装包：{e}"));
+
+        // Detect currently running .app bundle (e.g. /Applications/AIDT.app), fallback to /Applications/AIDT.app
+        let mut target_app = std::path::PathBuf::from("/Applications/AIDT.app");
+        if let Ok(exe) = std::env::current_exe() {
+            for anc in exe.ancestors() {
+                if anc.extension().and_then(|e| e.to_str()) == Some("app") {
+                    target_app = anc.to_path_buf();
+                    break;
+                }
+            }
         }
+        let target_app_str = target_app.to_string_lossy().to_string();
+        let target_dir_str = target_app
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "/Applications".to_string());
+        let pid = std::process::id();
+        let script_path = format!("/tmp/aidt-auto-update-{pid}.sh");
+
+        let sh_quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let script = format!(
+r#"#!/bin/sh
+set -u
+DMG={dmg}
+TARGET_APP={target_app}
+TARGET_DIR={target_dir}
+MNT="/tmp/aidt-upd-mnt-$$"
+NEW_APP="$TARGET_DIR/.AIDT.app.new.$$"
+BACKUP_APP="$TARGET_DIR/.AIDT.app.old.$$"
+LOG="/tmp/aidt-auto-update.log"
+
+log() {{ printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$1" >> "$LOG"; }}
+fallback_open() {{
+  log "Fallback: opening DMG manually"
+  hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+  rmdir "$MNT" >/dev/null 2>&1 || true
+  open "$DMG" >/dev/null 2>&1 || true
+  rm -f "$0"
+  exit 1
+}}
+
+log "=== Start AIDT 1-click macOS self-update ==="
+log "DMG=$DMG TARGET_APP=$TARGET_APP"
+sleep 1
+
+mkdir -p "$MNT"
+if ! hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >> "$LOG" 2>&1; then
+  log "hdiutil attach failed"
+  fallback_open
+fi
+
+SRC_APP="$MNT/AIDT.app"
+if [ ! -d "$SRC_APP" ]; then
+  SRC_APP=$(find "$MNT" -maxdepth 2 -name "*.app" -type d | head -n 1)
+fi
+if [ -z "$SRC_APP" ] || [ ! -d "$SRC_APP" ]; then
+  log "No .app found inside DMG"
+  fallback_open
+fi
+
+log "Quitting running AIDT.app gracefully..."
+osascript -e 'tell application id "cn.edu.cuc.aidt.workshop" to quit' >/dev/null 2>&1 || true
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if ! pgrep -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+pkill -f "AIDT.app/Contents/MacOS/AIDT" >/dev/null 2>&1 || true
+pkill -f "AIDT.app/Contents/Resources/runtime/aidt-server" >/dev/null 2>&1 || true
+sleep 0.6
+
+if [ -w "$TARGET_DIR" ]; then
+  log "Copying new app with ditto (direct write)..."
+  rm -rf "$NEW_APP" "$BACKUP_APP"
+  if ! ditto "$SRC_APP" "$NEW_APP" >> "$LOG" 2>&1; then
+    log "ditto failed"
+    rm -rf "$NEW_APP"
+    fallback_open
+  fi
+  xattr -cr "$NEW_APP" >/dev/null 2>&1 || true
+  if [ -d "$TARGET_APP" ]; then
+    mv "$TARGET_APP" "$BACKUP_APP" >> "$LOG" 2>&1 || {{ rm -rf "$NEW_APP"; fallback_open; }}
+  fi
+  if mv "$NEW_APP" "$TARGET_APP" >> "$LOG" 2>&1; then
+    rm -rf "$BACKUP_APP" >/dev/null 2>&1 || true
+  else
+    log "Atomic swap failed, restoring backup"
+    [ -d "$BACKUP_APP" ] && mv "$BACKUP_APP" "$TARGET_APP" >/dev/null 2>&1 || true
+    rm -rf "$NEW_APP"
+    fallback_open
+  fi
+else
+  log "Target dir not writable; requesting native macOS admin authorization..."
+  ADMIN_CMD="rm -rf '$NEW_APP' '$BACKUP_APP' && ditto '$SRC_APP' '$NEW_APP' && xattr -cr '$NEW_APP' && ( [ ! -d '$TARGET_APP' ] || mv '$TARGET_APP' '$BACKUP_APP' ) && mv '$NEW_APP' '$TARGET_APP' && rm -rf '$BACKUP_APP'"
+  if ! osascript -e "do shell script \"$ADMIN_CMD\" with administrator privileges" >> "$LOG" 2>&1; then
+    log "Admin install cancelled or failed"
+    fallback_open
+  fi
+fi
+
+log "Detaching DMG..."
+hdiutil detach "$MNT" -force >> "$LOG" 2>&1 || true
+rmdir "$MNT" >/dev/null 2>&1 || true
+
+log "Relaunching updated $TARGET_APP..."
+sleep 0.5
+open -n "$TARGET_APP" >> "$LOG" 2>&1 || open "$TARGET_APP" >> "$LOG" 2>&1 || true
+log "=== Self-update complete! ==="
+rm -f "$0"
+"#,
+            dmg = sh_quote(&file_path),
+            target_app = sh_quote(&target_app_str),
+            target_dir = sh_quote(&target_dir_str),
+        );
+
+        if let Err(e) = std::fs::write(&script_path, script) {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法创建自动更新脚本：{e}"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
+        }
+
+        let spawn_res = std::process::Command::new("/usr/bin/nohup")
+            .arg("/bin/sh")
+            .arg(&script_path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+
+        if let Err(e) = spawn_res {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动自动更新进程：{e}"));
+        }
+
+        return Json(json!({
+            "ok": true,
+            "autoInstall": true,
+            "targetApp": target_app_str,
+            "filePath": file_path,
+            "platform": current_platform_key()
+        })).into_response();
     }
 
     #[cfg(target_os = "windows")]
@@ -1566,14 +1707,58 @@ async fn api_update_install(Json(body): Json<Value>) -> Response {
             let _ = std::process::Command::new("explorer")
                 .arg(format!("/select,{}", file_path))
                 .spawn();
-        } else {
-            let res = std::process::Command::new("cmd")
-                .args(["/C", "start", "", &file_path])
-                .spawn();
-            if let Err(e) = res {
-                return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动安装向导：{e}"));
+            return Json(json!({ "ok": true, "autoInstall": false, "filePath": file_path, "platform": current_platform_key() })).into_response();
+        }
+
+        // Detect installed AIDT.exe path so we can automatically relaunch after silent Inno Setup upgrade
+        let mut target_exe = String::new();
+        if let Ok(exe) = std::env::current_exe() {
+            for anc in exe.ancestors().take(4) {
+                let cand = anc.join("AIDT.exe");
+                if cand.is_file() {
+                    target_exe = cand.to_string_lossy().to_string();
+                    break;
+                }
             }
         }
+        let pid = std::process::id();
+        let bat_path = std::env::temp_dir().join(format!("aidt-auto-update-{pid}.cmd"));
+        let bat_script = format!(
+"@echo off\r\n\
+setlocal\r\n\
+set \"INSTALLER={installer}\"\r\n\
+set \"TARGET_EXE={target_exe}\"\r\n\
+timeout /t 2 /nobreak >nul\r\n\
+taskkill /IM AIDT.exe /F >nul 2>&1\r\n\
+taskkill /IM aidt-server.exe /F >nul 2>&1\r\n\
+timeout /t 1 /nobreak >nul\r\n\
+\"%INSTALLER%\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /SP-\r\n\
+if not \"%TARGET_EXE%\"==\"\" if exist \"%TARGET_EXE%\" (\r\n\
+  start \"\" \"%TARGET_EXE%\"\r\n\
+) else if exist \"%LOCALAPPDATA%\\Programs\\AIDT\\AIDT.exe\" (\r\n\
+  start \"\" \"%LOCALAPPDATA%\\Programs\\AIDT\\AIDT.exe\"\r\n\
+) else if exist \"%ProgramFiles%\\AIDT\\AIDT.exe\" (\r\n\
+  start \"\" \"%ProgramFiles%\\AIDT\\AIDT.exe\"\r\n\
+)\r\n\
+del /f /q \"%~f0\" >nul 2>&1\r\n",
+            installer = file_path,
+            target_exe = target_exe,
+        );
+        if let Err(e) = std::fs::write(&bat_path, bat_script) {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法创建 Windows 自动升级脚本：{e}"));
+        }
+        let res = std::process::Command::new("cmd")
+            .args(["/C", "start", "/B", "", "cmd", "/C", &bat_path.to_string_lossy()])
+            .spawn();
+        if let Err(e) = res {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法启动静默自动升级：{e}"));
+        }
+        return Json(json!({
+            "ok": true,
+            "autoInstall": true,
+            "filePath": file_path,
+            "platform": current_platform_key()
+        })).into_response();
     }
 
     Json(json!({ "ok": true, "filePath": file_path, "platform": current_platform_key() })).into_response()
