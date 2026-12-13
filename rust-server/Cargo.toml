@@ -1,6 +1,6 @@
 [package]
 name = "aidt-server"
-version = "2.2.73"
+version = "2.2.74"
 edition = "2021"
 
 [dependencies]

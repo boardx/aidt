@@ -262,7 +262,7 @@ export function tScamper(zhMethod: string): string {
 const MODEL_NAME_EN: Record<string, string> = {
   'ollama:qwen2.5:1.5b': 'Qwen2.5 1.5B · Fast Lightweight Default',
   'sensevoice-small-int8': 'SenseVoice-Small INT8 (Built-in Offline Bilingual STT)',
-  'qwen3-tts-q5-k': 'Qwen3-TTS Q5_K (Open-Source Neural TTS)',
+  'qwen3-tts-q5-k': 'Built-in Offline System Voice (TTS)',
   'forma-3d-engine': 'Forma + Sand3D (Built-in 3D CAD Engine)',
   'z-image-turbo': 'Z-Image-Turbo Q4 (stable-diffusion.cpp · HD Flagship)',
   'flux2-klein-4b': 'FLUX.2 Klein 4B Q4 (stable-diffusion.cpp · 4-Step Fast)',
@@ -278,7 +278,7 @@ const MODEL_DESC_EN: Record<string, string> = {
   'ollama:razoring/bonsai-2.5:27b': 'High-parameter advanced model (27B · requires 32 GB+ RAM) · ~8.3 GB',
   'ollama:qwen3.5:4b-mlx': 'Apple Silicon MLX-accelerated build · ~4.0 GB',
   'sensevoice-small-int8': 'Bundled with installer · 100% offline bilingual real-time speech recognition · CPU millisecond latency, no download needed',
-  'qwen3-tts-q5-k': 'Bundled open-source neural voice synthesis (Dylan / Vivian · Apache 2.0)',
+  'qwen3-tts-q5-k': 'System built-in offline bilingual narration (272 Learning Center micro-lesson audio tracks bundled, no download needed)',
   'forma-3d-engine': 'Bundled with installer · 1.7 MB pure-Rust GPU-free 3D modeling (8 Sand3D templates · GLB & 3D-printable STL export)',
   'z-image-turbo': 'Optional on-demand download · Tongyi Z-Image-Turbo Q4_K + Qwen3-4B encoder + AE VAE · 8-step HD storyboards & portraits via stable-diffusion.cpp (no Python) · ~6.25 GB',
   'flux2-klein-4b': 'Optional on-demand download · Black Forest Labs FLUX.2 Klein 4B Q4_K_M + Qwen3-4B encoder + FLUX.2 VAE · 4-step fast generation via stable-diffusion.cpp · ~5.06 GB',
@@ -298,6 +298,7 @@ export function tModelDesc(id: string, fallbackZh: string): string {
 export function tSizeLabel(zh: string): string {
   if (!isEn() || !zh) return zh;
   return zh
+    .replace(/系统内置/g, 'System Built-in')
     .replace(/已内置\s*·\s*/g, 'Built-in · ')
     .replace(/已内置/g, 'Built-in')
     .replace(/约\s*/g, '~');

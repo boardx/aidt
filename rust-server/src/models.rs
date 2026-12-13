@@ -561,21 +561,25 @@ impl ModelManager {
                             downloaded = total;
                             local_path = "内置 Forma 0.4.4 + Sand3D 模板库".to_string();
                         }
-                    } else if is_windows && !qwen_bundled {
+                    } else if !qwen_bundled {
                         installed = true;
                         status = "completed".to_string();
                         downloaded = total;
-                        display_name = "Windows 原生中文语音播报 (SAPI)";
-                        display_desc = "Windows 系统已内置中文语音播报（学习中心 40 条微课已内置高保真离线音频，无需额外安装）";
-                        display_size = "系统内置";
-                        local_path = "Windows 系统原生语音 + 内置微课离线音频".to_string();
-                    } else {
-                        installed = qwen_bundled;
-                        if installed {
-                            status = "completed".to_string();
-                            downloaded = total;
-                            local_path = "内置 Qwen3-TTS Q5_K 运行时".to_string();
+                        if is_windows {
+                            display_name = "Windows 原生中英语音播报 (SAPI)";
+                            display_desc = "Windows 系统已内置离线中英语音播报（学习中心 272 条微课已内置高保真离线音频，无需额外安装）";
+                            local_path = "Windows 系统原生语音 + 内置微课离线音频".to_string();
+                        } else {
+                            display_name = "macOS 原生中英语音播报 (系统内置)";
+                            display_desc = "macOS 系统已内置离线中英语音播报（学习中心 272 条微课已内置高保真离线音频，无需额外安装）";
+                            local_path = "macOS 系统原生语音 + 内置微课离线音频".to_string();
                         }
+                        display_size = "系统内置";
+                    } else {
+                        installed = true;
+                        status = "completed".to_string();
+                        downloaded = total;
+                        local_path = "内置 Qwen3-TTS Q5_K 运行时".to_string();
                     }
                 } else {
                     let dir = models_dir.join(item.local_subdir);
