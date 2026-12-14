@@ -1,5 +1,7 @@
 import { getSpeechLocale, t } from './i18n';
 
+let qwenTtsMissingNotified = false;
+
 const localSpeakers: Array<[string, string, string]> = [
   ['Uncle_Fu', '本地 · Uncle Fu 醇厚男声', 'Local · Uncle Fu (ZH)'],
   ['Eric', '本地 · Eric 四川话男声', 'Local · Eric Sichuan'],
@@ -302,12 +304,15 @@ export class FacilitatorVoiceController {
       } else {
         const errData = await res.json().catch(() => null);
         if (errData?.code === 'QWEN_TTS_NOT_INSTALLED') {
-          this.callbacks.onError(
-            t(
-              '尚未下载默认语音引擎 Qwen3-TTS Q5_K，请前往「模型管理」下载后即可播报。',
-              'Default TTS engine Qwen3-TTS Q5_K is not downloaded yet. Please download it in Model Manager.'
-            )
-          );
+          if (!qwenTtsMissingNotified) {
+            qwenTtsMissingNotified = true;
+            this.callbacks.onError(
+              t(
+                '尚未下载默认语音引擎 Qwen3-TTS Q5_K，请前往「模型管理」下载后即可播报。',
+                'Default TTS engine Qwen3-TTS Q5_K is not downloaded yet. Please download it in Model Manager.'
+              )
+            );
+          }
           this.speaking = false;
           this.syncNativeMute();
           this.callbacks.onState(this.active ? 'listening' : 'idle');

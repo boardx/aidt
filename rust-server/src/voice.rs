@@ -289,18 +289,26 @@ pub async fn transcribe_local_audio_with_lang(
             }
         }
         if !converted {
-            if let Ok(st) = Command::new("ffmpeg")
-                .args(["-y", "-i"])
-                .arg(&tmp_raw)
-                .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
-                .arg(&tmp_wav)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-            {
-                if st.success() && tmp_wav.is_file() {
-                    converted = true;
+            let ffmpeg_candidates: &[&str] = if cfg!(target_os = "macos") {
+                &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg"]
+            } else {
+                &["ffmpeg"]
+            };
+            for ff in ffmpeg_candidates {
+                if let Ok(st) = Command::new(ff)
+                    .args(["-y", "-i"])
+                    .arg(&tmp_raw)
+                    .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+                    .arg(&tmp_wav)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    if st.success() && tmp_wav.is_file() {
+                        converted = true;
+                        break;
+                    }
                 }
             }
         }

@@ -549,20 +549,60 @@ async fn api_image_test_sync(
     } else {
         "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space. A ceramic coffee cup and an open sketchbook resting on a simple wooden table beside a window, clean contours and open white space.".to_string()
     };
-    let prompt = prompt_owned.as_str();
-    let seed_opt = if custom_prompt.is_empty() { Some(42) } else { None };
-    let steps = body.get("steps").and_then(|v| v.as_u64()).map(|s| s.clamp(2, 12) as i64).unwrap_or(4);
-    let width = body.get("width").and_then(|v| v.as_u64()).map(|w| ((w.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
-    let height = body.get("height").and_then(|v| v.as_u64()).map(|h| ((h.clamp(256, 1024) / 64) * 64) as i64).unwrap_or(512);
+    let prompt_prefix = body
+        .get("promptPrefix")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let negative_prompt = body
+        .get("negativePrompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let final_prompt = if !prompt_prefix.is_empty() && project_name.is_empty() {
+        format!("{prompt_prefix}, {prompt_owned}")
+    } else {
+        prompt_owned
+    };
+    let prompt = final_prompt.as_str();
+    let body_seed = body.get("seed").and_then(|v| v.as_i64()).filter(|&s| s >= 0);
+    let seed_opt = if body_seed.is_some() {
+        body_seed
+    } else if custom_prompt.is_empty() && project_name.is_empty() {
+        Some(42)
+    } else {
+        None
+    };
+    let steps = body
+        .get("steps")
+        .and_then(|v| v.as_u64())
+        .map(|s| s.clamp(1, 20) as i64)
+        .unwrap_or(4);
+    let cfg_scale = body
+        .get("guidanceScale")
+        .or_else(|| body.get("cfgScale"))
+        .and_then(|v| v.as_f64())
+        .map(|c| c.clamp(0.5, 15.0))
+        .unwrap_or(1.0);
+    let width = body
+        .get("width")
+        .and_then(|v| v.as_u64())
+        .map(|w| ((w.clamp(256, 1280) / 64) * 64) as i64)
+        .unwrap_or(512);
+    let height = body
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .map(|h| ((h.clamp(256, 1280) / 64) * 64) as i64)
+        .unwrap_or(512);
     match image::generate_with_flux2_klein(
         &state.store.root_dir,
         models_dir,
         prompt,
-        "",
+        negative_prompt,
         width,
         height,
         steps,
-        1.0,
+        cfg_scale,
         seed_opt,
         None,
         0.75,
@@ -578,7 +618,7 @@ async fn api_image_test_sync(
                 "elapsedMs": val.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0),
                 "model": model_name,
                 "device": val.get("device").and_then(|v| v.as_str()).unwrap_or("Local GPU/CPU"),
-                "message": format!("{model_name} 生图测试通过！")
+                "message": format!("{model_name} 生图测试通过（{width}×{height} · {steps}步 · CFG {cfg_scale:.1}）")
             }))
             .into_response()
         }
@@ -1919,10 +1959,24 @@ async fn api_step4_generate_image_sync(
         .and_then(|p| p.get("height"))
         .and_then(|v| v.as_i64())
         .filter(|&h| h > 0);
-    let seed = sd_obj
+    let existing_gallery_len = ws
+        .pointer("/steps/4/prototypeGallery")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let raw_seed = sd_obj
         .and_then(|p| p.get("seed"))
         .and_then(|v| v.as_i64())
         .filter(|&s| s >= 0);
+    let seed = match raw_seed {
+        Some(s) if existing_gallery_len == 0 || s != 42 => Some(s),
+        _ if existing_gallery_len > 0 => Some(
+            ((chrono::Utc::now().timestamp_millis() as i64).abs() % 900_000)
+                + 1000
+                + (existing_gallery_len as i64) * 7919,
+        ),
+        other => other,
+    };
     let prompt_prefix = sd_obj
         .and_then(|p| p.get("promptPrefix"))
         .and_then(|v| v.as_str())
@@ -1980,6 +2034,9 @@ async fn api_step4_generate_image_sync(
     .await
     {
         Ok(res) => {
+            if let Some(latest) = state.store.load_workshop(&id) {
+                ws = latest;
+            }
             let data_url = res.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let prompt = res.get("englishPrompt").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let elapsed = res.get("elapsedMs").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -2015,22 +2072,22 @@ async fn api_step4_generate_image_sync(
             }
             if ws.pointer("/steps/4/fields/展示图说明").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                 let desc_auto = if !iteration_note.is_empty() {
-                    format!("SD 1.5 + LCM 生成原型 V{next_ver}（{scenario} / {style}）：{iteration_note}")
+                    format!("FLUX.2 Klein 4B 生成原型 V{next_ver}（{scenario} / {style}）：{iteration_note}")
                 } else {
-                    format!("SD 1.5 + LCM 生成原型 V{next_ver}（场景：{scenario} · 风格：{style}）")
+                    format!("FLUX.2 Klein 4B 生成原型 V{next_ver}（场景：{scenario} · 风格：{style}）")
                 };
                 ws["steps"][4]["fields"]["展示图说明"] = json!(desc_auto);
             }
             ws["steps"][4]["canConfirm"] = json!(true);
             if let Some(notes) = ws.pointer_mut("/steps/4/notes").and_then(|v| v.as_array_mut()) {
                 let user_label = if !iteration_note.is_empty() {
-                    format!("🎨 SD 迭代原型 V{next_ver}：{iteration_note}")
+                    format!("🎨 FLUX.2 迭代原型 V{next_ver}：{iteration_note}")
                 } else {
-                    format!("🎨 使用本地 SD 1.5 + LCM 生成原型 V{next_ver}（{scenario} · {style}）")
+                    format!("🎨 使用本地 FLUX.2 Klein 4B 生成原型 V{next_ver}（{scenario} · {style}）")
                 };
                 notes.push(json!({
                     "value": user_label,
-                    "reply": format!("已由本机 SD 1.5 + LCM 生成原型 V{next_ver}（耗时 {:.1} 秒），右侧原型展示板（5-1）已自动更新！你可以在下方继续发消息微调画面（如改风格、加模块），或在版本画廊中选择最满意的一版作为最终产物。", elapsed as f64 / 1000.0),
+                    "reply": format!("已由本机 FLUX.2 Klein 4B 生成原型 V{next_ver}（耗时 {:.1} 秒），右侧原型展示板（5-1）已自动更新！你可以在下方继续发消息微调画面（如改风格、加模块），或在版本画廊中选择最满意的一版作为最终产物。", elapsed as f64 / 1000.0),
                     "aiPowered": true,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -3291,6 +3348,12 @@ async fn api_step4_generate_storyboard_frame_sync(
     .await
     {
         Ok(frame) => {
+            if let Some(latest) = state.store.load_workshop(&id) {
+                ws = latest;
+            }
+            if ws["steps"][4].get("storyboardFrames").and_then(|v| v.as_array()).is_none() {
+                ws["steps"][4]["storyboardFrames"] = json!([]);
+            }
             if let Some(arr) = ws["steps"][4]["storyboardFrames"].as_array_mut() {
                 while arr.len() <= frame_index {
                     let i = arr.len();
@@ -4054,26 +4117,12 @@ async fn api_step_action(
             if ws["steps"][1].get("interviews").and_then(|v| v.as_array()).is_none() {
                 ws["steps"][1]["interviews"] = json!([]);
             }
-            // If the only existing entry is an untouched blank default "受访者 1", replace it cleanly
-            let replace_blank = ws["steps"][1]["interviews"]
-                .as_array()
-                .map(|a| {
-                    a.len() == 1
-                        && a[0].get("transcript").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
-                        && a[0].get("selectedQuote").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
-                        && a[0].get("context").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty()
-                })
-                .unwrap_or(false);
             if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
-                if replace_blank {
-                    let mut first_rec = new_rec;
-                    first_rec["index"] = json!(1);
-                    arr[0] = first_rec;
-                } else {
-                    arr.push(new_rec);
-                }
+                // Always preserve existing participants when adding a new one (never overwrite arr[0])
+                arr.push(new_rec);
             }
             load_interview_into_step2(&mut ws, &new_id);
+            ws["steps"][1]["fields"]["访谈对象"] = json!(custom_name);
             ws["steps"][1]["liveTranscript"] = json!("");
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
@@ -4094,21 +4143,36 @@ async fn api_step_action(
         }
         ("update_interview_meta", 1) => {
             sync_active_interview_from_step2(&mut ws, None);
+            let active_id_srv = ws["steps"][1]
+                .get("activeInterviewId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let target_id = body
                 .get("interviewId")
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| ws["steps"][1].get("activeInterviewId").and_then(|v| v.as_str()).unwrap_or("").to_string());
+                .unwrap_or_else(|| active_id_srv.clone());
             let name = body.get("interviewee").and_then(|v| v.as_str()).unwrap_or("").trim();
             if !name.is_empty() {
                 if let Some(arr) = ws["steps"][1]["interviews"].as_array_mut() {
+                    let mut matched = false;
                     for rec in arr.iter_mut() {
                         if rec.get("id").and_then(|v| v.as_str()) == Some(target_id.as_str()) {
                             rec["interviewee"] = json!(name);
+                            matched = true;
                         }
                     }
+                    if !matched && !arr.is_empty() {
+                        let fallback_idx = arr
+                            .iter()
+                            .position(|r| r.get("id").and_then(|v| v.as_str()) == Some(active_id_srv.as_str()))
+                            .unwrap_or(0);
+                        arr[fallback_idx]["interviewee"] = json!(name);
+                    }
                 }
+                ws["steps"][1]["fields"]["访谈对象"] = json!(name);
             }
         }
         ("delete_interview", 1) => {
@@ -4610,7 +4674,7 @@ async fn api_step_action(
             ws["steps"][2]["fields"]["期望结果"] = p.get("outcome").cloned().unwrap_or_else(|| json!(""));
 
             let focus_with_fb = format!("{new_name}（结合讨论：{feedback}）");
-            let (details, _) = workflow::generate_persona_details_for(&ws, &focus_with_fb, Some(&p), &model, port).await;
+            let (details, _) = workflow::generate_persona_details_for(&ws, &focus_with_fb, Some(&p), "", port).await;
             p["details"] = details.clone();
             ws["steps"][2]["personaDetails"] = details;
 
@@ -4733,7 +4797,37 @@ async fn api_step_action(
         ("update_storyboard_frames", 4) => {
             if let Some(frames) = body.get("frames").and_then(|v| v.as_array()) {
                 if !frames.is_empty() && frames.len() <= 12 {
-                    ws["steps"][4]["storyboardFrames"] = json!(frames);
+                    let existing = ws["steps"][4]
+                        .get("storyboardFrames")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let merged: Vec<Value> = frames
+                        .iter()
+                        .enumerate()
+                        .map(|(i, incoming)| {
+                            let mut item = incoming.clone();
+                            let incoming_has_img = item
+                                .get("dataUrl")
+                                .and_then(|v| v.as_str())
+                                .map(|s| !s.trim().is_empty())
+                                .unwrap_or(false);
+                            if !incoming_has_img && existing.len() == frames.len() {
+                                if let Some(prev_img) = existing
+                                    .get(i)
+                                    .and_then(|e| e.get("dataUrl"))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    if let Some(obj) = item.as_object_mut() {
+                                        obj.insert("dataUrl".to_string(), json!(prev_img));
+                                    }
+                                }
+                            }
+                            item
+                        })
+                        .collect();
+                    ws["steps"][4]["storyboardFrames"] = json!(merged);
                     upsert_storyboard_gallery_entry(&mut ws, false, None);
                 }
             }
@@ -5296,12 +5390,69 @@ async fn api_step_action(
             let interviewee = ws.pointer("/steps/1/fields/访谈对象").and_then(|v| v.as_str()).unwrap_or("");
             let goal = ws.pointer("/steps/1/fields/想了解什么").and_then(|v| v.as_str()).unwrap_or("");
             let student_q = ws.pointer("/steps/1/fields/想问的问题").and_then(|v| v.as_str()).unwrap_or("");
-            let combined_goal = if extra.is_empty() {
-                goal.to_string()
+            let cur_main = ws.pointer("/steps/1/guideDraft/主要问题")
+                .or_else(|| ws.pointer("/steps/1/fields/主要问题"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let cur_ext = ws.pointer("/steps/1/guideDraft/扩展问题")
+                .or_else(|| ws.pointer("/steps/1/fields/扩展问题"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let (guide, ai) = if !feedback.is_empty() && (!cur_main.is_empty() || !cur_ext.is_empty()) && !model.trim().is_empty() {
+                let rev_schema = json!({
+                    "type": "object",
+                    "required": ["main_questions", "followup_questions"],
+                    "properties": {
+                        "main_questions": { "type": "array", "items": { "type": "string" } },
+                        "followup_questions": { "type": "array", "items": { "type": "string" } }
+                    }
+                });
+                let rev_prompt = format!(
+                    "你正在协助设计思维小组修订现有的访谈提纲。\n\
+                    【项目主题】{topic}\n\
+                    【受访对象】{interviewee}\n\
+                    【当前主要问题】\n{cur_main}\n\n\
+                    【当前扩展问题】\n{cur_ext}\n\n\
+                    【用户的明确修改/增删要求（必须严格执行）】\n{feedback}\n\n\
+                    要求：\n\
+                    1. 严格按用户要求修订（例如用户说「主要问题再加两题」，就在保留原有全部主要问题的基础上，在 main_questions 里严格新增 2 条高质量开放式问题；用户未要求改动的那一栏保持原样完整输出）。\n\
+                    2. 不要受限于 3 题上限，返回完整修订后的 main_questions 和 followup_questions 字符串数组（每条不带序号前缀）。"
+                );
+                if let Ok(res) = ollama::generate_json(&model, port, workflow::AIDT_SYSTEM, &rev_prompt, rev_schema, 0.35, 1100).await {
+                    let main_arr: Vec<String> = res.get("main_questions").and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+                        .unwrap_or_default();
+                    let ext_arr: Vec<String> = res.get("followup_questions").and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+                        .unwrap_or_default();
+                    if !main_arr.is_empty() || !ext_arr.is_empty() {
+                        let main_str = if main_arr.is_empty() { cur_main.clone() } else { main_arr.join("\n") };
+                        let ext_str = if ext_arr.is_empty() { cur_ext.clone() } else { ext_arr.join("\n") };
+                        (json!({ "主要问题": main_str, "扩展问题": ext_str }), true)
+                    } else {
+                        let combined_goal = if extra.is_empty() { goal.to_string() } else { format!("{goal}\n{extra}") };
+                        workflow::generate_step2_guide(topic, interviewee, &combined_goal, student_q, &model, port).await
+                    }
+                } else {
+                    let combined_goal = if extra.is_empty() { goal.to_string() } else { format!("{goal}\n{extra}") };
+                    workflow::generate_step2_guide(topic, interviewee, &combined_goal, student_q, &model, port).await
+                }
             } else {
-                format!("{goal}\n{extra}")
+                let combined_goal = if extra.is_empty() { goal.to_string() } else { format!("{goal}\n{extra}") };
+                workflow::generate_step2_guide(topic, interviewee, &combined_goal, student_q, &model, port).await
             };
-            let (guide, ai) = workflow::generate_step2_guide(topic, interviewee, &combined_goal, student_q, &model, port).await;
+
+            if let Some(m_str) = guide.get("主要问题").and_then(|v| v.as_str()) {
+                ws["steps"][1]["fields"]["主要问题"] = json!(m_str);
+            }
+            if let Some(e_str) = guide.get("扩展问题").and_then(|v| v.as_str()) {
+                ws["steps"][1]["fields"]["扩展问题"] = json!(e_str);
+            }
             ws["steps"][1]["guideDraft"] = guide;
             let ver = ws["steps"][1].get("guideVersion").and_then(|v| v.as_u64()).unwrap_or(1);
             ws["steps"][1]["guideVersion"] = json!(ver + 1);
@@ -5863,6 +6014,23 @@ async fn api_step_action(
                         "uploadedAt": chrono::Utc::now().to_rfc3339()
                     }));
                 }
+                if ws["steps"][4].get("prototypeGallery").and_then(|v| v.as_array()).is_none() {
+                    ws["steps"][4]["prototypeGallery"] = json!([]);
+                }
+                let ver_id = format!("upload-{}", uuid::Uuid::new_v4());
+                if let Some(gal) = ws["steps"][4]["prototypeGallery"].as_array_mut() {
+                    let ver_num = gal.len() + 1;
+                    gal.push(json!({
+                        "id": ver_id,
+                        "version": ver_num,
+                        "dataUrl": data_url,
+                        "prompt": "用户上传原型草图",
+                        "note": "手工上传草图",
+                        "model": "本地上传",
+                        "createdAt": chrono::Utc::now().to_rfc3339()
+                    }));
+                }
+                ws["steps"][4]["selectedPrototypeId"] = json!(ver_id);
             }
         }
         ("approve_storyboard", 4) => {

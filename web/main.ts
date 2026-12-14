@@ -676,6 +676,9 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
   const cfgEl = root.querySelector(`#${prefix}-cfg`) as HTMLInputElement | null;
   const cfgValEl = root.querySelector(`#${prefix}-cfg-val`) as HTMLElement | null;
   const sizeEl = root.querySelector(`#${prefix}-size`) as HTMLSelectElement | null;
+  const aspectEl = root.querySelector(`#${prefix}-aspect`) as HTMLSelectElement | null;
+  const mpEl = root.querySelector(`#${prefix}-mp`) as HTMLSelectElement | null;
+  const goFastEl = root.querySelector(`#${prefix}-gofast`) as HTMLInputElement | null;
   const seedEl = root.querySelector(`#${prefix}-seed`) as HTMLInputElement | null;
   const seedRandBtn = root.querySelector(`#${prefix}-seed-rand`) as HTMLButtonElement | null;
   const seedClearBtn = root.querySelector(`#${prefix}-seed-clear`) as HTMLButtonElement | null;
@@ -709,16 +712,18 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
       const preset = btn.dataset.sdPreset;
       const next: SdParams =
         preset === 'fast'
-          ? { ...sdParams, steps: eng.fastSteps, guidanceScale: eng.isDistilled ? 1.0 : 1.5, sizePreset: '512x512' }
+          ? { ...sdParams, steps: eng.fastSteps, guidanceScale: eng.isDistilled ? 1.0 : 1.5, outputMegapixels: '0.25', goFast: true, sizePreset: '512x512' }
           : preset === 'storyboard'
-            ? { ...sdParams, steps: eng.hiSteps, guidanceScale: eng.isDistilled ? 1.0 : 2.0, sizePreset: eng.isDistilled ? '768x512' : '768x768' }
-            : { ...sdParams, steps: eng.balSteps, guidanceScale: eng.defaultCfg, sizePreset: 'auto' };
+            ? { ...sdParams, steps: eng.hiSteps, guidanceScale: eng.isDistilled ? 1.0 : 2.0, outputMegapixels: '1', goFast: false, sizePreset: eng.isDistilled ? '768x512' : '768x768' }
+            : { ...sdParams, steps: eng.balSteps, guidanceScale: eng.defaultCfg, outputMegapixels: '0.5', goFast: true, sizePreset: 'auto' };
       saveSdParams(next);
       if (stepsEl) stepsEl.value = String(next.steps);
       if (stepsValEl) stepsValEl.textContent = String(next.steps);
       if (cfgEl) cfgEl.value = String(next.guidanceScale);
       if (cfgValEl) cfgValEl.textContent = next.guidanceScale.toFixed(1);
       if (sizeEl) sizeEl.value = next.sizePreset;
+      if (mpEl) mpEl.value = next.outputMegapixels || '0.5';
+      if (goFastEl) goFastEl.checked = next.goFast !== false;
       flashSaved();
     });
   });
@@ -734,9 +739,6 @@ function bindSdParamsControls(root: HTMLElement, prefix: string, onReset?: () =>
     flashSaved();
   });
 
-  const aspectEl = root.querySelector(`#${prefix}-aspect`) as HTMLSelectElement | null;
-  const mpEl = root.querySelector(`#${prefix}-mp`) as HTMLSelectElement | null;
-  const goFastEl = root.querySelector(`#${prefix}-gofast`) as HTMLInputElement | null;
   aspectEl?.addEventListener('change', () => {
     saveSdParams({ ...sdParams, aspectRatio: aspectEl.value as SdParams['aspectRatio'] });
     flashSaved();
@@ -952,9 +954,9 @@ const autoPersonaPhotoAttempted = new Set<string>();
 function getSavedRightPanePct(): number {
   try {
     const raw = Number(localStorage.getItem('aidt_right_pane_pct_v2'));
-    if (Number.isFinite(raw) && raw >= 24 && raw <= 74) return raw;
+    if (Number.isFinite(raw) && raw >= 22 && raw <= 62) return raw;
   } catch {}
-  return 33.3;
+  return 30;
 }
 
 function bindStageResizer() {
@@ -967,9 +969,9 @@ function bindStageResizer() {
   handle.dataset.bound = '1';
 
   handle.addEventListener('dblclick', () => {
-    work.style.setProperty('--right-pane-pct', '33.3%');
+    work.style.setProperty('--right-pane-pct', '30%');
     try {
-      localStorage.setItem('aidt_right_pane_pct_v2', '33.3');
+      localStorage.setItem('aidt_right_pane_pct_v2', '30');
     } catch {}
   });
 
@@ -982,7 +984,7 @@ function bindStageResizer() {
       const rect = work.getBoundingClientRect();
       if (rect.width <= 0) return;
       const rightPx = rect.right - e.clientX;
-      latestPct = Math.round(Math.max(24, Math.min(74, (rightPx / rect.width) * 100)) * 10) / 10;
+      latestPct = Math.round(Math.max(22, Math.min(62, (rightPx / rect.width) * 100)) * 10) / 10;
       work.style.setProperty('--right-pane-pct', `${latestPct}%`);
     };
 
@@ -1105,7 +1107,7 @@ const appEl = document.getElementById('app') as HTMLElement;
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const isSlow = /\/report\/generate|\/image\/generate|\/generate-image|\/generate-storyboard-frame|\/generate-3d|\/image\/test|\/voice-duplex|\/steps\/2\/action/.test(url);
-  const timeoutMs = isSlow ? 300_000 : 90_000;
+  const timeoutMs = isSlow ? 300_000 : 180_000;
   const tid = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -2202,7 +2204,16 @@ function renderDrawer() {
           imageTestState.text
             ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:${imageTestState.ok ? '#ecfdf5' : '#fef2f2'};color:${imageTestState.ok ? '#065f46' : '#991b1b'};font-size:12px;display:flex;gap:10px;align-items:center">
                 ${imageTestState.dataUrl ? `<img id="image-test-preview" src="${imageTestState.dataUrl}" alt="Test image" title="${t('点击放大查看', 'Click to zoom')}" style="width:112px;height:112px;object-fit:cover;border-radius:8px;border:1px solid rgba(0,0,0,0.14);flex-shrink:0;cursor:zoom-in" />` : ''}
-                <div>${escapeHtml(imageTestState.text)}</div>
+                <div style="flex:1;min-width:0">
+                  <div>${escapeHtml(imageTestState.text)}</div>
+                  ${
+                    imageTestState.dataUrl
+                      ? `<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">
+                          <a href="${imageTestState.dataUrl}" download="aidt-test-image.png" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:4px 10px;text-decoration:none;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--ink);font-weight:500">⬇ ${t('下载测试图片', 'Download Image')}</a>
+                        </div>`
+                      : ''
+                  }
+                </div>
               </div>`
             : ''
         }
@@ -2370,9 +2381,16 @@ function renderDrawer() {
     renderDrawer();
     try {
       type ImageTestResult = { ok: boolean; isBlack: boolean; dataUrl: string; elapsedMs: number; model: string; device: string; message: string; jobId?: string };
+      const sdPayload = buildSdParamsPayload();
       const initRes = await api<ImageTestResult>('/api/image/test', {
         method: 'POST',
-        body: JSON.stringify({ port, imageBackend, prompt: imageTestPromptDraft, asyncJob: true }),
+        body: JSON.stringify({
+          port,
+          imageBackend,
+          prompt: imageTestPromptDraft,
+          asyncJob: true,
+          ...sdPayload,
+        }),
       });
       const res = initRes.jobId
         ? await pollAsyncJobWithProgress<ImageTestResult>(initRes.jobId, undefined, 300_000)
@@ -5486,6 +5504,7 @@ function createOptionIterationPanel(opts: {
     try {
       await h?.stop();
     } catch {}
+    micBtn.style.minWidth = '';
     micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
   };
 
@@ -5527,6 +5546,7 @@ function createOptionIterationPanel(opts: {
         liveHandle = null;
         if (activeIterSpeechStop === stopLocalSpeech) activeIterSpeechStop = null;
         micBtn.classList.remove('is-recording');
+        micBtn.style.minWidth = '';
         micBtn.textContent = t('🎙 语音输入想法', '🎙 Voice Input');
         showToast(errMsg || t('无法启动语音录音，请检查麦克风权限或点击右上角测麦克风', 'Unable to start voice recording'), 'error');
       },
@@ -5588,16 +5608,6 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         await runStepAction(0, { action: 'choose_topic', index: i }, [0]);
       };
       box.append(btn);
-      box.append(
-        createOptionIterationPanel({
-          draftKey: `step1-guide-${workshop?.id || ''}`,
-          title: t('💡 补充新想法并迭代访谈问题', '💡 Add New Ideas & Iterate Interview Questions'),
-          placeholder: t('输入或语音补充想追问的方向、受访者背景或调整要求…', 'Type or speak new angles or adjustments for the interview guide…'),
-          buttonLabel: t('🔄 根据新想法迭代访谈提纲', '🔄 Iterate Interview Guide'),
-          disabled: busy,
-          onSubmit: (feedback) => runStepAction(1, { action: 'regenerate_interview_guide', feedback }, [1]),
-        })
-      );
       container.append(box);
     });
     const tip = document.createElement('div');
@@ -5760,6 +5770,19 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       saveNameBtn.className = 'ghost';
       saveNameBtn.style.cssText = 'font-size:12px;padding:5px 10px';
       saveNameBtn.textContent = t('保存称呼', 'Save Name');
+      const commitParticipantName = () => {
+        const v = nameInput.value.trim();
+        if (v && v !== (activeRec?.interviewee || '').trim()) {
+          void runStepAction(1, { action: 'update_interview_meta', interviewId: activeId, interviewee: v }, [2]);
+        }
+      };
+      nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitParticipantName();
+        }
+      });
+      nameInput.addEventListener('change', commitParticipantName);
       saveNameBtn.onclick = () => {
         const v = nameInput.value.trim();
         if (v) void runStepAction(1, { action: 'update_interview_meta', interviewId: activeId, interviewee: v }, [2]);
@@ -5903,12 +5926,75 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         step2AudioUploadBusy = true;
         render();
         try {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error(t('读取音频文件失败', 'Failed to read audio file')));
-            reader.readAsDataURL(file);
-          });
+          // Decode audio client-side into 16kHz mono 16-bit PCM WAV so MP3/M4A/WAV/OGG/WebM/FLAC
+          // work reliably on both Windows and macOS without requiring external ffmpeg!
+          let dataUrl = '';
+          try {
+            const arrBuf = await file.arrayBuffer();
+            const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+            if (AC) {
+              const ctx = new AC();
+              try {
+                const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+                const targetRate = 16000;
+                const srcRate = decoded.sampleRate || 44100;
+                const nCh = decoded.numberOfChannels || 1;
+                const srcLen = decoded.length;
+                const mono = new Float32Array(srcLen);
+                for (let c = 0; c < nCh; c++) {
+                  const ch = decoded.getChannelData(c);
+                  for (let i = 0; i < srcLen; i++) mono[i] += ch[i] / nCh;
+                }
+                const outLen = Math.max(1, Math.round((srcLen * targetRate) / srcRate));
+                const pcm16 = new Int16Array(outLen);
+                const ratio = srcRate / targetRate;
+                for (let i = 0; i < outLen; i++) {
+                  const pos = i * ratio;
+                  const idx0 = Math.floor(pos);
+                  const idx1 = Math.min(srcLen - 1, idx0 + 1);
+                  const frac = pos - idx0;
+                  const sample = mono[idx0] * (1 - frac) + mono[idx1] * frac;
+                  pcm16[i] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
+                }
+                const wavBuf = new ArrayBuffer(44 + pcm16.byteLength);
+                const view = new DataView(wavBuf);
+                const writeStr = (off: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+                writeStr(0, 'RIFF');
+                view.setUint32(4, 36 + pcm16.byteLength, true);
+                writeStr(8, 'WAVE');
+                writeStr(12, 'fmt ');
+                view.setUint32(16, 16, true);
+                view.setUint16(20, 1, true);
+                view.setUint16(22, 1, true);
+                view.setUint32(24, targetRate, true);
+                view.setUint32(28, targetRate * 2, true);
+                view.setUint16(32, 2, true);
+                view.setUint16(34, 16, true);
+                writeStr(36, 'data');
+                view.setUint32(40, pcm16.byteLength, true);
+                new Uint8Array(wavBuf, 44).set(new Uint8Array(pcm16.buffer));
+                const bytes = new Uint8Array(wavBuf);
+                let bin = '';
+                const chunk = 0x8000;
+                for (let i = 0; i < bytes.length; i += chunk) {
+                  bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+                }
+                dataUrl = `data:audio/wav;base64,${btoa(bin)}`;
+              } finally {
+                void ctx.close().catch(() => {});
+              }
+            }
+          } catch {
+            // Fallback to raw file upload (handled by macOS afconvert / ffmpeg on server)
+          }
+          if (!dataUrl) {
+            dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error(t('读取音频文件失败', 'Failed to read audio file')));
+              reader.readAsDataURL(file);
+            });
+          }
           const res = await fetch('/api/voice/stt', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6343,15 +6429,64 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
           const b = document.createElement('button');
           b.type = 'button';
           b.className = cnt === 3 ? 'primary' : 'ghost';
+          if (cnt !== 3) {
+            b.style.cssText = 'border:1px solid var(--border);background:#fff;color:var(--ink)';
+          }
           b.disabled = busy;
           b.textContent = cnt === 3 ? t('✨ 综合生成 3 个用户画像', '✨ Generate 3 Personas') : t(`生成 ${cnt} 个画像`, `Generate ${cnt}`);
           b.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: cnt, append: false }, [3]);
           genRow.append(b);
         }
       } else {
+        const missingPhotos = candidates.filter((p) => !(p.photoDataUrl || (p.id === st.activePersonaId ? st.personaPhoto || '' : '')));
+        if (missingPhotos.length > 0) {
+          const batchPhotoBtn = document.createElement('button');
+          batchPhotoBtn.type = 'button';
+          batchPhotoBtn.className = 'primary';
+          batchPhotoBtn.disabled = busy || step3PortraitBusy;
+          batchPhotoBtn.textContent = step3PortraitBusy
+            ? t('🎨 正在生成画像肖像…', '🎨 Generating Portraits…')
+            : t(`🎨 一键生成全部画像肖像（${missingPhotos.length} 张）`, `🎨 Generate All Portraits (${missingPhotos.length})`);
+          batchPhotoBtn.onclick = async () => {
+            if (step3PortraitBusy || busy) return;
+            step3PortraitBusy = true;
+            let okCount = 0;
+            try {
+              for (const item of missingPhotos) {
+                step3PortraitBusyId = item.id;
+                render();
+                try {
+                  const res = await api<{ workshop: Workshop }>(`/api/workshops/${workshop!.id}/steps/2/action`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      action: 'generate_persona_photo',
+                      personaId: item.id,
+                      engine: currentEnginePayload(),
+                    }),
+                  });
+                  workshop = res.workshop;
+                  okCount++;
+                } catch (err) {
+                  showToast((err as Error).message || t(`「${item.name}」肖像生成失败`, `Portrait failed for ${item.name}`), 'warn', 4000);
+                }
+              }
+              await syncMaterializedArtifacts(2, [3]);
+              if (okCount > 0) {
+                showToast(t(`✓ 已为 ${okCount} 位用户画像生成肖像`, `✓ Generated ${okCount} persona portrait(s)`), 'ok');
+              }
+            } finally {
+              step3PortraitBusy = false;
+              step3PortraitBusyId = null;
+              render();
+            }
+          };
+          genRow.append(batchPhotoBtn);
+        }
+
         const addOneBtn = document.createElement('button');
         addOneBtn.type = 'button';
         addOneBtn.className = 'ghost';
+        addOneBtn.style.cssText = 'border:1px solid var(--border);background:#fff;color:var(--ink)';
         addOneBtn.disabled = busy;
         addOneBtn.textContent = t('+ 追加 1 个用户画像', '+ Add 1 Persona');
         addOneBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 1, append: true }, [3]);
@@ -6359,6 +6494,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         const regenBtn = document.createElement('button');
         regenBtn.type = 'button';
         regenBtn.className = 'ghost';
+        regenBtn.style.cssText = 'border:1px solid var(--border);background:#fff;color:var(--ink)';
         regenBtn.disabled = busy;
         regenBtn.textContent = t('🔄 重新综合 3 个画像', '🔄 Regenerate 3 Personas');
         regenBtn.onclick = () => void runStepAction(2, { action: 'synthesize_personas', count: 3, append: false }, [3]);
@@ -6440,7 +6576,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
 
           const upInput = document.createElement('input');
           upInput.type = 'file';
-          upInput.accept = 'image/png,image/jpeg,image/webp';
+          upInput.accept = 'image/*,.heic,.heif';
           upInput.style.display = 'none';
           const upBtn = document.createElement('button');
           upBtn.type = 'button';
@@ -7721,6 +7857,15 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
         actionBar.querySelector('#sb2-gen-all')?.addEventListener('click', () => void triggerStep5StoryboardGenerateAll(collectLiveFrames(), false));
       }
       studio.append(actionBar);
+      if (hasFrames && doneImgCount === 0 && !isGenerating) {
+        const hintBar = document.createElement('div');
+        hintBar.style.cssText = 'margin:4px 0 8px;padding:8px 12px;border-radius:10px;background:#fef3c7;border:1px solid #fcd34d;color:#92400e;font-size:12.5px;line-height:1.5';
+        hintBar.textContent = t(
+          `💡 已生成 ${frames.length} 格文字故事线，尚未出图：请点击上方「🎨 绘制 ${frames.length} 格画面」批量出图，或在下方选中任意一格点击「🎨 绘制本格」。`,
+          `💡 ${frames.length}-frame storyline ready (no images yet): click "🎨 Draw ${frames.length} frames" above to render all, or draw any single frame below.`
+        );
+        studio.append(hintBar);
+      }
 
       if (!hasFrames) {
         const empty = document.createElement('div');
@@ -7860,7 +8005,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
               body: JSON.stringify({ action: 'update_storyboard_frames', frames: list, engine: currentEnginePayload() }),
             })
               .then((res) => {
-                if (res?.workshop) workshop = res.workshop;
+                if (res?.workshop && !busy && storyboardGeneratingIdx === null) workshop = res.workshop;
               })
               .catch(() => {});
           });
@@ -8420,10 +8565,30 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       genBtn.className = 'accent';
       genBtn.textContent = gallery.length
         ? t(`🎨 再生成一版原型图（V${gallery.length + 1}）`, `🎨 Generate Next Version (V${gallery.length + 1})`)
-        : t('🎨 立即用本地 SD 模型生成原型图（V1）', '🎨 Generate Prototype with Local SD (V1)');
+        : t('🎨 立即用本地模型生成原型图（V1）', '🎨 Generate Prototype with Local Model (V1)');
       genBtn.disabled = busy;
       genBtn.onclick = () => void triggerStep5SdGenerate('');
       secGen.append(genBtn);
+
+      if (curScenario === 'app') {
+        const batchUiBtn = document.createElement('button');
+        batchUiBtn.type = 'button';
+        batchUiBtn.className = 'ghost';
+        batchUiBtn.style.cssText = 'border:1px solid var(--border);background:#fff;color:var(--ink)';
+        batchUiBtn.disabled = busy;
+        batchUiBtn.textContent = t('📱 批量生成 3 页 UI（首页 / 核心页 / 结果页）', '📱 Generate 3 UI Screens');
+        batchUiBtn.onclick = async () => {
+          const screens = [
+            t('首页总览界面：清晰展示核心入口、导航栏与关键指标卡片', 'Home overview screen with primary navigation and key cards'),
+            t('核心交互操作界面：突出用户完成核心任务的主操作流程与表单/控件', 'Core interaction workflow screen focusing on the main user task'),
+            t('结果反馈与详情界面：清晰展示完成状态、数据反馈与下一步建议', 'Result summary and feedback screen with clear status and next actions'),
+          ];
+          for (const note of screens) {
+            await triggerStep5SdGenerate(note);
+          }
+        };
+        secGen.append(batchUiBtn);
+      }
 
       const uploadLabel = document.createElement('label');
       uploadLabel.className = 'table-act-btn';
@@ -8431,16 +8596,23 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       uploadLabel.textContent = t('📷 上传手绘草图', '📷 Upload Sketch');
       const fileInput = document.createElement('input');
       fileInput.type = 'file';
-      fileInput.accept = 'image/png,image/jpeg,image/webp';
+      fileInput.accept = 'image/*,.heic,.heif';
       fileInput.hidden = true;
-      fileInput.onchange = () => {
+      fileInput.onchange = async () => {
         const file = fileInput.files?.[0];
-        if (!file || file.size > 10 * 1024 * 1024) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          runStepAction(4, { action: 'upload_prototype_image', dataUrl: String(reader.result || '') }, [6]);
-        };
-        reader.readAsDataURL(file);
+        fileInput.value = '';
+        if (!file) return;
+        if (file.size > 20 * 1024 * 1024) {
+          showToast(t('图片体积超过 20 MB，请压缩后重试', 'Image exceeds 20 MB; please compress and retry'), 'warn');
+          return;
+        }
+        try {
+          const dataUrl = await compressImageToDataUrl(file, 1600);
+          await runStepAction(4, { action: 'upload_prototype_image', dataUrl }, [6]);
+          showToast(t('✓ 已上传原型草图并同步右侧展板', '✓ Sketch uploaded and synced'), 'ok');
+        } catch (err) {
+          showToast((err as Error).message || t('上传原型图片失败', 'Failed to upload prototype image'), 'error');
+        }
       };
       uploadLabel.append(fileInput);
       secGen.append(uploadLabel);
@@ -8873,12 +9045,12 @@ async function triggerStep5SdGenerate(iterationNote = '') {
     workshop = res.workshop;
     await refreshImageEngine();
     await syncMaterializedArtifacts(4, [6]);
-    showToast(t(`已由本地 SD 模型生成原型 V${res.version || 1}！`, `Generated Prototype V${res.version || 1} with local SD!`), 'ok');
+    showToast(t(`已由本地 FLUX.2 Klein 4B 生成原型 V${res.version || 1}！`, `Generated Prototype V${res.version || 1} with local FLUX.2 Klein 4B!`), 'ok');
   } catch (err) {
     showToast(
       t(
-        `${(err as Error).message}。请确认已在「模型管理」下载 SD 1.5 + LCM 模型。`,
-        `${(err as Error).message}. Please ensure SD 1.5 + LCM is downloaded in Models.`
+        `${(err as Error).message}。请确认已在「模型管理」下载 FLUX.2 Klein 4B 模型。`,
+        `${(err as Error).message}. Please ensure FLUX.2 Klein 4B is downloaded in Models.`
       ),
       'error',
       5000

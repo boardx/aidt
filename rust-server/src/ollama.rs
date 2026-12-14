@@ -345,7 +345,7 @@ pub async fn generate_text(
         "stream": false,
         "options": {
             "temperature": temperature,
-            "num_ctx": 8192,
+            "num_ctx": 4096,
             "num_predict": num_predict
         }
     });
@@ -413,7 +413,7 @@ pub async fn analyze_images(
         "stream": false,
         "options": {
             "temperature": 0.15,
-            "num_ctx": 8192,
+            "num_ctx": 4096,
             "num_predict": num_predict
         }
     });
