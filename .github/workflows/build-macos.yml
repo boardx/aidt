@@ -115,7 +115,7 @@ jobs:
           OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
           APP_VER: ${{ steps.ver.outputs.version }}
         run: |
-          python3 -m pip install --quiet oss2
+          python3 -m pip install --quiet --break-system-packages oss2
           python3 - <<'PY'
           import os, oss2
           v = os.environ["APP_VER"]
