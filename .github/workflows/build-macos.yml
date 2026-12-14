@@ -1,0 +1,131 @@
+name: Build macOS arm64 DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_dmg_url:
+        description: "Base DMG URL to inherit bundled runtimes (Ollama/STT/Forma/sdcpp/Python)"
+        required: false
+        default: "https://files.workspacex.cn/aidt/AIDT-2.2.79-arm64.dmg"
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read app version from Info.plist
+        id: ver
+        run: |
+          v="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' macos/Info.plist)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Building macOS arm64 DMG for AIDT v$v"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-server/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-server/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build Rust server (release)
+        working-directory: rust-server
+        run: cargo build --release
+
+      - name: Assemble AIDT.app from base runtimes + fresh binaries & DMG
+        env:
+          BASE_DMG_URL: ${{ inputs.base_dmg_url || 'https://files.workspacex.cn/aidt/AIDT-2.2.79-arm64.dmg' }}
+          APP_VER: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          out="$PWD/output/aidt-macos"
+          mkdir -p "$out"
+
+          echo "Downloading base DMG from $BASE_DMG_URL ..."
+          curl -fL --retry 3 -o "$stage/base.dmg" "$BASE_DMG_URL"
+          mkdir -p "$stage/mnt"
+          hdiutil attach "$stage/base.dmg" -mountpoint "$stage/mnt" -nobrowse -readonly
+          cp -R "$stage/mnt/AIDT.app" "$stage/AIDT.app"
+          hdiutil detach "$stage/mnt" -force || true
+
+          app="$stage/AIDT.app"
+          echo "Updating Info.plist, frontend dist, public, voice, image-engine, and aidt-server ..."
+          cp macos/Info.plist "$app/Contents/Info.plist"
+          rm -rf "$app/Contents/Resources/app/dist" "$app/Contents/Resources/app/public" "$app/Contents/Resources/app/voice" "$app/Contents/Resources/app/image-engine"
+          cp -R dist "$app/Contents/Resources/app/dist"
+          cp -R public "$app/Contents/Resources/app/public"
+          cp -R voice "$app/Contents/Resources/app/voice"
+          cp -R image-engine "$app/Contents/Resources/app/image-engine"
+
+          cp rust-server/target/release/aidt-server "$app/Contents/Resources/runtime/aidt-server"
+          chmod +x "$app/Contents/Resources/runtime/aidt-server"
+
+          echo "Compiling Swift macOS shell & PDF exporter (arm64) ..."
+          swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
+            -module-cache-path "$stage/swift-cache" \
+            macos/AIDTApp.swift \
+            -o "$app/Contents/MacOS/AIDT"
+
+          swiftc -O -target arm64-apple-macosx13.0 \
+            -module-cache-path "$stage/swift-cache" \
+            macos/PDFExporter.swift \
+            -o "$app/Contents/Resources/runtime/aidt-pdf"
+          chmod +x "$app/Contents/Resources/runtime/aidt-pdf"
+
+          echo "Ad-hoc codesigning updated binaries & bundle ..."
+          codesign --force --sign - "$app/Contents/Resources/runtime/aidt-server"
+          codesign --force --sign - "$app/Contents/Resources/runtime/aidt-pdf"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+
+          echo "Packaging DMG & SHA-256 ..."
+          mkdir -p "$stage/image"
+          mv "$app" "$stage/image/AIDT.app"
+          ln -s /Applications "$stage/image/Applications"
+          artifact="AIDT-$APP_VER-arm64"
+          hdiutil create -ov -srcfolder "$stage/image" -volname "AIDT 七步工作坊" -format UDZO "$out/$artifact.dmg"
+          (cd "$out" && shasum -a 256 "$artifact.dmg" > "$artifact.dmg.sha256")
+          ls -lh "$out/$artifact.dmg"
+          cat "$out/$artifact.dmg.sha256"
+
+      - name: Upload macOS DMG directly to Aliyun OSS (Global Accelerate)
+        env:
+          OSS_AK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          OSS_SK: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          OSS_STS: ${{ secrets.ALIYUN_OSS_STS_TOKEN }}
+          APP_VER: ${{ steps.ver.outputs.version }}
+        run: |
+          python3 -m pip install --quiet oss2
+          python3 - <<'PY'
+          import os, oss2
+          v = os.environ["APP_VER"]
+          ak, sk, sts = os.environ["OSS_AK"], os.environ["OSS_SK"], os.environ.get("OSS_STS", "").strip()
+          auth = oss2.StsAuth(ak, sk, sts) if sts else oss2.Auth(ak, sk)
+          bucket = oss2.Bucket(auth, "https://oss-accelerate.aliyuncs.com", "cn-boardx")
+          for fname in [f"AIDT-{v}-arm64.dmg", f"AIDT-{v}-arm64.dmg.sha256"]:
+              local = os.path.join("output", "aidt-macos", fname)
+              key = f"aidt/{fname}"
+              print(f"Uploading {local} -> oss://cn-boardx/{key} ...", flush=True)
+              oss2.resumable_upload(bucket, key, local, multipart_threshold=5*1024*1024, part_size=5*1024*1024, num_threads=16)
+              print(f"Uploaded {key} OK", flush=True)
+          PY
