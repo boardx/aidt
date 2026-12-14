@@ -3792,11 +3792,89 @@ async fn api_step_action(
                 }
             }
             ws["steps"][1]["ready"] = json!(true);
+            // Auto-split multi-group interviewees (e.g. "在校大学生、学校管理层" or "第一类采访用户：A；第二类采访用户：B") into separate interview records
+            let raw_who = ws
+                .pointer("/steps/1/fields/访谈对象")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let existing_len = ws["steps"][1]
+                .get("interviews")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let mut split_names: Vec<String> = Vec::new();
+            if existing_len == 0 && !raw_who.is_empty() {
+                let normalized = raw_who
+                    .replace("以及", "\n")
+                    .replace('、', "\n")
+                    .replace('，', "\n")
+                    .replace(',', "\n")
+                    .replace('；', "\n")
+                    .replace(';', "\n")
+                    .replace('/', "\n")
+                    .replace('和', "\n")
+                    .replace('与', "\n");
+                for part in normalized.lines() {
+                    let mut s = part.trim().to_string();
+                    // Strip leading numbering or "第一类采访用户：" prefixes
+                    if let Some((_, after)) = s.split_once('：') {
+                        if !after.trim().is_empty() {
+                            s = after.trim().to_string();
+                        }
+                    } else if let Some((_, after)) = s.split_once(':') {
+                        if !after.trim().is_empty() {
+                            s = after.trim().to_string();
+                        }
+                    }
+                    let s = s
+                        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')' || c == '）' || c == ' ')
+                        .trim()
+                        .to_string();
+                    if !s.is_empty() && !split_names.contains(&s) {
+                        split_names.push(s);
+                    }
+                }
+                if split_names.len() >= 1 && split_names.len() <= 8 {
+                    let mut created = Vec::new();
+                    let mut first_id = String::new();
+                    for (i, who_name) in split_names.iter().enumerate() {
+                        let nid = format!("int-{}", uuid::Uuid::new_v4());
+                        if i == 0 {
+                            first_id = nid.clone();
+                        }
+                        created.push(json!({
+                            "id": nid,
+                            "index": i + 1,
+                            "interviewee": who_name,
+                            "transcript": "",
+                            "quoteOptions": [],
+                            "selectedQuote": "",
+                            "context": "",
+                            "behavior": "",
+                            "photoDataUrl": "",
+                            "createdAt": chrono::Utc::now().to_rfc3339()
+                        }));
+                    }
+                    ws["steps"][1]["interviews"] = json!(created);
+                    ws["steps"][1]["activeInterviewId"] = json!(first_id);
+                }
+            }
             let ver = ws.pointer("/steps/1/guideVersion").and_then(|v| v.as_i64()).unwrap_or(1);
+            let confirm_reply = if split_names.len() > 1 {
+                format!(
+                    "访谈提纲（2-1）已确认！已自动为你拆分出 {} 位访谈对象（{}），点击上方标签即可逐位录音/上传资料并制作对应的用户发现卡。",
+                    split_names.len(),
+                    split_names.join("、")
+                )
+            } else {
+                "访谈提纲（2-1）已确认！现在可以点击「+ 新建访谈对象」，为每位受访者录音或上传访谈资料，并制作对应的用户发现卡。".to_string()
+            };
             if let Some(notes) = ws.pointer_mut("/steps/1/notes").and_then(|v| v.as_array_mut()) {
                 notes.push(json!({
                     "value": format!("确认访谈提纲 V{ver}"),
-                    "reply": "访谈提纲（2-1）已确认！现在可以点击「+ 新建访谈对象」，为每位受访者录音或上传访谈资料，并制作对应的用户发现卡。",
+                    "reply": confirm_reply,
                     "aiPowered": false,
                     "timestamp": chrono::Utc::now().to_rfc3339()
                 }));
@@ -4084,6 +4162,12 @@ async fn api_step_action(
         }
         ("upload_discovery_photo", 1) => {
             let data_url = body.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(q) = body.get("quote").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                ws["steps"][1]["fields"]["一句原话"] = json!(q);
+            }
+            if let Some(obs) = body.get("observation").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                ws["steps"][1]["fields"]["观察到的行为"] = json!(obs);
+            }
             ws["steps"][1]["discoveryPhoto"] = json!(data_url);
             sync_active_interview_from_step2(&mut ws, None);
         }

@@ -317,6 +317,8 @@ pub async fn transcribe_local_audio_with_lang(
             let raw_wav = fs::read(&tmp_wav).map_err(|e| format!("读取转码音频失败：{e}"))?;
             let _ = fs::remove_file(&tmp_wav);
             extract_wav_data_pcm(&raw_wav).unwrap_or_default()
+        } else if let Some(pcm_sym) = decode_audio_with_symphonia(&wav_bytes, raw_ext) {
+            pcm_sym
         } else if is_wav {
             extract_wav_data_pcm(&wav_bytes).unwrap_or_else(|| wav_bytes[44..].to_vec())
         } else {
@@ -816,4 +818,91 @@ fn normalize_wav_pcm16_loudness(mut wav: Vec<u8>) -> Vec<u8> {
         wav[off + 1] = b[1];
     }
     wav
+}
+
+/// Pure-Rust fallback audio decoder via Symphonia (M4A/AAC/MP3/OGG/FLAC/WAV/ALAC -> 16kHz mono PCM16 LE).
+/// Works 100% offline on both Windows and macOS without requiring ffmpeg.
+fn decode_audio_with_symphonia(bytes: &[u8], ext_hint: &str) -> Option<Vec<u8>> {
+    use std::io::Cursor;
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error as SymError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let mut hint = Hint::new();
+    if !ext_hint.is_empty() {
+        hint.with_extension(ext_hint);
+    }
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?;
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .ok()?;
+
+    let mut src_rate: u32 = track.codec_params.sample_rate.unwrap_or(16000);
+    let mut mono_f32: Vec<f32> = Vec::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymError::IoError(_)) | Err(SymError::ResetRequired) => break,
+            Err(_) => break,
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymError::DecodeError(_)) => continue,
+            Err(_) => break,
+        };
+        let spec = *decoded.spec();
+        if spec.rate > 0 {
+            src_rate = spec.rate;
+        }
+        let ch = spec.channels.count().max(1);
+        let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+        buf.copy_interleaved_ref(decoded);
+        let samples = buf.samples();
+        if ch == 1 {
+            mono_f32.extend_from_slice(samples);
+        } else {
+            for frame in samples.chunks_exact(ch) {
+                let sum: f32 = frame.iter().copied().sum();
+                mono_f32.push(sum / ch as f32);
+            }
+        }
+    }
+
+    if mono_f32.is_empty() {
+        return None;
+    }
+
+    let target_rate = 16000.0f64;
+    let ratio = src_rate as f64 / target_rate;
+    let out_len = ((mono_f32.len() as f64) / ratio).round().max(1.0) as usize;
+    let mut pcm = Vec::with_capacity(out_len * 2);
+    for i in 0..out_len {
+        let pos = i as f64 * ratio;
+        let idx = pos.floor() as usize;
+        let frac = (pos - idx as f64) as f32;
+        let s0 = mono_f32.get(idx).copied().unwrap_or(0.0);
+        let s1 = mono_f32.get(idx + 1).copied().unwrap_or(s0);
+        let s = (s0 + (s1 - s0) * frac).clamp(-1.0, 1.0);
+        let q = (s * 32767.0).round() as i16;
+        pcm.extend_from_slice(&q.to_le_bytes());
+    }
+    Some(pcm)
 }

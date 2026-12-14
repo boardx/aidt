@@ -4587,7 +4587,8 @@ function renderStage() {
           <div class="ptt-hud" id="ptt-hud" hidden>
             <div class="ptt-hud-bars" id="ptt-hud-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             <span class="ptt-hud-time tabular-nums" id="ptt-hud-time">0:00</span>
-            <span class="ptt-hud-tip" id="ptt-hud-tip">${t('松开发送给引导师 · 移开取消', 'Release to send · Slide away to cancel')}</span>
+            <span class="ptt-hud-tip" id="ptt-hud-tip">${t('正在连续录音 · 再次点击发送', 'Recording · Click again to send')}</span>
+            <button id="ptt-hud-cancel" type="button" class="ghost" style="margin-left:auto;padding:2px 8px;font-size:11.5px">${t('取消', 'Cancel')}</button>
           </div>
           <div class="composer-drop-overlay" aria-hidden="true">
             <span>📎 ${t('松开鼠标即可添加图片附件（支持多张，超过模型单批上限将自动分批识别）', 'Drop images here to attach (auto-batched when exceeding model per-call limit)')}</span>
@@ -4632,9 +4633,9 @@ function renderStage() {
             </div>
             <small>${busy ? t('正在调用本地 Ollama 模型…', 'Calling local Ollama model…') : `AIDT · ${escapeHtml(stepTitle)}`}</small>
             <div class="composer-send-group">
-              <button id="btn-ptt" class="ptt-btn" type="button" aria-label="${t('按住说话发语音给引导师', 'Hold to talk to facilitator')}" title="${t('按住说话，松开自动识别并发送给引导师回答（移开按钮可取消）', 'Hold to record, release to send to facilitator (slide away to cancel)')}" ${busy ? 'disabled' : ''}>
+              <button id="btn-ptt" class="ptt-btn" type="button" aria-label="${t('语音输入发给引导师', 'Voice input to facilitator')}" title="${t('单击开始连续录音（再点发送），也支持长按松开发送', 'Click to start/stop recording, or hold and release to send')}" ${busy ? 'disabled' : ''}>
                 <span class="ptt-btn-dot" aria-hidden="true"></span>
-                <span class="ptt-btn-label">🎙 ${t('按住说话', 'Hold to Talk')}</span>
+                <span class="ptt-btn-label">🎙 ${t('语音说话', 'Voice')}</span>
               </button>
               <button id="btn-send" class="send-btn" type="button" aria-label="${t('发送消息', 'Send message')}" ${busy ? 'disabled' : ''}>↑</button>
             </div>
@@ -5080,31 +5081,36 @@ function renderStage() {
   const pttHudTime = appEl.querySelector('#ptt-hud-time') as HTMLElement | null;
   const pttHudTip = appEl.querySelector('#ptt-hud-tip') as HTMLElement | null;
   const pttHudBars = appEl.querySelector('#ptt-hud-bars') as HTMLElement | null;
+  const pttHudCancel = appEl.querySelector('#ptt-hud-cancel') as HTMLButtonElement | null;
   if (pttBtn && pttHud) {
     let pttSession: PushToTalkSession | null = null;
     let pttHolding = false;
+    let pttLocked = false;
     let pttCancelled = false;
     let pttStartMs = 0;
     let pttTick: number | null = null;
 
     const pttLabelEl = pttBtn.querySelector('.ptt-btn-label') as HTMLElement | null;
-    const setPttUi = (mode: 'idle' | 'recording' | 'cancel' | 'transcribing') => {
-      pttBtn.classList.toggle('is-recording', mode === 'recording');
+    const setPttUi = (mode: 'idle' | 'recording' | 'locked' | 'cancel' | 'transcribing') => {
+      pttBtn.classList.toggle('is-recording', mode === 'recording' || mode === 'locked');
       pttBtn.classList.toggle('is-cancel', mode === 'cancel');
       pttBtn.classList.toggle('is-transcribing', mode === 'transcribing');
       pttHud.hidden = mode === 'idle';
       pttHud.classList.toggle('is-cancel', mode === 'cancel');
       pttHud.classList.toggle('is-transcribing', mode === 'transcribing');
+      if (pttHudCancel) pttHudCancel.hidden = mode === 'transcribing';
       if (pttLabelEl) {
-        if (mode === 'recording') pttLabelEl.textContent = t('松开发送', 'Release to Send');
+        if (mode === 'locked') pttLabelEl.textContent = `⏹ ${t('停止并发送', 'Stop & Send')}`;
+        else if (mode === 'recording') pttLabelEl.textContent = t('松开或再点发送', 'Release / Click to Send');
         else if (mode === 'cancel') pttLabelEl.textContent = t('松开取消', 'Release to Cancel');
         else if (mode === 'transcribing') pttLabelEl.textContent = t('识别中…', 'Transcribing…');
-        else pttLabelEl.textContent = `🎙 ${t('按住说话', 'Hold to Talk')}`;
+        else pttLabelEl.textContent = `🎙 ${t('语音说话', 'Voice')}`;
       }
       if (pttHudTip) {
         if (mode === 'cancel') pttHudTip.textContent = t('✕ 松开即可取消发送', '✕ Release to cancel');
         else if (mode === 'transcribing') pttHudTip.textContent = t('SenseVoice 正在离线识别语音…', 'Transcribing voice with SenseVoice…');
-        else pttHudTip.textContent = t('松开发送给引导师 · 移开取消', 'Release to send · Slide away to cancel');
+        else if (mode === 'locked') pttHudTip.textContent = t('正在连续录音 · 再次点击按钮停止并发送', 'Continuous recording · Click button again to send');
+        else pttHudTip.textContent = t('单击保持连续录音 · 长按松开发送', 'Click for hands-free · Hold & release to send');
       }
       const stEl = document.getElementById('voice-state-text');
       if (stEl) stEl.textContent = formatVoiceState();
@@ -5117,68 +5123,10 @@ function renderStage() {
       }
     };
 
-    const startHold = async (ev: PointerEvent) => {
-      if (busy || pttHolding || pttState === 'transcribing') return;
-      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
-      ev.preventDefault();
-      try { pttBtn.setPointerCapture(ev.pointerId); } catch {}
-      pttHolding = true;
-      pttCancelled = false;
-      pttStartMs = Date.now();
-      pttState = 'recording';
-      voiceController.stopSpeaking();
-      if (pttHudTime) pttHudTime.textContent = '0:00';
-      setPttUi('recording');
-
-      pttTick = window.setInterval(() => {
-        if (!pttHolding || !pttHudTime) return;
-        const sec = Math.floor((Date.now() - pttStartMs) / 1000);
-        pttHudTime.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-      }, 250);
-
-      try {
-        const sess = await startPushToTalkRecording((lvl) => {
-          if (!pttHudBars) return;
-          const spans = pttHudBars.querySelectorAll('span');
-          spans.forEach((sp, i) => {
-            const wave = Math.max(0.18, Math.min(1, lvl * (0.7 + ((i % 3) * 0.25)) + 0.12));
-            (sp as HTMLElement).style.transform = `scaleY(${wave.toFixed(2)})`;
-          });
-        });
-        if (!pttHolding) {
-          sess.cancel();
-          return;
-        }
-        pttSession = sess;
-      } catch (err) {
-        pttHolding = false;
-        pttState = 'idle';
-        stopPttTick();
-        setPttUi('idle');
-        showToast((err as Error).message || t('无法访问麦克风，请检查系统权限', 'Microphone permission denied'), 'error');
-      }
-    };
-
-    const moveHold = (ev: PointerEvent) => {
-      if (!pttHolding) return;
-      const r = pttBtn.getBoundingClientRect();
-      const pad = 48;
-      const outside =
-        ev.clientX < r.left - pad ||
-        ev.clientX > r.right + pad ||
-        ev.clientY < r.top - pad ||
-        ev.clientY > r.bottom + pad;
-      if (outside !== pttCancelled) {
-        pttCancelled = outside;
-        setPttUi(pttCancelled ? 'cancel' : 'recording');
-      }
-    };
-
-    const endHold = async (ev: PointerEvent, forceCancel = false) => {
-      if (!pttHolding) return;
+    const finishRecording = async (forceCancel = false) => {
       pttHolding = false;
+      pttLocked = false;
       stopPttTick();
-      try { pttBtn.releasePointerCapture(ev.pointerId); } catch {}
       const sess = pttSession;
       pttSession = null;
 
@@ -5190,11 +5138,11 @@ function renderStage() {
       }
 
       const elapsed = Date.now() - pttStartMs;
-      if (elapsed < 350) {
+      if (elapsed < 250) {
         sess.cancel();
         pttState = 'idle';
         setPttUi('idle');
-        showToast(t('说话时间太短，请按住说话松开发送', 'Hold a bit longer while speaking'), 'warn');
+        showToast(t('说话时间太短，请再试一次', 'Recording too short, please try again'), 'warn');
         return;
       }
 
@@ -5226,6 +5174,89 @@ function renderStage() {
       }
     };
 
+    const startHold = async (ev: PointerEvent) => {
+      if (busy || pttState === 'transcribing') return;
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.preventDefault();
+      // If already in continuous click-to-record mode, clicking again stops & sends!
+      if (pttLocked) {
+        await finishRecording(false);
+        return;
+      }
+      if (pttHolding) return;
+      try { pttBtn.setPointerCapture(ev.pointerId); } catch {}
+      pttHolding = true;
+      pttLocked = false;
+      pttCancelled = false;
+      pttStartMs = Date.now();
+      pttState = 'recording';
+      voiceController.stopSpeaking();
+      if (pttHudTime) pttHudTime.textContent = '0:00';
+      setPttUi('recording');
+
+      pttTick = window.setInterval(() => {
+        if ((!pttHolding && !pttLocked) || !pttHudTime) return;
+        const sec = Math.floor((Date.now() - pttStartMs) / 1000);
+        pttHudTime.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      }, 250);
+
+      try {
+        const sess = await startPushToTalkRecording((lvl) => {
+          if (!pttHudBars) return;
+          const spans = pttHudBars.querySelectorAll('span');
+          spans.forEach((sp, i) => {
+            const wave = Math.max(0.18, Math.min(1, lvl * (0.7 + ((i % 3) * 0.25)) + 0.12));
+            (sp as HTMLElement).style.transform = `scaleY(${wave.toFixed(2)})`;
+          });
+        });
+        if (!pttHolding && !pttLocked) {
+          sess.cancel();
+          return;
+        }
+        pttSession = sess;
+      } catch (err) {
+        pttHolding = false;
+        pttLocked = false;
+        pttState = 'idle';
+        stopPttTick();
+        setPttUi('idle');
+        showToast((err as Error).message || t('无法访问麦克风，请检查系统权限', 'Microphone permission denied'), 'error');
+      }
+    };
+
+    const moveHold = (ev: PointerEvent) => {
+      if (!pttHolding || pttLocked) return;
+      const r = pttBtn.getBoundingClientRect();
+      const pad = 48;
+      const outside =
+        ev.clientX < r.left - pad ||
+        ev.clientX > r.right + pad ||
+        ev.clientY < r.top - pad ||
+        ev.clientY > r.bottom + pad;
+      if (outside !== pttCancelled) {
+        pttCancelled = outside;
+        setPttUi(pttCancelled ? 'cancel' : 'recording');
+      }
+    };
+
+    const endHold = async (ev: PointerEvent, forceCancel = false) => {
+      if (!pttHolding) return;
+      try { pttBtn.releasePointerCapture(ev.pointerId); } catch {}
+      const elapsed = Date.now() - pttStartMs;
+      // Quick click (< 500ms) inside button enters hands-free continuous recording mode!
+      if (!forceCancel && !pttCancelled && elapsed < 500) {
+        pttHolding = false;
+        pttLocked = true;
+        setPttUi('locked');
+        return;
+      }
+      await finishRecording(forceCancel);
+    };
+
+    pttHudCancel?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      void finishRecording(true);
+    });
     pttBtn.addEventListener('pointerdown', (ev) => { void startHold(ev); });
     pttBtn.addEventListener('pointermove', moveHold);
     pttBtn.addEventListener('pointerup', (ev) => { void endHold(ev, false); });
@@ -6279,13 +6310,27 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       photoDrop.style.cssText = 'border:1.5px dashed var(--border);border-radius:10px;padding:12px;background:#faf8f4;display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;transition:border-color .15s,background .15s';
       const photoInput = document.createElement('input');
       photoInput.type = 'file';
-      photoInput.accept = 'image/png,image/jpeg,image/webp';
+      photoInput.accept = 'image/*,.heic,.heif';
       photoInput.style.display = 'none';
 
       const handlePhotoFile = async (file: File) => {
         try {
+          const savedQuote = quoteTa.value;
+          const savedObs = obsTa.value;
+          fieldDrafts[quoteKey] = savedQuote;
+          fieldDrafts[obsKey] = savedObs;
           const dataUrl = await compressImageToDataUrl(file, 1400);
-          await runStepAction(1, { action: 'upload_discovery_photo', dataUrl }, [2]);
+          await runStepAction(
+            1,
+            { action: 'upload_discovery_photo', dataUrl, quote: savedQuote, observation: savedObs },
+            [2]
+          );
+          const newActiveId = workshop?.steps[1]?.activeInterviewId;
+          if (newActiveId && newActiveId !== activeId) {
+            fieldDrafts[`s2-quote-${newActiveId}`] = savedQuote;
+            fieldDrafts[`s2-obs-${newActiveId}`] = savedObs;
+            render();
+          }
         } catch (err) {
           showToast((err as Error).message || t('图片处理失败，请重试', 'Failed to process image'), 'error');
         }
