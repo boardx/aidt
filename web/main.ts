@@ -1970,6 +1970,87 @@ const releasePointerGuard = () => {
 window.addEventListener('pointerup', releasePointerGuard, true);
 window.addEventListener('pointercancel', releasePointerGuard, true);
 
+const APP_ZOOM_STEPS = [80, 90, 100, 110, 120, 130, 140, 150] as const;
+const APP_ZOOM_STORAGE_KEY = 'aidt_ui_zoom_pct_v1';
+let appZoomPct: number = (() => {
+  try {
+    const raw = Number(localStorage.getItem(APP_ZOOM_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 80 && raw <= 150) return Math.round(raw / 10) * 10;
+  } catch {}
+  return 100;
+})();
+
+function applyAppZoom(pct: number, persist = true) {
+  const clamped = Math.max(80, Math.min(150, Math.round(pct / 10) * 10));
+  appZoomPct = clamped;
+  document.documentElement.style.setProperty('--aidt-zoom', String(clamped / 100));
+  if (persist) {
+    try {
+      localStorage.setItem(APP_ZOOM_STORAGE_KEY, String(clamped));
+    } catch {}
+  }
+  const pctBtn = document.getElementById('btn-zoom-reset');
+  const outBtn = document.getElementById('btn-zoom-out') as HTMLButtonElement | null;
+  const inBtn = document.getElementById('btn-zoom-in') as HTMLButtonElement | null;
+  if (pctBtn) pctBtn.textContent = `${clamped}%`;
+  if (outBtn) outBtn.disabled = clamped <= 80;
+  if (inBtn) inBtn.disabled = clamped >= 150;
+}
+
+function stepAppZoom(delta: -1 | 1) {
+  const idx = APP_ZOOM_STEPS.indexOf(appZoomPct as (typeof APP_ZOOM_STEPS)[number]);
+  const curIdx = idx >= 0 ? idx : APP_ZOOM_STEPS.indexOf(100);
+  const nextIdx = Math.max(0, Math.min(APP_ZOOM_STEPS.length - 1, curIdx + delta));
+  applyAppZoom(APP_ZOOM_STEPS[nextIdx]);
+}
+
+function installZoomGuards() {
+  applyAppZoom(appZoomPct, false);
+  if ((window as unknown as { __aidtZoomGuardsBound?: boolean }).__aidtZoomGuardsBound) return;
+  (window as unknown as { __aidtZoomGuardsBound?: boolean }).__aidtZoomGuardsBound = true;
+
+  // Block default browser/webview Ctrl/Cmd + Wheel & trackpad pinch-zoom events
+  window.addEventListener(
+    'wheel',
+    (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    },
+    { passive: false, capture: true }
+  );
+  for (const evName of ['gesturestart', 'gesturechange', 'gestureend']) {
+    window.addEventListener(
+      evName,
+      (e: Event) => {
+        e.preventDefault();
+      },
+      { passive: false, capture: true }
+    );
+  }
+  // Intercept Cmd/Ctrl +/-/0 and route to our safe in-app zoom instead of buggy native WebView zoom
+  window.addEventListener(
+    'keydown',
+    (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key;
+      const code = e.code;
+      if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') {
+        e.preventDefault();
+        stepAppZoom(1);
+      } else if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+        e.preventDefault();
+        stepAppZoom(-1);
+      } else if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
+        e.preventDefault();
+        applyAppZoom(100);
+      }
+    },
+    { capture: true }
+  );
+}
+installZoomGuards();
+
 function renderTopbar() {
   if (isPointerPressed) {
     deferredTopbarRender = true;
@@ -2038,6 +2119,11 @@ function renderTopbar() {
         <span class="engine-dot" data-state="${dotState}"></span>
         <span>${escapeHtml(engineShort)}</span>
       </button>
+      <div class="topbar-zoom-group" role="group" aria-label="${t('文字缩放', 'Text Zoom')}">
+        <button type="button" id="btn-zoom-out" class="topbar-zoom-btn" title="${t('缩小界面文字 (⌘/Ctrl -)', 'Zoom Out (⌘/Ctrl -)')}" ${appZoomPct <= 80 ? 'disabled' : ''}>−</button>
+        <button type="button" id="btn-zoom-reset" class="topbar-zoom-pct tabular-nums" title="${t('点击恢复默认 100% (⌘/Ctrl 0)', 'Reset to 100% (⌘/Ctrl 0)')}">${appZoomPct}%</button>
+        <button type="button" id="btn-zoom-in" class="topbar-zoom-btn" title="${t('放大界面文字 (⌘/Ctrl +)', 'Zoom In (⌘/Ctrl +)')}" ${appZoomPct >= 150 ? 'disabled' : ''}>+</button>
+      </div>
       <div class="topbar-more-wrap">
         <button type="button" class="topbar-clean-btn topbar-more-btn" id="btn-more-menu" aria-label="${t('更多选项', 'More')}">···</button>
         <div class="topbar-more-menu" id="topbar-more-menu" hidden>
@@ -2100,6 +2186,9 @@ function renderTopbar() {
   topbarEl.querySelector('#btn-review')?.addEventListener('click', () => go(6));
   topbarEl.querySelector('#btn-learn')?.addEventListener('click', () => { closeMore(); go(9); });
   topbarEl.querySelector('#btn-models')?.addEventListener('click', () => { closeMore(); go(8); });
+  topbarEl.querySelector('#btn-zoom-out')?.addEventListener('click', () => stepAppZoom(-1));
+  topbarEl.querySelector('#btn-zoom-reset')?.addEventListener('click', () => applyAppZoom(100));
+  topbarEl.querySelector('#btn-zoom-in')?.addEventListener('click', () => stepAppZoom(1));
   topbarEl.querySelector('#btn-toggle-drawer')?.addEventListener('click', () => {
     drawerOpen = !drawerOpen;
     drawerEl.hidden = !drawerOpen;

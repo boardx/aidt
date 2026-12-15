@@ -370,6 +370,10 @@ final class AIDTAppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNa
         webView.uiDelegate = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
+        if #available(macOS 11.0, *) {
+            webView.pageZoom = 1.0
+        }
 
         let frame = NSRect(x: 0, y: 0, width: 1280, height: 840)
         window = NSWindow(
