@@ -1475,15 +1475,15 @@ fn enforce_monochrome_graphite_data_url(data_url: &str) -> String {
     let mut gray_out = Vec::with_capacity(pixel_count);
 
     let map_graphite = |lum: f32| -> u8 {
-        // Crisp sketchbook paper-lift: muddy grey paper (>204) becomes clean bright white, dark pencil lines stay sharp 2B graphite
-        let v = if lum >= 204.0 {
-            let t = ((lum - 204.0) / 51.0).clamp(0.0, 1.0);
-            244.0 + t * 11.0
-        } else if lum <= 155.0 {
-            (lum * 0.86).clamp(16.0, 155.0)
+        // Crisp black fountain-pen ink on pure white paper: lift paper (>=196) to pure white, deepen ink strokes (<=145) to crisp black
+        let v = if lum >= 196.0 {
+            let t = ((lum - 196.0) / 59.0).clamp(0.0, 1.0);
+            250.0 + t * 5.0
+        } else if lum <= 145.0 {
+            (lum * 0.72).clamp(8.0, 118.0)
         } else {
-            let t = (lum - 155.0) / 49.0;
-            133.0 + t * 111.0
+            let t = (lum - 145.0) / 51.0;
+            118.0 + t * 132.0
         };
         v.round().clamp(0.0, 255.0) as u8
     };
@@ -1735,10 +1735,10 @@ pub async fn generate_prototype_image(
     }))
 }
 
-const FLUX2_OUTLINE_PREFIX: &str = "A clean minimalist outline illustration drawn entirely with thin, uniform black ink lines on a pure white background. All outlined shapes have plain white interiors, with broad white negative space.";
+const FLUX2_OUTLINE_PREFIX: &str = "A simplified black fountain-pen ink line drawing on pure white paper, drawn with crisp, clean, minimal black pen strokes and clear contours. Flat white interiors with zero shading, zero hatching, and generous white negative space.";
 
 /// Rewrite a single storyboard scene description into a unified 60–100 word FLUX.2 [klein] 4B
-/// minimalist black-ink outline English prompt, using a language-matched prompt editor instruction.
+/// simplified black fountain-pen ink line drawing English prompt, using a language-matched prompt editor instruction.
 pub async fn rewrite_flux2_outline_prompt(
     raw_scene: &str,
     lang: &str,
@@ -1749,11 +1749,11 @@ pub async fn rewrite_flux2_outline_prompt(
     if clean_scene.is_empty() {
         return FLUX2_OUTLINE_PREFIX.to_string();
     }
-    if clean_scene.starts_with("A clean minimalist outline illustration drawn entirely with thin") {
+    if clean_scene.starts_with("A simplified black fountain-pen ink line drawing") {
         return clean_scene.to_string();
     }
     let fallback = format!(
-        "{FLUX2_OUTLINE_PREFIX} A single clear scene showing {clean_scene}. The main figure is visible from head to toe performing the key action with simplified geometric props and minimal architectural corner lines, leaving wide empty white space around the composition."
+        "{FLUX2_OUTLINE_PREFIX} A single clear scene showing {clean_scene}. The main figure is visible from head to toe performing the key action, rendered with minimal simplified black fountain-pen contours, clean geometric props, and sparse architectural lines on broad blank white paper."
     );
     if ollama_model.trim().is_empty() {
         return fallback;
@@ -1764,14 +1764,14 @@ pub async fn rewrite_flux2_outline_prompt(
         (
             "You are an image prompt editor for FLUX.2 [klein] 4B. Output ONLY the final English prompt paragraph (about 60-100 words) with no quotes, no markdown, and no explanation.",
             format!(
-                "You are an image prompt editor for FLUX.2 [klein] 4B. Rewrite the input scene description into a single English prompt ready for image generation. The protagonist, action, perspective, and composition from the input define the scene content, while the rendering style must strictly follow the rules below.\n\n\
+                "You are an image prompt editor for FLUX.2 [klein] 4B. Rewrite the input scene description into a single English prompt for a simplified black fountain-pen ink line drawing. The protagonist, action, perspective, and composition from the input define the scene content, while the rendering style must strictly follow the rules below.\n\n\
                 Always start with this exact English opening:\n\
                 \"{FLUX2_OUTLINE_PREFIX}\"\n\n\
                 Then describe the scene in short, natural English sentences:\n\
                 1. Preserve the subject, key action, spatial relationships between people and objects, and the requested perspective/composition. When full body is implied or requested, explicitly write \"visible from head to toe\".\n\
-                2. Convert colors, textures, and lighting into drawable line-art cues (e.g., a worn jacket shown by outer contour and two short crease lines, a wet floor shown by a short reflection line, a dim room suggested by simple corner perspective and sparse composition).\n\
-                3. Simplify the background just enough to identify the setting. When negative space placement is specified, state its position clearly. Keep the rest broad pure white background.\n\
-                4. Keep every description faithful to thin black ink lines on a pure white background. Use affirmative sentences describing what to draw.\n\n\
+                2. Render everything as simplified fountain-pen ink contours: clean crisp black pen strokes, minimal geometric forms, and simplified facial/clothing outlines (e.g., a jacket shown by outer pen contour and two short fold lines, a floor suggested by a single horizon ink line). Avoid pencil smudge, gray shading, cross-hatching, or color.\n\
+                3. Simplify the background to just a few essential ink contour lines that identify the setting, leaving wide pure white paper negative space.\n\
+                4. Keep every description faithful to simplified black fountain-pen line art on pure white paper. Use affirmative sentences describing what to draw.\n\n\
                 Output ONLY one English image prompt paragraph of about 60-100 words. Output the body text directly.\n\n\
                 Scene description:\n\
                 {clean_scene}"
@@ -1781,14 +1781,14 @@ pub async fn rewrite_flux2_outline_prompt(
         (
             "你是 FLUX.2 [klein] 4B 的图像提示词编辑器。只输出一段约 60–100 词的英文图像提示词正文，不要加引号、不要 Markdown、不要任何解释。",
             format!(
-                "你是 FLUX.2 [klein] 4B 的图像提示词编辑器。将输入的场景描述改写成一段可直接用于图像生成的英文提示词。输入中的主角、动作、视角和构图是画面内容，渲染方式统一遵循以下规则。\n\n\
+                "你是 FLUX.2 [klein] 4B 的图像提示词编辑器。将输入的场景描述改写成一段可直接用于图像生成的英文提示词，画面风格统一为「简化的钢笔画」（白底纯黑钢笔简笔线稿）。输入中的主角、动作、视角和构图是画面内容，渲染方式统一遵循以下规则。\n\n\
                 每次使用以下英文开头：\n\
                 “{FLUX2_OUTLINE_PREFIX}”\n\n\
                 接着用简短的英文自然句描述场景：\n\
                 1. 保留主体、关键动作、人物之间或与物体之间的位置关系，以及输入指定的视角和构图。输入要求全身时，明确写出 “visible from head to toe”。\n\
-                2. 把颜色、材质和光影转成可画的轮廓线索。例如，破旧棉衣用衣服外轮廓和两道短褶线表现，湿地面用一小段反光线表现，幽暗的房间用简洁的墙角透视和疏朗构图暗示。\n\
-                3. 把背景简化到能辨认场景的程度。输入指定留白位置时，明确写出位置。其余区域保持大面积白底。\n\
-                4. 所有描述都服从白底细黑线的风格。用肯定句描述应当画出的内容。\n\n\
+                2. 所有物体与人物都用简化的钢笔黑线轮廓表现：利落清晰的钢笔线条、极简几何造型、平白留空内部（例如，外套用外轮廓与两道短褶线表现，地面用简洁的一道地平墨线暗示）。不要涂色、不要灰调明暗、不要排线阴影。\n\
+                3. 把背景简化到仅用寥寥数笔钢笔轮廓即可辨认场景的程度，其余区域保持大面积纯白纸面留白。\n\
+                4. 所有描述都服从白底简化钢笔画（simplified black fountain-pen ink line drawing）的风格，用肯定句描述应当画出的内容。\n\n\
                 只输出一段英文图像提示词，约 60–100 词。直接输出正文。\n\n\
                 场景描述：\n\
                 {clean_scene}"
@@ -1817,7 +1817,7 @@ pub async fn rewrite_flux2_outline_prompt(
     }
     if cleaned.starts_with(FLUX2_OUTLINE_PREFIX) {
         cleaned
-    } else if cleaned.to_lowercase().starts_with("a clean minimalist outline illustration") {
+    } else if cleaned.to_lowercase().starts_with("a simplified black fountain-pen ink line drawing") {
         cleaned
     } else {
         format!("{FLUX2_OUTLINE_PREFIX} {cleaned}")

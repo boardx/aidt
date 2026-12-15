@@ -4371,8 +4371,8 @@ function renderStage() {
           label: t('生成原型画面', 'Build Visuals'),
           done: hasVisual,
           action: t(
-            '一键生成单色铅笔速写分镜、UI 界面或 3D 实体模型（支持多类型、多版本同步展示在右侧）。',
-            'Generate pencil sketch panels, UI screens, or 3D models — multiple prototypes sync on the right.'
+            '一键生成简化钢笔画分镜、UI 界面或 3D 实体模型（支持多类型、多版本同步展示在右侧）。',
+            'Generate simplified pen-ink storyboard panels, UI screens, or 3D models — multiple prototypes sync on the right.'
           ),
           showTimer: true,
           timerLabel: t('⏱ 开始 15 分钟原型制作计时', '⏱ Start 15-Min Prototyping Timer'),
@@ -7293,7 +7293,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
     const STYLES =
       curScenario === 'storyboard'
         ? [
-            { id: 'illustration', label: t('✏️ 手绘铅笔概念草图（工作坊手稿）', '✏️ Graphite Pencil Concept Sketch') },
+            { id: 'illustration', label: t('🖋️ 简化钢笔画（工作坊分镜）', '🖋️ Simplified Pen Ink Drawing') },
             { id: 'photorealistic', label: t('🎬 电影感真实场景', '🎬 Cinematic Real Scene') },
           ]
         : curScenario === 'ppt'
@@ -7834,7 +7834,7 @@ function renderStepGuideCards(container: HTMLElement, idx: number, st: StepState
       toolbar.className = 'sb2-toolbar';
       toolbar.innerHTML = `
         <div class="sb2-seg" role="group" aria-label="${t('画面风格', 'Style')}">
-          ${STYLES.map((s) => `<button type="button" class="${curStyle === s.id ? 'is-on' : ''}" data-sb-style="${s.id}" ${busy ? 'disabled' : ''}>${s.id === 'illustration' ? t('✏️ 铅笔速写', '✏️ Pencil') : t('🎬 电影感', '🎬 Cinematic')}</button>`).join('')}
+          ${STYLES.map((s) => `<button type="button" class="${curStyle === s.id ? 'is-on' : ''}" data-sb-style="${s.id}" ${busy ? 'disabled' : ''}>${s.id === 'illustration' ? t('🖋️ 简化钢笔画', '🖋️ Pen Ink') : t('🎬 电影感', '🎬 Cinematic')}</button>`).join('')}
         </div>
         <div class="sb2-seg" role="group" aria-label="${t('格数', 'Frames')}">
           ${[6, 9].map((n) => `<button type="button" class="${curCount === n ? 'is-on' : ''}" data-sb-count="${n}" ${busy ? 'disabled' : ''}>${n} ${t('格', 'frames')}</button>`).join('')}
